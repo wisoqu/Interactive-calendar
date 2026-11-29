@@ -205,7 +205,7 @@ export const AuthPage: React.FC = () => {
   return (
     <div
       id="auth-page-container"
-      className="flex min-h-screen items-center justify-center bg-zinc-100 dark:bg-zinc-950 px-4 py-12 sm:px-6 lg:px-8 relative transition-colors duration-150"
+      className="relative flex min-h-screen items-center justify-center bg-gradient-to-br from-zinc-100 via-white to-zinc-200 px-4 py-12 transition-colors duration-150 dark:from-zinc-950 dark:via-zinc-900 dark:to-zinc-950 sm:px-6 lg:px-8"
     >
       {/* Theme & Language Toggles */}
       <div className="absolute top-4 right-4 flex items-center gap-2">
@@ -213,7 +213,7 @@ export const AuthPage: React.FC = () => {
           id="auth-theme-toggle-btn"
           type="button"
           onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-          className="inline-flex h-9 w-9 items-center justify-center bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border-2 border-zinc-900 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer transition-colors"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-200 bg-white/80 text-zinc-900 shadow-sm backdrop-blur transition-colors hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
           title={t.toggle_theme}
           aria-label={t.toggle_theme}
         >
@@ -224,7 +224,7 @@ export const AuthPage: React.FC = () => {
           id="auth-lang-toggle-btn"
           type="button"
           onClick={() => setLang(lang === "ru" ? "en" : "ru")}
-          className="inline-flex h-9 items-center justify-center bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border-2 border-zinc-900 dark:border-zinc-700 px-3 text-xs font-bold hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer transition-colors"
+          className="inline-flex h-9 items-center justify-center rounded-full border border-zinc-200 bg-white/80 px-3 text-xs font-bold text-zinc-900 shadow-sm backdrop-blur transition-colors hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
         >
           {lang === "ru" ? "EN" : "RU"}
         </button>
@@ -232,10 +232,10 @@ export const AuthPage: React.FC = () => {
 
       <div
         id="auth-form-card"
-        className="w-full max-w-md space-y-6 border-2 border-zinc-900 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-8 shadow-[6px_6px_0px_0px_rgba(24,24,27,1)] dark:shadow-none transition-colors duration-150"
+        className="w-full max-w-md space-y-6 rounded-[34px] border border-zinc-200/80 bg-white/85 p-8 shadow-[0_24px_80px_-32px_rgba(24,24,27,0.35)] backdrop-blur-xl transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900/85"
       >
         <div className="flex flex-col items-center text-center">
-          <div className="flex h-12 w-12 items-center justify-center border-2 border-zinc-900 dark:border-zinc-200 bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-lg shadow-zinc-900/20 dark:bg-zinc-100 dark:text-zinc-900">
             <Calendar className="h-6 w-6" id="brand-logo" />
           </div>
           <h1 className="mt-5 text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">
@@ -252,7 +252,7 @@ export const AuthPage: React.FC = () => {
         {error && (
           <div
             id="auth-error-panel"
-            className="border-2 border-red-600 bg-red-50 dark:bg-red-950/50 p-3.5 text-xs font-semibold text-red-700 dark:text-red-300"
+            className="rounded-2xl border border-red-300 bg-red-50 p-3.5 text-xs font-semibold text-red-700 dark:bg-red-950/50 dark:text-red-300"
           >
             {error}
           </div>
@@ -260,7 +260,7 @@ export const AuthPage: React.FC = () => {
         {message && (
           <div
             id="auth-success-panel"
-            className="border-2 border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 p-3.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+            className="rounded-2xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
           >
             {message}
           </div>
@@ -289,7 +289,7 @@ export const AuthPage: React.FC = () => {
                     autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                     placeholder={t.username_placeholder}
                   />
                 </div>
@@ -324,7 +324,7 @@ export const AuthPage: React.FC = () => {
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-10 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-10 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                     placeholder={t.password_placeholder}
                   />
                   <button
@@ -343,7 +343,7 @@ export const AuthPage: React.FC = () => {
               id="login-submit-btn"
               type="submit"
               disabled={loading}
-              className="flex w-full justify-center bg-zinc-900 dark:bg-zinc-100 py-3 px-4 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 focus:outline-none disabled:opacity-50 cursor-pointer transition-colors"
+              className="flex w-full justify-center rounded-full bg-zinc-900 px-4 py-3 text-xs font-bold text-white shadow-lg shadow-zinc-900/20 transition-all hover:bg-zinc-800 hover:shadow-xl disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer focus:outline-none"
             >
               {loading ? t.logging_in : t.log_in}
             </button>
@@ -363,7 +363,7 @@ export const AuthPage: React.FC = () => {
             ) : (
               <div
                 id="registration-closed"
-                className="border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs font-semibold text-amber-800 dark:text-amber-200"
+                className="rounded-2xl border border-amber-400/60 bg-amber-50 p-3 text-xs font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
               >
                 <p>{t.registration_closed_notice}</p>
                 <p className="mt-1 font-medium text-amber-700 dark:text-amber-300">
@@ -378,7 +378,7 @@ export const AuthPage: React.FC = () => {
         {tab === "register" && !registration.available && (
           <div
             id="register-unavailable"
-            className="border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs font-semibold text-amber-800 dark:text-amber-200"
+            className="rounded-2xl border border-amber-400/60 bg-amber-50 p-4 text-xs font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
           >
             <p>{t.registration_closed_notice}</p>
             <p className="mt-1 font-medium text-amber-700 dark:text-amber-300">
@@ -387,7 +387,7 @@ export const AuthPage: React.FC = () => {
             <button
               type="button"
               onClick={() => switchTab("login")}
-              className="mt-3 border-2 border-zinc-900 dark:border-zinc-300 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-900 dark:text-zinc-100"
+              className="mt-3 rounded-full border border-zinc-900 bg-white px-4 py-1.5 text-xs font-bold text-zinc-900 dark:border-zinc-300 dark:bg-zinc-900 dark:text-zinc-100"
             >
               {t.log_in}
             </button>
@@ -416,7 +416,7 @@ export const AuthPage: React.FC = () => {
                     autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                     placeholder={lang === "ru" ? "Минимум 3 символа" : "At least 3 characters"}
                   />
                 </div>
@@ -440,7 +440,7 @@ export const AuthPage: React.FC = () => {
                     autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                     placeholder={t.email_recovery_help}
                   />
                 </div>
@@ -466,7 +466,7 @@ export const AuthPage: React.FC = () => {
                       autoComplete="off"
                       value={inviteCode}
                       onChange={(e) => setInviteCode(e.target.value)}
-                      className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                      className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                       placeholder={t.invite_code_help}
                     />
                   </div>
@@ -493,7 +493,7 @@ export const AuthPage: React.FC = () => {
                     autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-10 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-10 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                     placeholder={lang === "ru" ? "Не менее 6 символов" : "At least 6 characters"}
                   />
                   <button
@@ -512,7 +512,7 @@ export const AuthPage: React.FC = () => {
               id="register-submit-btn"
               type="submit"
               disabled={loading}
-              className="flex w-full justify-center bg-zinc-900 dark:bg-zinc-100 py-3 px-4 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 focus:outline-none disabled:opacity-50 cursor-pointer transition-colors"
+              className="flex w-full justify-center rounded-full bg-zinc-900 px-4 py-3 text-xs font-bold text-white shadow-lg shadow-zinc-900/20 transition-all hover:bg-zinc-800 hover:shadow-xl disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer focus:outline-none"
             >
               {loading ? t.creating_account : t.sign_up}
             </button>
@@ -535,7 +535,7 @@ export const AuthPage: React.FC = () => {
         {tab === "forgot" && (
           <form id="forgot-form" className="space-y-5" onSubmit={handleRequestReset}>
             {smtpConfigured === false && (
-              <div className="flex items-start gap-2 border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200">
+              <div className="flex items-start gap-2 rounded-2xl border border-amber-400/60 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
                 <span>
                   {lang === "ru"
@@ -567,7 +567,7 @@ export const AuthPage: React.FC = () => {
                   maxLength={254}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                  className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                   placeholder={t.enter_recovery_email}
                 />
               </div>
@@ -577,7 +577,7 @@ export const AuthPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => switchTab("login")}
-                className="w-1/2 border-2 border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 py-2.5 px-4 text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+                className="w-1/2 rounded-full border border-zinc-300 bg-white px-4 py-2.5 text-xs font-bold text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 cursor-pointer"
               >
                 {t.back}
               </button>
@@ -585,7 +585,7 @@ export const AuthPage: React.FC = () => {
                 id="forgot-submit-btn"
                 type="submit"
                 disabled={loading}
-                className="w-1/2 bg-zinc-900 dark:bg-zinc-100 py-2.5 px-4 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 focus:outline-none disabled:opacity-50 transition-colors cursor-pointer"
+                className="w-1/2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer focus:outline-none"
               >
                 {loading ? t.sending_code : t.send_code}
               </button>
@@ -625,7 +625,7 @@ export const AuthPage: React.FC = () => {
                     maxLength={254}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                     placeholder={t.enter_recovery_email}
                   />
                 </div>
@@ -651,7 +651,7 @@ export const AuthPage: React.FC = () => {
                     pattern="\d{6}"
                     value={code}
                     onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-3 text-sm font-mono tabular-nums tracking-widest focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-bold"
+                    className="block w-full rounded-xl border border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-3 text-sm font-mono tabular-nums tracking-widest focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-bold"
                     placeholder={t.verification_placeholder}
                   />
                 </div>
@@ -677,7 +677,7 @@ export const AuthPage: React.FC = () => {
                     autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-10 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-10 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                     placeholder={t.new_password_placeholder}
                   />
                   <button
@@ -696,7 +696,7 @@ export const AuthPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => switchTab("forgot")}
-                className="w-1/2 border-2 border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 py-2.5 px-4 text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+                className="w-1/2 rounded-full border border-zinc-300 bg-white px-4 py-2.5 text-xs font-bold text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 cursor-pointer"
               >
                 {t.back}
               </button>
@@ -704,7 +704,7 @@ export const AuthPage: React.FC = () => {
                 id="confirm-reset-submit-btn"
                 type="submit"
                 disabled={loading}
-                className="w-1/2 bg-zinc-900 dark:bg-zinc-100 py-2.5 px-4 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 focus:outline-none disabled:opacity-50 transition-colors cursor-pointer"
+                className="w-1/2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer focus:outline-none"
               >
                 {loading ? t.resetting : t.confirm_reset}
               </button>

@@ -35,7 +35,7 @@ SMTP_HOST="smtp.gmail.com"
 SMTP_PORT=587
 SMTP_USER="your_account@gmail.com"
 SMTP_PASS="your_16_char_app_password"
-SMTP_FROM="Школьный календарь <your_account@gmail.com>"
+SMTP_FROM="Рабочее пространство <your_account@gmail.com>"
 SMTP_SECURE=false
 ```
 
@@ -188,7 +188,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 31 integration/unit checks
+npm test              # 34 integration/unit checks
 npm run test:install  # 89 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```

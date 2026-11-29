@@ -27,7 +27,7 @@ function initials(username: string): string {
 }
 
 /**
- * Square monochrome avatar matching the app's high-contrast UI. Falls back to
+ * Round monochrome avatar matching the app's soft UI. Falls back to
  * initials when the user has not uploaded a picture. The image is rendered as a
  * normal <img> (never as background/HTML), so a malformed avatar cannot inject
  * markup.
@@ -41,7 +41,7 @@ export const Avatar: React.FC<AvatarProps> = ({ username, url, size = "md", clas
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center overflow-hidden border-2 border-zinc-900 bg-zinc-900 font-extrabold text-white dark:border-zinc-200 dark:bg-zinc-100 dark:text-zinc-900 ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-900 font-extrabold text-white ring-1 ring-zinc-900/10 dark:bg-zinc-100 dark:text-zinc-900 dark:ring-white/15 ${SIZE_CLASSES[size]} ${className}`}
       aria-hidden="true"
       title={username}
     >

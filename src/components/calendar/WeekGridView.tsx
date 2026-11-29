@@ -31,9 +31,9 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
   const locale = lang === "ru" ? "ru-RU" : "en-US";
 
   return (
-    <div className="border-2 border-zinc-900 dark:border-zinc-700 bg-white dark:bg-zinc-900 overflow-x-auto">
+    <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
       <div className="min-w-[720px]">
-        <div className="grid grid-cols-8 border-b-2 border-zinc-900 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800">
+        <div className="grid grid-cols-8 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
           <div className="py-2.5 text-center text-xs font-bold text-zinc-500 dark:text-zinc-400 border-r border-zinc-200 dark:border-zinc-700">
             {lang === "ru" ? "Время" : "Time"}
           </div>

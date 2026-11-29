@@ -63,8 +63,8 @@ export const CalendarPage: React.FC = () => {
             err,
             lang,
             lang === "ru"
-              ? "Не удалось загрузить события класса."
-              : "Failed to load classroom events."
+              ? "Не удалось загрузить события группы."
+              : "Failed to load group events."
           )
         );
       } finally {
@@ -175,8 +175,8 @@ export const CalendarPage: React.FC = () => {
       title: lang === "ru" ? "Подтверждение удаления" : "Confirm deletion",
       message:
         lang === "ru"
-          ? "Вы уверены, что хотите удалить это событие из календаря класса?"
-          : "Are you sure you want to delete this event from the classroom calendar?",
+          ? "Вы уверены, что хотите удалить это событие из календаря группы?"
+          : "Are you sure you want to delete this event from the group calendar?",
       confirmLabel: lang === "ru" ? "Удалить" : "Delete",
       onConfirm: async () => {
         setPageError(null);
@@ -202,7 +202,7 @@ export const CalendarPage: React.FC = () => {
 
   if (!currentClassroom) {
     return (
-      <div className="border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-12 text-center">
+      <div className="rounded-[28px] border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
         <CalendarIcon className="mx-auto h-10 w-10 text-zinc-400 dark:text-zinc-500" />
         <h3 className="mt-4 text-sm font-bold text-zinc-900 dark:text-zinc-100">
           {t.no_classroom_selected}
@@ -237,7 +237,7 @@ export const CalendarPage: React.FC = () => {
             id="open-create-event-btn"
             type="button"
             onClick={handleOpenCreateForm}
-            className="inline-flex items-center justify-center gap-2 bg-zinc-900 dark:bg-zinc-100 px-4 py-2.5 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors focus:outline-none cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer focus:outline-none whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
             <span>{t.add_event}</span>
@@ -248,7 +248,7 @@ export const CalendarPage: React.FC = () => {
       {pageError && (
         <div
           id="calendar-error-panel"
-          className="border-2 border-red-600 bg-red-50 dark:bg-red-950/40 p-4 text-xs font-semibold text-red-700 dark:text-red-300"
+          className="rounded-2xl border border-red-300 bg-red-50 p-4 text-xs font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-300"
         >
           {pageError}
         </div>
@@ -256,13 +256,13 @@ export const CalendarPage: React.FC = () => {
 
       {/* View Mode & Date Navigation Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="inline-flex border-2 border-zinc-900 dark:border-zinc-700 bg-white dark:bg-zinc-900">
+        <div className="inline-flex rounded-full border border-zinc-200 bg-white p-1 shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
           <button
             type="button"
             onClick={() => setViewMode("grid")}
-            className={`flex items-center gap-1.5 py-2 px-3.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
               viewMode === "grid"
-                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                ? "rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
                 : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             }`}
           >
@@ -272,9 +272,9 @@ export const CalendarPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setViewMode("week")}
-            className={`flex items-center gap-1.5 py-2 px-3.5 text-xs font-bold transition-colors cursor-pointer border-l-2 border-zinc-900 dark:border-zinc-700 whitespace-nowrap ${
+            className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
               viewMode === "week"
-                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                ? "rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
                 : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             }`}
           >
@@ -284,9 +284,9 @@ export const CalendarPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setViewMode("list")}
-            className={`flex items-center gap-1.5 py-2 px-3.5 text-xs font-bold transition-colors cursor-pointer border-l-2 border-zinc-900 dark:border-zinc-700 whitespace-nowrap ${
+            className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
               viewMode === "list"
-                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                ? "rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
                 : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             }`}
           >
@@ -296,7 +296,7 @@ export const CalendarPage: React.FC = () => {
         </div>
 
         {viewMode !== "list" && (
-          <div className="flex items-center gap-2 border-2 border-zinc-200 dark:border-zinc-800 p-1.5 bg-white dark:bg-zinc-900">
+          <div className="flex items-center gap-2 rounded-full border border-zinc-200 bg-white p-1.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
             <button
               type="button"
               onClick={() => {
@@ -312,7 +312,7 @@ export const CalendarPage: React.FC = () => {
                   );
                 }
               }}
-              className="p-1.5 border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 cursor-pointer"
+              className="rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
               title={lang === "ru" ? "Предыдущий период" : "Previous"}
             >
               <ChevronLeft className="h-4 w-4" />
@@ -332,7 +332,7 @@ export const CalendarPage: React.FC = () => {
                   );
                 }
               }}
-              className="p-1.5 border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 cursor-pointer"
+              className="rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
               title={lang === "ru" ? "Следующий период" : "Next"}
             >
               <ChevronRight className="h-4 w-4" />
@@ -340,7 +340,7 @@ export const CalendarPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setCurrentDate(new Date())}
-              className="py-1.5 px-3 border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-xs font-bold text-zinc-900 dark:text-zinc-100 cursor-pointer whitespace-nowrap"
+              className="rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer whitespace-nowrap"
             >
               {lang === "ru" ? "Сегодня" : "Today"}
             </button>

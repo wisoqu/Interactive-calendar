@@ -29,8 +29,9 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │            Embedded SQLite Database (better-sqlite3)        │
-│ users · classrooms · members · events · sessions · reset_codes
-│ messages · chat_read_state · schema_migrations               │
+│   users · classrooms · members · events · sessions · codes  │
+│  messages · chat_read_state · direct_messages · read_state  │
+│                      schema_migrations                      │
 │        Persisted in ./data/calendar_db.sqlite + avatars/     │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -46,8 +47,8 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `src/components/calendar/*`: Modular calendar subcomponents (`MonthGridView`, `WeekGridView`, `EventListView`, `EventEditorModal`, `EventViewModal`) plus shared `ConfirmModal` and `NoticeModal`.
    * `src/store/AuthContext.tsx`: Restores active user session via `GET /api/auth/me`, deduplicates concurrent classroom refreshes, and preserves sessions on transient network blips.
    * `src/store/ThemeLanguageContext.tsx`: Manages Russian/English localization (`<html lang>`) and Light/Dark theme state persisted safely in `localStorage`.
-   * `src/App.tsx`: Synchronizes application views with URL hash navigation (`#/home`, `#/classroom/:id/:tab`) for Back/Forward and reload support; hosts the account modal and class-chat drawer.
-   * `src/components/AccountModal.tsx`, `ChatPanel.tsx`, `Avatar.tsx`: profile editing, class-scoped group chat with polling, and avatar rendering with an initials fallback.
+   * `src/App.tsx`: Synchronizes application views with URL hash navigation (`#/home`, `#/classroom/:id/:tab`) for Back/Forward and reload support; hosts the account modal and chat drawer.
+   * `src/components/AccountModal.tsx`, `AvatarCropModal.tsx`, `ChatPanel.tsx`, `Avatar.tsx`: profile editing with an in-browser crop/zoom dialog, group chat plus private messages with polling, and avatar rendering with an initials fallback.
 
 2. **Application & API Layer (`/server.ts` + `/server/*`)**
    * `server.ts`: Slim composition root exposing `createServerApp()`, dynamically loading Vite only in development mode, handling JSON 404/413/400 for API routes, running hourly cleanup of expired sessions/OTPs, executing graceful `SIGTERM`/`SIGINT` shutdown, and honoring `PORT`, `LISTEN_HOST` and `TRUST_PROXY`.
@@ -76,6 +77,6 @@ In production the application container is published on `127.0.0.1:3000` and exp
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 31 integration/unit checks (crypto, calendar math, auth, CSRF, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema, registration hardening/modes, avatars, account settings, chat, old-DB migration).
+* `tests/verify.ts` – 34 integration/unit checks (crypto, calendar math, auth, CSRF, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema, registration hardening/modes, avatars, account settings, group chat, direct messages, avatar-crop geometry, old-DB migration).
 * `tests/install-sim.sh` – 89 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.

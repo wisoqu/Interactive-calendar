@@ -28,9 +28,9 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
   const cells = getMonthGridCells(currentDate);
 
   return (
-    <div className="border-2 border-zinc-900 dark:border-zinc-700 bg-white dark:bg-zinc-900 overflow-x-auto">
+    <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
       <div className="min-w-[680px]">
-        <div className="grid grid-cols-7 border-b-2 border-zinc-900 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800">
+        <div className="grid grid-cols-7 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
           {(lang === "ru"
             ? ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
             : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -68,7 +68,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
               >
                 <div className="flex items-center justify-between pb-1">
                   {cellIsToday ? (
-                    <span className="flex h-6 w-6 items-center justify-center bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-extrabold tabular-nums">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900 text-xs font-extrabold text-white tabular-nums dark:bg-zinc-100 dark:text-zinc-900">
                       {cell.dayNum}
                     </span>
                   ) : (
@@ -108,7 +108,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                           e.stopPropagation();
                           onSelectEvent(ev);
                         }}
-                        className="w-full text-left border border-zinc-900 dark:border-zinc-600 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 px-1.5 py-0.5 text-[11px] font-semibold truncate cursor-pointer transition-colors"
+                        className="w-full truncate rounded-md border border-zinc-300 bg-zinc-100 px-1.5 py-0.5 text-left text-[11px] font-semibold text-zinc-900 transition-colors hover:border-zinc-400 hover:bg-zinc-200 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
                         title={`${ev.title} (${new Date(ev.starts_at).toLocaleString(
                           lang === "ru" ? "ru-RU" : "en-US"
                         )} — ${new Date(ev.ends_at).toLocaleString(

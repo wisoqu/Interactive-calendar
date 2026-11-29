@@ -43,8 +43,8 @@ export const MembersPage: React.FC = () => {
             err,
             lang,
             lang === "ru"
-              ? "Не удалось загрузить список участников класса."
-              : "Failed to load classroom members."
+              ? "Не удалось загрузить список участников группы."
+              : "Failed to load group members."
           ),
         });
       } finally {
@@ -80,8 +80,8 @@ export const MembersPage: React.FC = () => {
       await apiClient.addMember(currentClassroom.id, cleanName, roleToAssign);
       const addedMsg =
         lang === "ru"
-          ? `Пользователь «${cleanName}» добавлен в класс.`
-          : `Added "${cleanName}" to the classroom.`;
+          ? `Пользователь «${cleanName}» добавлен в группу.`
+          : `Added "${cleanName}" to the group.`;
 
       setTargetUsername("");
       setMessage(addedMsg);
@@ -99,8 +99,8 @@ export const MembersPage: React.FC = () => {
           title: lang === "ru" ? "Достигнут лимит участников" : "Member limit reached",
           message:
             lang === "ru"
-              ? `Невозможно добавить участника: достигнут установленный лимит класса (${maxCap}). Измените лимит в разделе «Настройки».`
-              : `Cannot add member: classroom capacity limit (${maxCap}) has been reached.`,
+              ? `Невозможно добавить участника: достигнут установленный лимит группы (${maxCap}). Измените лимит в разделе «Настройки».`
+              : `Cannot add member: group capacity limit (${maxCap}) has been reached.`,
         });
       } else {
         setNotice({
@@ -110,7 +110,7 @@ export const MembersPage: React.FC = () => {
             err,
             lang,
             lang === "ru"
-              ? "Пользователь не найден или уже состоит в классе."
+              ? "Пользователь не найден или уже состоит в группе."
               : "User not found or already enrolled."
           ),
         });
@@ -153,11 +153,11 @@ export const MembersPage: React.FC = () => {
 
     const confirmMessage = isSelf
       ? lang === "ru"
-        ? "Вы действительно хотите покинуть этот класс?"
-        : "Are you sure you want to leave this classroom?"
+        ? "Вы действительно хотите покинуть эту группу?"
+        : "Are you sure you want to leave this group?"
       : lang === "ru"
-      ? `Исключить пользователя «${memberName}» из класса?`
-      : `Remove "${memberName}" from this classroom?`;
+      ? `Исключить пользователя «${memberName}» из группы?`
+      : `Remove "${memberName}" from this group?`;
 
     setConfirmState({
       title: lang === "ru" ? "Подтверждение" : "Confirmation",
@@ -174,7 +174,7 @@ export const MembersPage: React.FC = () => {
             await refreshClassrooms();
           } else {
             setMessage(
-              lang === "ru" ? "Участник исключен из класса." : "Member removed from classroom."
+              lang === "ru" ? "Участник исключен из группы." : "Member removed from the group."
             );
             await fetchMembers();
             await refreshClassrooms();
@@ -213,7 +213,7 @@ export const MembersPage: React.FC = () => {
 
   if (!currentClassroom) {
     return (
-      <div className="border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-12 text-center">
+      <div className="rounded-[28px] border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
         <Users className="mx-auto h-10 w-10 text-zinc-400 dark:text-zinc-500" />
         <h3 className="mt-4 text-sm font-bold text-zinc-900 dark:text-zinc-100">
           {t.no_classroom_selected}
@@ -242,7 +242,7 @@ export const MembersPage: React.FC = () => {
       {message && (
         <div
           id="members-success-panel"
-          className="border-2 border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 p-4 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+          className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
         >
           {message}
         </div>
@@ -269,7 +269,7 @@ export const MembersPage: React.FC = () => {
             </div>
           ) : (
             <div
-              className="divide-y divide-zinc-200 dark:divide-zinc-800 border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900"
+              className="divide-y divide-zinc-200 overflow-hidden rounded-[24px] border border-zinc-200 bg-white shadow-sm dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900"
               id="members-table-list"
             >
               {members.map((m) => {
@@ -316,7 +316,7 @@ export const MembersPage: React.FC = () => {
                           onChange={(e) =>
                             handleRoleChange(m.id, e.target.value as "admin" | "member")
                           }
-                          className="border-2 border-zinc-200 dark:border-zinc-700 py-1.5 px-2.5 text-xs font-semibold bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-300 cursor-pointer disabled:opacity-50"
+                          className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-semibold text-zinc-900 transition-colors focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-zinc-300 cursor-pointer disabled:opacity-50"
                         >
                           <option value="member">{t.member_role}</option>
                           <option value="admin">{t.admin_role}</option>
@@ -337,8 +337,8 @@ export const MembersPage: React.FC = () => {
                           title={
                             isTargetSelf
                               ? lang === "ru"
-                                ? "Выйти из класса"
-                                : "Leave classroom"
+                                ? "Выйти из группы"
+                                : "Leave group"
                               : lang === "ru"
                               ? "Исключить участника"
                               : "Remove member"
@@ -365,7 +365,7 @@ export const MembersPage: React.FC = () => {
             <h2 className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">
               {t.roster_admin_title}
             </h2>
-            <div className="border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6">
+            <div className="rounded-[28px] border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
               <div className="flex items-center gap-2 text-zinc-900 dark:text-zinc-50 font-extrabold text-sm mb-4">
                 <UserPlus className="h-4 w-4 shrink-0" />
                 <span>{t.force_add}</span>
@@ -387,7 +387,7 @@ export const MembersPage: React.FC = () => {
                     placeholder={t.enter_username_placeholder}
                     value={targetUsername}
                     onChange={(e) => setTargetUsername(e.target.value)}
-                    className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 px-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                   />
                 </div>
 
@@ -427,7 +427,7 @@ export const MembersPage: React.FC = () => {
                   id="add-member-submit-btn"
                   type="submit"
                   disabled={submitting || !targetUsername.trim()}
-                  className="flex w-full items-center justify-center gap-2 bg-zinc-900 dark:bg-zinc-100 py-2.5 px-4 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40 cursor-pointer transition-colors"
+                  className="flex w-full items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer"
                 >
                   <span>{t.instruct_enrollment}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -435,7 +435,7 @@ export const MembersPage: React.FC = () => {
               </form>
             </div>
 
-            <div className="bg-zinc-900 dark:bg-zinc-900 text-white p-5 border-2 border-zinc-900 dark:border-zinc-800 space-y-3">
+            <div className="space-y-3 rounded-[28px] bg-zinc-900 p-5 text-white shadow-lg shadow-zinc-900/10 dark:bg-zinc-900">
               <div className="flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 text-zinc-400 shrink-0" />
                 <span className="text-xs font-bold text-zinc-300">{t.roster_control_policies}</span>

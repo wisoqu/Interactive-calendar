@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
+  ChevronRight,
   Loader2,
   Lock,
   MessageSquare,
@@ -9,7 +11,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { ChatMessage, ClassMember } from "../types.ts";
+import type { ChatMessage, ClassMember, DirectConversation, DirectMessage } from "../types.ts";
 import { apiClient, ApiError } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
@@ -21,6 +23,8 @@ interface ChatPanelProps {
   onClose: () => void;
   onUnreadChange: (count: number) => void;
 }
+
+type ChatTab = "class" | "direct";
 
 function formatTime(iso: string, lang: "ru" | "en"): string {
   const date = new Date(iso);
@@ -40,6 +44,17 @@ function formatDay(iso: string, lang: "ru" | "en"): string {
   });
 }
 
+function formatConversationTime(iso: string, lang: "ru" | "en"): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return formatTime(iso, lang);
+  return date.toLocaleDateString(lang === "ru" ? "ru-RU" : "en-US", {
+    day: "numeric",
+    month: "short",
+  });
+}
+
 /** Russian needs three plural forms: 1 участник, 2 участника, 5 участников. */
 function pluralMembers(count: number, lang: "ru" | "en"): string {
   if (lang === "en") return count === 1 ? "member" : "members";
@@ -51,36 +66,74 @@ function pluralMembers(count: number, lang: "ru" | "en"): string {
 }
 
 /**
- * Class-scoped chat drawer. It intentionally uses short polling rather than a
- * WebSocket: one small request every few seconds is enough for a classroom and
- * keeps Nginx/Docker deployment simple. Messages are rendered as plain text by
- * React (no dangerouslySetInnerHTML), so chat cannot inject markup.
+ * Chat drawer with two scopes: the classroom group chat and private messages
+ * between people who share a classroom. Both use short polling, not WebSockets,
+ * to keep the Docker/Nginx deployment simple. All message bodies are rendered as
+ * plain text by React, so they cannot inject markup.
  */
 export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadChange }) => {
   const { currentClassroom, user, refreshClassrooms } = useAuth();
   const { lang, t } = useThemeLanguage();
 
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [tab, setTab] = useState<ChatTab>("class");
+
+  // Classroom chat
+  const [classMessages, setClassMessages] = useState<ChatMessage[]>([]);
   const [members, setMembers] = useState<ClassMember[]>([]);
   const [chatEnabled, setChatEnabled] = useState(currentClassroom?.chat_enabled !== false);
-  const [loading, setLoading] = useState(false);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [classLoading, setClassLoading] = useState(false);
+  const [classLoadingOlder, setClassLoadingOlder] = useState(false);
+  const [classSending, setClassSending] = useState(false);
+  const [classHasMore, setClassHasMore] = useState(false);
+  const [classNextBefore, setClassNextBefore] = useState<string | null>(null);
+  const [classDraft, setClassDraft] = useState("");
+  const [classError, setClassError] = useState<string | null>(null);
+
+  // Direct messages
+  const [conversations, setConversations] = useState<DirectConversation[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [activePeer, setActivePeer] = useState<DirectConversation | null>(null);
+  const [dmMessages, setDmMessages] = useState<DirectMessage[]>([]);
+  const [dmLoading, setDmLoading] = useState(false);
+  const [dmLoadingOlder, setDmLoadingOlder] = useState(false);
+  const [dmSending, setDmSending] = useState(false);
+  const [dmHasMore, setDmHasMore] = useState(false);
+  const [dmNextBefore, setDmNextBefore] = useState<string | null>(null);
+  const [dmDraft, setDmDraft] = useState("");
+  const [dmError, setDmError] = useState<string | null>(null);
+
   const [toggling, setToggling] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-  const [nextBefore, setNextBefore] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [unreadClass, setUnreadClass] = useState(0);
+  const [unreadDirect, setUnreadDirect] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const pollBusyRef = useRef(false);
-  const latestIdRef = useRef<string | null>(null);
+  const classPollBusyRef = useRef(false);
+  const dmPollBusyRef = useRef(false);
+  const latestClassIdRef = useRef<string | null>(null);
+  const latestDmIdRef = useRef<string | null>(null);
 
   const classroomId = currentClassroom?.id || "";
   const role = currentClassroom?.user_role || "member";
   const canToggle = role === "owner" || role === "admin";
-  const isMine = (message: ChatMessage) => message.sender_id === user?.id;
+  const isClassMessageMine = (message: ChatMessage) => message.sender_id === user?.id;
+  const isDmMine = (message: DirectMessage) => message.sender_id === user?.id;
+
+  useEffect(() => {
+    onUnreadChange(unreadClass + unreadDirect);
+  }, [unreadClass, unreadDirect, onUnreadChange]);
+
+  useEffect(() => {
+    setChatEnabled(currentClassroom?.chat_enabled !== false);
+  }, [currentClassroom?.id, currentClassroom?.chat_enabled]);
+
+  // A closed drawer always reopens on the class tab.
+  useEffect(() => {
+    if (!open) {
+      setTab("class");
+      setActivePeer(null);
+    }
+  }, [open]);
 
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
     requestAnimationFrame(() => {
@@ -89,32 +142,58 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
     });
   };
 
-  const markRead = async () => {
+  const scrollToBottomIfNear = () => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    if (distance < 180) scrollToBottom();
+  };
+
+  const markClassRead = async () => {
     if (!classroomId) return;
     try {
       await apiClient.markChatRead(classroomId);
-      onUnreadChange(0);
+      setUnreadClass(0);
     } catch {
       // Read receipts are best-effort; a failed call must not break the chat.
     }
   };
 
-  useEffect(() => {
-    setChatEnabled(currentClassroom?.chat_enabled !== false);
-  }, [currentClassroom?.id, currentClassroom?.chat_enabled]);
+  const refreshDirectUnread = async () => {
+    try {
+      const summary = await apiClient.getDirectSummary();
+      setUnreadDirect(summary.unread_count);
+    } catch {
+      // The badge is best-effort.
+    }
+  };
 
-  // Load members and the latest page whenever the drawer opens or the class changes.
+  const markDirectRead = async (peerId: string) => {
+    try {
+      await apiClient.markDirectRead(peerId);
+      setConversations((prev) =>
+        prev.map((conversation) =>
+          conversation.user_id === peerId ? { ...conversation, unread_count: 0 } : conversation
+        )
+      );
+      await refreshDirectUnread();
+    } catch {
+      // Best-effort.
+    }
+  };
+
+  // Load classroom members and the latest page of the group chat.
   useEffect(() => {
-    if (!open || !classroomId) return;
+    if (!open || !classroomId || tab !== "class") return;
 
     let active = true;
     const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    setMessages([]);
-    setHasMore(false);
-    setNextBefore(null);
-    latestIdRef.current = null;
+    setClassLoading(true);
+    setClassError(null);
+    setClassMessages([]);
+    setClassHasMore(false);
+    setClassNextBefore(null);
+    latestClassIdRef.current = null;
 
     (async () => {
       try {
@@ -122,7 +201,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
         if (active) setMembers(memberList);
       } catch (err) {
         if (active && !(err instanceof DOMException && err.name === "AbortError")) {
-          setError(getLocalizedApiError(err, lang, t.chat_error));
+          setClassError(getLocalizedApiError(err, lang, t.chat_error));
         }
       }
 
@@ -132,22 +211,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
           signal: controller.signal,
         });
         if (!active) return;
-        setMessages(data.messages);
-        setHasMore(data.has_more);
-        setNextBefore(data.next_before);
+        setClassMessages(data.messages);
+        setClassHasMore(data.has_more);
+        setClassNextBefore(data.next_before);
         setChatEnabled(data.chat_enabled);
-        latestIdRef.current = data.messages[data.messages.length - 1]?.id || null;
+        latestClassIdRef.current = data.messages[data.messages.length - 1]?.id || null;
         scrollToBottom("auto");
-        await markRead();
+        await markClassRead();
       } catch (err) {
         if (!active) return;
         if (err instanceof ApiError && err.code === "CHAT_DISABLED") {
           setChatEnabled(false);
         } else if (!(err instanceof DOMException && err.name === "AbortError")) {
-          setError(getLocalizedApiError(err, lang, t.chat_error));
+          setClassError(getLocalizedApiError(err, lang, t.chat_error));
         }
       } finally {
-        if (active) setLoading(false);
+        if (active) setClassLoading(false);
       }
     })();
 
@@ -156,59 +235,194 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, classroomId, lang]);
+  }, [open, classroomId, tab, lang]);
 
-  // Poll only while the drawer is open and visible.
+  // Poll the class chat only while its tab is visible.
   useEffect(() => {
-    if (!open || !classroomId || !chatEnabled) return;
+    if (!open || !classroomId || tab !== "class" || !chatEnabled) return;
 
     const interval = window.setInterval(async () => {
-      if (pollBusyRef.current || document.visibilityState !== "visible") return;
-      pollBusyRef.current = true;
+      if (classPollBusyRef.current || document.visibilityState !== "visible") return;
+      classPollBusyRef.current = true;
       try {
         const data = await apiClient.listChatMessages(classroomId, {
-          after: latestIdRef.current || undefined,
+          after: latestClassIdRef.current || undefined,
           limit: 100,
         });
         if (data.messages.length > 0) {
-          setMessages((prev) => {
+          setClassMessages((prev) => {
             const known = new Set(prev.map((message) => message.id));
             const fresh = data.messages.filter((message) => !known.has(message.id));
             return fresh.length > 0 ? [...prev, ...fresh] : prev;
           });
-          latestIdRef.current = data.messages[data.messages.length - 1]?.id || latestIdRef.current;
-          scrollToBottom();
-          await markRead();
+          latestClassIdRef.current =
+            data.messages[data.messages.length - 1]?.id || latestClassIdRef.current;
+          scrollToBottomIfNear();
+          await markClassRead();
         }
       } catch (err) {
         if (err instanceof ApiError && err.code === "CHAT_DISABLED") {
           setChatEnabled(false);
         }
       } finally {
-        pollBusyRef.current = false;
+        classPollBusyRef.current = false;
       }
     }, 4000);
 
     return () => window.clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, classroomId, chatEnabled]);
+  }, [open, classroomId, tab, chatEnabled]);
 
-  // While closed, refresh the unread badge periodically (one tiny query).
+  // Focus the composer when a direct thread is opened.
   useEffect(() => {
-    if (open || !classroomId) return;
+    if (!open || !activePeer) return;
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 80);
+    return () => window.clearTimeout(timer);
+  }, [open, activePeer?.user_id]);
+
+  // Load the contact list whenever the direct tab is shown without an open thread.
+  useEffect(() => {
+    if (!open || tab !== "direct" || activePeer) return;
+
+    let active = true;
+    const controller = new AbortController();
+    setConversationsLoading(true);
+    setDmError(null);
+
+    const load = async (initial: boolean) => {
+      try {
+        const data = await apiClient.listDirectConversations(controller.signal);
+        if (!active) return;
+        setConversations(data.conversations);
+        setUnreadDirect(data.unread_count);
+      } catch (err) {
+        if (active && initial && !(err instanceof DOMException && err.name === "AbortError")) {
+          setDmError(getLocalizedApiError(err, lang, t.chat_direct_error));
+        }
+      } finally {
+        if (active && initial) setConversationsLoading(false);
+      }
+    };
+
+    load(true);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") load(false);
+    }, 10000);
+
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab, activePeer?.user_id, lang]);
+
+  // Load a direct thread.
+  useEffect(() => {
+    if (!open || tab !== "direct" || !activePeer) return;
+
+    let active = true;
+    const controller = new AbortController();
+    const peerId = activePeer.user_id;
+    setDmLoading(true);
+    setDmError(null);
+    setDmMessages([]);
+    setDmHasMore(false);
+    setDmNextBefore(null);
+    latestDmIdRef.current = null;
+
+    (async () => {
+      try {
+        const data = await apiClient.listDirectMessages(peerId, {
+          limit: 50,
+          signal: controller.signal,
+        });
+        if (!active) return;
+        setDmMessages(data.messages);
+        setDmHasMore(data.has_more);
+        setDmNextBefore(data.next_before);
+        setActivePeer((prev) =>
+          prev && prev.user_id === peerId
+            ? {
+                ...prev,
+                username: data.peer.username,
+                avatar_url: data.peer.avatar_url,
+              }
+            : prev
+        );
+        latestDmIdRef.current = data.messages[data.messages.length - 1]?.id || null;
+        scrollToBottom("auto");
+        await markDirectRead(peerId);
+      } catch (err) {
+        if (active && !(err instanceof DOMException && err.name === "AbortError")) {
+          setDmError(getLocalizedApiError(err, lang, t.chat_direct_error));
+        }
+      } finally {
+        if (active) setDmLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab, activePeer?.user_id, lang]);
+
+  // Poll the open direct thread.
+  useEffect(() => {
+    if (!open || tab !== "direct" || !activePeer) return;
+    const peerId = activePeer.user_id;
+
+    const interval = window.setInterval(async () => {
+      if (dmPollBusyRef.current || document.visibilityState !== "visible") return;
+      dmPollBusyRef.current = true;
+      try {
+        const data = await apiClient.listDirectMessages(peerId, {
+          after: latestDmIdRef.current || undefined,
+          limit: 100,
+        });
+        if (data.messages.length > 0) {
+          setDmMessages((prev) => {
+            const known = new Set(prev.map((message) => message.id));
+            const fresh = data.messages.filter((message) => !known.has(message.id));
+            return fresh.length > 0 ? [...prev, ...fresh] : prev;
+          });
+          latestDmIdRef.current =
+            data.messages[data.messages.length - 1]?.id || latestDmIdRef.current;
+          scrollToBottomIfNear();
+          await markDirectRead(peerId);
+        }
+      } catch {
+        // Polling failures are silent; the open thread remains usable.
+      } finally {
+        dmPollBusyRef.current = false;
+      }
+    }, 4000);
+
+    return () => window.clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab, activePeer?.user_id]);
+
+  // Header badge summary: classroom unread when its tab is not open, plus all
+  // direct messages. Hidden tabs skip the request entirely.
+  useEffect(() => {
+    if (!classroomId) return;
     let active = true;
 
     const loadSummary = async () => {
-      // Hidden tabs do not need unread polling; the next visible tick refreshes it.
       if (document.visibilityState !== "visible") return;
       try {
-        const summary = await apiClient.getChatSummary(classroomId);
-        if (active) {
-          setChatEnabled(summary.chat_enabled);
-          onUnreadChange(summary.unread_count);
-        }
+        const [summary, dm] = await Promise.all([
+          apiClient.getChatSummary(classroomId),
+          apiClient.getDirectSummary(),
+        ]);
+        if (!active) return;
+        if (!(open && tab === "class")) setUnreadClass(summary.unread_count);
+        setUnreadDirect(dm.unread_count);
+        setChatEnabled(summary.chat_enabled);
       } catch {
-        // Ignore badge errors; the chat itself will report problems when opened.
+        // Ignore badge errors; the chat itself reports problems when opened.
       }
     };
 
@@ -218,7 +432,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       active = false;
       window.clearInterval(interval);
     };
-  }, [open, classroomId, onUnreadChange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classroomId, open, tab]);
 
   useEffect(() => {
     if (!open) return;
@@ -238,75 +453,193 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
 
   if (!open || !currentClassroom) return null;
 
-  const loadOlder = async () => {
-    if (!nextBefore || loadingOlder) return;
+  const activeError = tab === "class" ? classError : dmError;
+
+  const loadOlderClass = async () => {
+    if (!classNextBefore || classLoadingOlder) return;
     const element = scrollRef.current;
     const previousHeight = element?.scrollHeight || 0;
-    setLoadingOlder(true);
+    setClassLoadingOlder(true);
     try {
       const data = await apiClient.listChatMessages(classroomId, {
-        before: nextBefore,
+        before: classNextBefore,
         limit: 50,
       });
-      setMessages((prev) => {
+      setClassMessages((prev) => {
         const known = new Set(prev.map((message) => message.id));
         return [...data.messages.filter((message) => !known.has(message.id)), ...prev];
       });
-      setHasMore(data.has_more);
-      setNextBefore(data.next_before);
+      setClassHasMore(data.has_more);
+      setClassNextBefore(data.next_before);
       requestAnimationFrame(() => {
         if (element) element.scrollTop = element.scrollHeight - previousHeight;
       });
     } catch (err) {
-      setError(getLocalizedApiError(err, lang, t.chat_error));
+      setClassError(getLocalizedApiError(err, lang, t.chat_error));
     } finally {
-      setLoadingOlder(false);
+      setClassLoadingOlder(false);
     }
   };
 
-  const sendMessage = async (event?: React.FormEvent) => {
-    event?.preventDefault();
-    const body = draft.trim();
-    if (!body || sending || !chatEnabled) return;
+  const loadOlderDirect = async () => {
+    if (!activePeer || !dmNextBefore || dmLoadingOlder) return;
+    const element = scrollRef.current;
+    const previousHeight = element?.scrollHeight || 0;
+    setDmLoadingOlder(true);
+    try {
+      const data = await apiClient.listDirectMessages(activePeer.user_id, {
+        before: dmNextBefore,
+        limit: 50,
+      });
+      setDmMessages((prev) => {
+        const known = new Set(prev.map((message) => message.id));
+        return [...data.messages.filter((message) => !known.has(message.id)), ...prev];
+      });
+      setDmHasMore(data.has_more);
+      setDmNextBefore(data.next_before);
+      requestAnimationFrame(() => {
+        if (element) element.scrollTop = element.scrollHeight - previousHeight;
+      });
+    } catch (err) {
+      setDmError(getLocalizedApiError(err, lang, t.chat_direct_error));
+    } finally {
+      setDmLoadingOlder(false);
+    }
+  };
 
-    setSending(true);
-    setError(null);
+  const sendClassMessage = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    const body = classDraft.trim();
+    if (!body || classSending || !chatEnabled) return;
+
+    setClassSending(true);
+    setClassError(null);
     try {
       const message = await apiClient.sendChatMessage(classroomId, body);
-      setMessages((prev) => {
+      setClassMessages((prev) => {
         if (prev.some((item) => item.id === message.id)) return prev;
         return [...prev, message];
       });
-      latestIdRef.current = message.id;
-      setDraft("");
+      latestClassIdRef.current = message.id;
+      setClassDraft("");
       scrollToBottom();
-      await markRead();
+      await markClassRead();
     } catch (err) {
-      setError(getLocalizedApiError(err, lang, t.chat_error));
+      setClassError(getLocalizedApiError(err, lang, t.chat_error));
     } finally {
-      setSending(false);
+      setClassSending(false);
+    }
+  };
+
+  const sendDirectMessage = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    const body = dmDraft.trim();
+    if (!body || dmSending || !activePeer) return;
+
+    setDmSending(true);
+    setDmError(null);
+    try {
+      const message = await apiClient.sendDirectMessage(activePeer.user_id, body);
+      setDmMessages((prev) => {
+        if (prev.some((item) => item.id === message.id)) return prev;
+        return [...prev, message];
+      });
+      latestDmIdRef.current = message.id;
+      setDmDraft("");
+      scrollToBottom();
+      setConversations((prev) => {
+        const rest = prev.filter((conversation) => conversation.user_id !== activePeer.user_id);
+        const current =
+          prev.find((conversation) => conversation.user_id === activePeer.user_id) || activePeer;
+        return [
+          {
+            ...current,
+            last_message: { body: message.body, created_at: message.created_at, mine: true },
+            unread_count: 0,
+          },
+          ...rest,
+        ];
+      });
+    } catch (err) {
+      setDmError(getLocalizedApiError(err, lang, t.chat_direct_error));
+    } finally {
+      setDmSending(false);
     }
   };
 
   const toggleChat = async () => {
     if (!canToggle || toggling) return;
     setToggling(true);
-    setError(null);
+    setClassError(null);
     try {
       const result = await apiClient.setChatEnabled(classroomId, !chatEnabled);
       setChatEnabled(result.chat_enabled);
       await refreshClassrooms();
-      if (result.chat_enabled) {
-        setError(null);
-      }
     } catch (err) {
-      setError(getLocalizedApiError(err, lang, t.chat_error));
+      setClassError(getLocalizedApiError(err, lang, t.chat_error));
     } finally {
       setToggling(false);
     }
   };
 
+  const openDirect = (peer: DirectConversation) => {
+    setActivePeer(peer);
+    setTab("direct");
+    setDmDraft("");
+    setDmError(null);
+    if (peer.unread_count > 0) {
+      setUnreadDirect((current) => Math.max(0, current - peer.unread_count));
+    }
+  };
+
+  const openDirectForMember = (member: ClassMember) => {
+    const existing = conversations.find((conversation) => conversation.user_id === member.user_id);
+    openDirect(
+      existing || {
+        user_id: member.user_id,
+        username: member.username,
+        avatar_url: member.avatar_url,
+        last_message: null,
+        unread_count: 0,
+      }
+    );
+  };
+
+  const closeDirect = () => {
+    setActivePeer(null);
+    setDmMessages([]);
+    setDmDraft("");
+    setDmError(null);
+  };
+
   let lastDay = "";
+
+  const renderDay = (iso: string) => {
+    const day = formatDay(iso, lang);
+    if (day === lastDay) return null;
+    lastDay = day;
+    return (
+      <div className="flex items-center gap-3 py-2">
+        <div className="h-px flex-1 bg-zinc-200/80 dark:bg-zinc-700/70" />
+        <span className="rounded-full bg-white/70 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-zinc-400 dark:bg-zinc-800/70 dark:text-zinc-500">
+          {day}
+        </span>
+        <div className="h-px flex-1 bg-zinc-200/80 dark:bg-zinc-700/70" />
+      </div>
+    );
+  };
+
+  const renderEmptyState = (title: string, description: string) => (
+    <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-3 px-8 text-center">
+      <div className="flex h-14 w-14 items-center justify-center rounded-3xl bg-white/80 shadow-sm ring-1 ring-zinc-200/80 dark:bg-zinc-800/80 dark:ring-zinc-700">
+        <MessageSquare className="h-6 w-6 text-zinc-400 dark:text-zinc-500" />
+      </div>
+      <p className="text-xs font-extrabold text-zinc-700 dark:text-zinc-200">{title}</p>
+      <p className="max-w-[260px] text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+        {description}
+      </p>
+    </div>
+  );
 
   return (
     <div id="chat-drawer" className="fixed inset-0 z-[80]">
@@ -314,36 +647,82 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
         type="button"
         aria-label={t.close}
         onClick={onClose}
-        className="absolute inset-0 h-full w-full cursor-default bg-black/50 backdrop-blur-[2px]"
+        className="absolute inset-0 h-full w-full cursor-default bg-zinc-950/45 backdrop-blur-sm"
       />
 
       <aside
-        className="absolute right-0 top-0 flex h-full w-full flex-col border-l-2 border-zinc-900 bg-white shadow-2xl dark:border-zinc-700 dark:bg-zinc-900 sm:w-[440px]"
+        className="absolute right-0 top-0 flex h-full w-full flex-col overflow-hidden bg-white/90 shadow-[0_0_80px_-20px_rgba(24,24,27,0.6)] backdrop-blur-2xl dark:bg-zinc-900/90 sm:w-[460px] sm:rounded-l-[30px] sm:border-l sm:border-white/60 dark:sm:border-zinc-700/70"
         aria-label={t.chat_title}
       >
-        <header className="flex items-start justify-between gap-3 border-b-2 border-zinc-900 bg-zinc-900 px-4 py-4 text-white dark:border-zinc-700 dark:bg-zinc-950">
-          <div className="min-w-0">
-            <h2 className="flex items-center gap-2 text-sm font-extrabold tracking-tight">
-              <MessageSquare className="h-4 w-4 shrink-0" />
-              <span className="truncate">{t.chat_title}</span>
-            </h2>
-            <p className="mt-1 truncate text-[11px] font-semibold text-zinc-300">
-              {currentClassroom.name} · {members.length} {pluralMembers(members.length, lang)}
-            </p>
+        <header className="bg-gradient-to-br from-zinc-900 via-zinc-900 to-zinc-800 px-4 pb-4 pt-4 text-white dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-2 text-sm font-extrabold tracking-tight">
+                <MessageSquare className="h-4 w-4 shrink-0" />
+                <span className="truncate">{t.chat_title}</span>
+              </h2>
+              <p className="mt-1 truncate text-[11px] font-semibold text-zinc-300">
+                {activePeer && tab === "direct"
+                  ? `${activePeer.username} · ${t.chat_tab_direct.toLowerCase()}`
+                  : `${currentClassroom.name} · ${t.chat_subtitle}`}
+              </p>
+            </div>
+            <button
+              id="chat-close-btn"
+              type="button"
+              onClick={onClose}
+              className="shrink-0 rounded-full p-1.5 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+              aria-label={t.close}
+            >
+              <X className="h-5 w-5" />
+            </button>
           </div>
-          <button
-            id="chat-close-btn"
-            type="button"
-            onClick={onClose}
-            className="shrink-0 p-1 text-zinc-400 hover:text-white"
-            aria-label={t.close}
-          >
-            <X className="h-5 w-5" />
-          </button>
+
+          <div className="mt-3 flex gap-1 rounded-2xl bg-white/10 p-1 ring-1 ring-white/10">
+            <button
+              id="chat-tab-class"
+              type="button"
+              onClick={() => {
+                setTab("class");
+                setActivePeer(null);
+              }}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[11px] font-bold transition ${
+                tab === "class"
+                  ? "bg-white text-zinc-900 shadow-sm"
+                  : "text-zinc-300 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              {t.chat_tab_class}
+              {unreadClass > 0 && tab !== "class" && (
+                <span className="rounded-full bg-red-500 px-1.5 text-[9px] font-extrabold text-white">
+                  {unreadClass > 99 ? "99+" : unreadClass}
+                </span>
+              )}
+            </button>
+            <button
+              id="chat-tab-direct"
+              type="button"
+              onClick={() => setTab("direct")}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[11px] font-bold transition ${
+                tab === "direct"
+                  ? "bg-white text-zinc-900 shadow-sm"
+                  : "text-zinc-300 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              {t.chat_tab_direct}
+              {unreadDirect > 0 && tab !== "direct" && (
+                <span className="rounded-full bg-red-500 px-1.5 text-[9px] font-extrabold text-white">
+                  {unreadDirect > 99 ? "99+" : unreadDirect}
+                </span>
+              )}
+            </button>
+          </div>
         </header>
 
-        {canToggle && (
-          <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-2.5 dark:border-zinc-800 dark:bg-zinc-800/60">
+        {tab === "class" && canToggle && (
+          <div className="flex items-center justify-between gap-3 border-b border-zinc-200/70 bg-white/50 px-4 py-2.5 backdrop-blur-sm dark:border-zinc-800/80 dark:bg-zinc-800/30">
             <span className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-600 dark:text-zinc-300">
               {chatEnabled ? (
                 <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -357,10 +736,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
               type="button"
               onClick={toggleChat}
               disabled={toggling}
-              className={`border px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+              className={`rounded-full border px-3 py-1 text-[11px] font-bold transition-colors disabled:opacity-50 ${
                 chatEnabled
-                  ? "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-700"
-                  : "border-emerald-600 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300"
+                  ? "border-zinc-200 bg-white/80 text-zinc-700 hover:bg-white dark:border-zinc-600 dark:bg-zinc-900/70 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  : "border-emerald-600/40 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300"
               }`}
             >
               {toggling ? t.saving : chatEnabled ? t.chat_disable : t.chat_enable}
@@ -368,171 +747,343 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
           </div>
         )}
 
-        <section className="border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-            <Users className="h-3.5 w-3.5" />
-            {t.chat_members}
-          </div>
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {members.map((member) => (
-              <div
-                key={member.id}
-                className="flex w-[74px] shrink-0 flex-col items-center gap-1.5"
-                title={`${member.username} · ${member.role}`}
-              >
-                <Avatar username={member.username} url={member.avatar_url} size="sm" />
-                <span className="w-full truncate text-center text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
-                  {member.username}
-                </span>
+        {tab === "class" && (
+          <section className="border-b border-zinc-200/70 px-4 py-3 dark:border-zinc-800/80">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                <Users className="h-3.5 w-3.5" />
+                {t.chat_members}
               </div>
-            ))}
+              <span className="truncate text-[10px] font-medium text-zinc-400 dark:text-zinc-500">
+                {t.chat_contact_hint}
+              </span>
+            </div>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {members.map((member) => (
+                <button
+                  key={member.id}
+                  type="button"
+                  disabled={member.user_id === user?.id}
+                  onClick={() => openDirectForMember(member)}
+                  className="group flex w-[74px] shrink-0 flex-col items-center gap-1.5 rounded-2xl px-1 py-1 transition hover:bg-zinc-900/5 disabled:cursor-default disabled:opacity-60 dark:hover:bg-white/5"
+                  title={
+                    member.user_id === user?.id
+                      ? `${member.username} · ${t.chat_you}`
+                      : `${member.username} · ${t.chat_direct_start}`
+                  }
+                >
+                  <Avatar
+                    username={member.username}
+                    url={member.avatar_url}
+                    size="sm"
+                    className="rounded-full ring-2 ring-white/80 transition group-hover:ring-zinc-900/10 dark:ring-zinc-800"
+                  />
+                  <span className="w-full truncate text-center text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
+                    {member.username}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {tab === "direct" && !activePeer && (
+          <div className="border-b border-zinc-200/70 px-4 py-3 dark:border-zinc-800/80">
+            <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+              <MessageSquare className="h-3.5 w-3.5" />
+              {t.chat_direct_title}
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+              {t.chat_direct_desc}
+            </p>
           </div>
-        </section>
+        )}
+
+        {tab === "direct" && activePeer && (
+          <div className="flex items-center gap-2 border-b border-zinc-200/70 px-3 py-2.5 dark:border-zinc-800/80">
+            <button
+              id="dm-back-btn"
+              type="button"
+              onClick={closeDirect}
+              className="rounded-full p-1.5 text-zinc-500 transition hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-zinc-100"
+              aria-label={t.chat_direct_back}
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <Avatar
+              username={activePeer.username}
+              url={activePeer.avatar_url}
+              size="xs"
+              className="rounded-full"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
+                {activePeer.username}
+              </p>
+              <p className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                {t.chat_tab_direct}
+              </p>
+            </div>
+          </div>
+        )}
 
         <div
           ref={scrollRef}
           id="chat-messages"
-          className="flex-1 space-y-2 overflow-y-auto bg-zinc-50/70 px-3 py-3 dark:bg-zinc-950/40"
+          className="flex-1 overflow-y-auto bg-zinc-50/50 px-3 py-3 dark:bg-zinc-950/30"
         >
-          {!chatEnabled ? (
-            <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-3 px-8 text-center">
-              <div className="flex h-12 w-12 items-center justify-center border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/40">
-                <Lock className="h-5 w-5 text-amber-700 dark:text-amber-300" />
+          {tab === "class" ? (
+            !chatEnabled ? (
+              <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-3 px-8 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-3xl bg-amber-50 ring-1 ring-amber-500/30 dark:bg-amber-950/40">
+                  <Lock className="h-6 w-6 text-amber-700 dark:text-amber-300" />
+                </div>
+                <p className="text-xs font-extrabold text-zinc-700 dark:text-zinc-200">
+                  {t.chat_disabled_title}
+                </p>
+                <p className="max-w-[260px] text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {t.chat_disabled_desc}
+                </p>
               </div>
-              <p className="text-xs font-extrabold text-zinc-700 dark:text-zinc-200">
-                {t.chat_disabled_title}
-              </p>
-              <p className="max-w-[260px] text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                {t.chat_disabled_desc}
-              </p>
-            </div>
-          ) : loading ? (
+            ) : classLoading ? (
+              <div className="flex items-center justify-center gap-2 py-10 text-xs font-semibold text-zinc-500">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {t.chat_loading}
+              </div>
+            ) : (
+              <>
+                {classHasMore && (
+                  <div className="pb-2 text-center">
+                    <button
+                      type="button"
+                      onClick={loadOlderClass}
+                      disabled={classLoadingOlder}
+                      className="rounded-full bg-white/70 px-3 py-1 text-[11px] font-bold text-zinc-600 shadow-sm ring-1 ring-zinc-200 transition hover:bg-white disabled:opacity-50 dark:bg-zinc-800/70 dark:text-zinc-300 dark:ring-zinc-700"
+                    >
+                      {classLoadingOlder ? t.saving : t.chat_load_earlier}
+                    </button>
+                  </div>
+                )}
+
+                {classMessages.length === 0
+                  ? renderEmptyState(t.chat_empty, t.chat_empty_desc)
+                  : classMessages.map((message) => {
+                      const mine = isClassMessageMine(message);
+                      return (
+                        <React.Fragment key={message.id}>
+                          {renderDay(message.created_at)}
+                          <div className={`mb-1.5 flex gap-2 ${mine ? "justify-end" : "justify-start"}`}>
+                            {!mine && (
+                              <Avatar
+                                username={message.sender_username}
+                                url={message.sender_avatar_url}
+                                size="xs"
+                                className="mt-0.5 rounded-full"
+                              />
+                            )}
+                            <div
+                              className={`flex max-w-[82%] flex-col ${mine ? "items-end" : "items-start"}`}
+                            >
+                              {!mine && (
+                                <span className="mb-1 pl-1 text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+                                  {message.sender_username}
+                                </span>
+                              )}
+                              <div
+                                className={`whitespace-pre-wrap break-words px-3.5 py-2 text-[12px] leading-relaxed shadow-sm ${
+                                  mine
+                                    ? "rounded-2xl rounded-br-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                                    : "rounded-2xl rounded-bl-md border border-zinc-200/80 bg-white/90 text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800/90 dark:text-zinc-100"
+                                }`}
+                              >
+                                {message.body}
+                              </div>
+                              <span
+                                className={`mt-1 text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500 ${
+                                  mine ? "pr-1" : "pl-1"
+                                }`}
+                              >
+                                {formatTime(message.created_at, lang)}
+                              </span>
+                            </div>
+                          </div>
+                        </React.Fragment>
+                      );
+                    })}
+              </>
+            )
+          ) : !activePeer ? (
+            conversationsLoading ? (
+              <div className="flex items-center justify-center gap-2 py-10 text-xs font-semibold text-zinc-500">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {t.chat_loading}
+              </div>
+            ) : conversations.length === 0 ? (
+              renderEmptyState(t.chat_direct_empty_title, t.chat_direct_empty_desc)
+            ) : (
+              <div className="space-y-1">
+                {conversations.map((conversation) => (
+                  <button
+                    key={conversation.user_id}
+                    id={`dm-conversation-${conversation.user_id}`}
+                    type="button"
+                    onClick={() => openDirect(conversation)}
+                    className="flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition hover:bg-white/80 dark:hover:bg-zinc-800/70"
+                  >
+                    <Avatar
+                      username={conversation.username}
+                      url={conversation.avatar_url}
+                      size="md"
+                      className="rounded-full"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
+                          {conversation.username}
+                        </span>
+                        {conversation.last_message && (
+                          <span className="shrink-0 text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                            {formatConversationTime(conversation.last_message.created_at, lang)}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 flex items-center justify-between gap-2">
+                        <span
+                          className={`min-w-0 flex-1 truncate text-[11px] ${
+                            conversation.unread_count > 0
+                              ? "font-bold text-zinc-800 dark:text-zinc-100"
+                              : "text-zinc-500 dark:text-zinc-400"
+                          }`}
+                        >
+                          {conversation.last_message
+                            ? `${
+                                conversation.last_message.mine ? `${t.chat_direct_you}: ` : ""
+                              }${conversation.last_message.body}`
+                            : t.chat_direct_start}
+                        </span>
+                        {conversation.unread_count > 0 ? (
+                          <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-extrabold text-white">
+                            {conversation.unread_count > 99 ? "99+" : conversation.unread_count}
+                          </span>
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-300 dark:text-zinc-600" />
+                        )}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : dmLoading ? (
             <div className="flex items-center justify-center gap-2 py-10 text-xs font-semibold text-zinc-500">
               <Loader2 className="h-4 w-4 animate-spin" />
               {t.chat_loading}
             </div>
           ) : (
             <>
-              {hasMore && (
+              {dmHasMore && (
                 <div className="pb-2 text-center">
                   <button
                     type="button"
-                    onClick={loadOlder}
-                    disabled={loadingOlder}
-                    className="text-[11px] font-bold text-zinc-600 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-300 dark:hover:text-white"
+                    onClick={loadOlderDirect}
+                    disabled={dmLoadingOlder}
+                    className="rounded-full bg-white/70 px-3 py-1 text-[11px] font-bold text-zinc-600 shadow-sm ring-1 ring-zinc-200 transition hover:bg-white disabled:opacity-50 dark:bg-zinc-800/70 dark:text-zinc-300 dark:ring-zinc-700"
                   >
-                    {loadingOlder ? t.saving : t.chat_load_earlier}
+                    {dmLoadingOlder ? t.saving : t.chat_load_earlier}
                   </button>
                 </div>
               )}
 
-              {messages.length === 0 ? (
-                <div className="flex h-full min-h-[180px] flex-col items-center justify-center gap-2 px-6 text-center">
-                  <MessageSquare className="h-8 w-8 text-zinc-300 dark:text-zinc-700" />
-                  <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                    {t.chat_empty}
-                  </p>
-                </div>
-              ) : (
-                messages.map((message) => {
-                  const mine = isMine(message);
-                  const day = formatDay(message.created_at, lang);
-                  const showDay = day !== lastDay;
-                  lastDay = day;
-
-                  return (
-                    <React.Fragment key={message.id}>
-                      {showDay && (
-                        <div className="flex items-center gap-2 py-2">
-                          <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
-                            {day}
-                          </span>
-                          <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
-                        </div>
-                      )}
-                      <div className={`flex gap-2 ${mine ? "justify-end" : "justify-start"}`}>
-                        {!mine && (
-                          <Avatar
-                            username={message.sender_username}
-                            url={message.sender_avatar_url}
-                            size="xs"
-                            className="mt-0.5"
-                          />
-                        )}
-                        <div className={`max-w-[82%] ${mine ? "items-end" : "items-start"} flex flex-col`}>
+              {dmMessages.length === 0
+                ? renderEmptyState(t.chat_direct_empty_title, t.chat_direct_no_messages)
+                : dmMessages.map((message) => {
+                    const mine = isDmMine(message);
+                    return (
+                      <React.Fragment key={message.id}>
+                        {renderDay(message.created_at)}
+                        <div className={`mb-1.5 flex gap-2 ${mine ? "justify-end" : "justify-start"}`}>
                           {!mine && (
-                            <span className="mb-1 pl-0.5 text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
-                              {message.sender_username}
-                            </span>
+                            <Avatar
+                              username={message.sender_username}
+                              url={message.sender_avatar_url}
+                              size="xs"
+                              className="mt-0.5 rounded-full"
+                            />
                           )}
                           <div
-                            className={`whitespace-pre-wrap break-words border-2 px-3 py-2 text-[12px] leading-relaxed ${
-                              mine
-                                ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
-                                : "border-zinc-200 bg-white text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
-                            }`}
+                            className={`flex max-w-[82%] flex-col ${mine ? "items-end" : "items-start"}`}
                           >
-                            {message.body}
+                            {!mine && (
+                              <span className="mb-1 pl-1 text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+                                {message.sender_username}
+                              </span>
+                            )}
+                            <div
+                              className={`whitespace-pre-wrap break-words px-3.5 py-2 text-[12px] leading-relaxed shadow-sm ${
+                                mine
+                                  ? "rounded-2xl rounded-br-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                                  : "rounded-2xl rounded-bl-md border border-zinc-200/80 bg-white/90 text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800/90 dark:text-zinc-100"
+                              }`}
+                            >
+                              {message.body}
+                            </div>
+                            <span
+                              className={`mt-1 text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500 ${
+                                mine ? "pr-1" : "pl-1"
+                              }`}
+                            >
+                              {formatTime(message.created_at, lang)}
+                            </span>
                           </div>
-                          <span
-                            className={`mt-1 text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500 ${
-                              mine ? "pr-0.5" : "pl-0.5"
-                            }`}
-                          >
-                            {formatTime(message.created_at, lang)}
-                          </span>
                         </div>
-                      </div>
-                    </React.Fragment>
-                  );
-                })
-              )}
+                      </React.Fragment>
+                    );
+                  })}
             </>
           )}
         </div>
 
-        {error && (
-          <div className="mx-3 mb-2 flex items-start gap-2 border-2 border-red-600 bg-red-50 p-2.5 text-[11px] font-semibold text-red-800 dark:bg-red-950/40 dark:text-red-300">
+        {activeError && (
+          <div className="mx-3 mb-2 flex items-start gap-2 rounded-2xl border border-red-600/30 bg-red-50/80 p-2.5 text-[11px] font-semibold text-red-800 backdrop-blur-sm dark:bg-red-950/40 dark:text-red-300">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{error}</span>
+            <span>{activeError}</span>
           </div>
         )}
 
-        {chatEnabled ? (
+        {tab === "class" && chatEnabled && (
           <form
-            onSubmit={sendMessage}
-            className="border-t-2 border-zinc-900 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-900"
+            onSubmit={sendClassMessage}
+            className="border-t border-zinc-200/70 bg-white/60 p-3 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/60"
           >
             <div className="flex items-end gap-2">
               <textarea
                 ref={inputRef}
                 id="chat-message-input"
-                value={draft}
+                value={classDraft}
                 onChange={(event) => {
-                  setDraft(event.target.value);
-                  if (error) setError(null);
+                  setClassDraft(event.target.value);
+                  if (classError) setClassError(null);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey) {
                     event.preventDefault();
-                    sendMessage();
+                    sendClassMessage();
                   }
                 }}
                 rows={2}
                 maxLength={2000}
                 placeholder={t.chat_placeholder}
-                className="max-h-28 min-h-[44px] flex-1 resize-none border-2 border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 placeholder-zinc-400 focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-zinc-300"
+                className="max-h-28 min-h-[44px] flex-1 resize-none rounded-2xl border border-zinc-200/80 bg-white/80 px-3.5 py-2.5 text-sm text-zinc-900 shadow-sm outline-none placeholder-zinc-400 transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:focus:border-zinc-300 dark:focus:ring-white/10"
               />
               <button
                 id="chat-send-btn"
                 type="submit"
-                disabled={sending || !draft.trim()}
-                className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center bg-zinc-900 text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                disabled={classSending || !classDraft.trim()}
+                className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
                 title={t.chat_send}
                 aria-label={t.chat_send}
               >
-                {sending ? (
+                {classSending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <Send className="h-4 w-4" />
@@ -540,10 +1091,56 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
               </button>
             </div>
             <p className="mt-1.5 text-right text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500">
-              {draft.length}/2000
+              {classDraft.length}/2000
             </p>
           </form>
-        ) : null}
+        )}
+
+        {tab === "direct" && activePeer && (
+          <form
+            onSubmit={sendDirectMessage}
+            className="border-t border-zinc-200/70 bg-white/60 p-3 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/60"
+          >
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={inputRef}
+                id="dm-message-input"
+                value={dmDraft}
+                onChange={(event) => {
+                  setDmDraft(event.target.value);
+                  if (dmError) setDmError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    sendDirectMessage();
+                  }
+                }}
+                rows={2}
+                maxLength={2000}
+                placeholder={t.chat_placeholder}
+                className="max-h-28 min-h-[44px] flex-1 resize-none rounded-2xl border border-zinc-200/80 bg-white/80 px-3.5 py-2.5 text-sm text-zinc-900 shadow-sm outline-none placeholder-zinc-400 transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:focus:border-zinc-300 dark:focus:ring-white/10"
+              />
+              <button
+                id="dm-send-btn"
+                type="submit"
+                disabled={dmSending || !dmDraft.trim()}
+                className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                title={t.chat_send}
+                aria-label={t.chat_send}
+              >
+                {dmSending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+            <p className="mt-1.5 text-right text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500">
+              {dmDraft.length}/2000
+            </p>
+          </form>
+        )}
       </aside>
     </div>
   );

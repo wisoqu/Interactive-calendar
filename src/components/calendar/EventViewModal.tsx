@@ -32,16 +32,16 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
       role="dialog"
       aria-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/45 p-4 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md border-2 border-zinc-900 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-6 shadow-xl relative space-y-4 text-zinc-900 dark:text-zinc-100"
+        className="relative w-full max-w-md space-y-4 rounded-[28px] border border-white/70 bg-white/85 p-6 text-zinc-900 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/85 dark:text-zinc-100"
       >
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 focus:outline-none cursor-pointer"
+          className="absolute right-4 top-4 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-zinc-100"
           aria-label="Close"
         >
           <X className="h-5 w-5" />
@@ -49,7 +49,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
 
         <h3 className="text-lg font-extrabold tracking-tight pr-6">{event.title}</h3>
 
-        <div className="text-xs text-zinc-600 dark:text-zinc-300 space-y-1.5 border-y border-zinc-200 dark:border-zinc-800 py-3">
+        <div className="space-y-1.5 rounded-2xl border border-zinc-200/80 bg-white/60 px-3 py-3 text-xs text-zinc-600 dark:border-zinc-700/70 dark:bg-zinc-800/40 dark:text-zinc-300">
           <div className="flex items-center gap-2 font-mono tabular-nums font-semibold">
             <Clock className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
             <span>
@@ -86,7 +86,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
           <button
             type="button"
             onClick={onClose}
-            className="bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 py-2 px-4 text-xs font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 cursor-pointer"
+            className="cursor-pointer rounded-2xl bg-zinc-900 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
             {lang === "ru" ? "Закрыть" : "Close"}
           </button>

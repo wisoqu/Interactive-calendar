@@ -20,8 +20,8 @@ function envPositiveInt(name: string, fallback: number): number {
 }
 
 /**
- * Sliding-window limits. Keying strategy matters for real schools: dozens of
- * students often share one NAT/public IP, so account-scoped routes are keyed by
+ * Sliding-window limits. Keying strategy matters for shared networks: dozens
+ * of users often share one NAT/public IP, so account-scoped routes are keyed by
  * the submitted username/email and invite-code joins by the authenticated user.
  * Optional RATE_LIMIT_*_MAX env variables let administrators tune the limits.
  */
@@ -329,7 +329,7 @@ export function createLoadClassroomMember(db: Database.Database): RequestHandler
     if (!membership) {
       res.status(403).json({
         code: "NOT_A_MEMBER",
-        detail: "Вы не состоите в этом классе.",
+        detail: "Вы не состоите в этой группе.",
       });
       return;
     }
@@ -351,7 +351,7 @@ export function requireClassroomRole(allowedRoles: MemberRole[], ownerOnlyDetail
         detail:
           ownerOnlyDetail ||
           (isOwnerOnly
-            ? "Это действие доступно только владельцу класса."
+            ? "Это действие доступно только владельцу группы."
             : "Недостаточно прав для выполнения этого действия."),
       });
       return;

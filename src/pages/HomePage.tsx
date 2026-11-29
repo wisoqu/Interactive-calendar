@@ -45,13 +45,13 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
     } catch (err) {
       setNotice({
         variant: "error",
-        title: lang === "ru" ? "Не удалось создать класс" : "Could not create classroom",
+        title: lang === "ru" ? "Не удалось создать группу" : "Could not create group",
         message: getLocalizedApiError(
           err,
           lang,
           lang === "ru"
-            ? "Проверьте корректность названия класса (от 2 до 100 символов)."
-            : "Please enter a valid classroom name (2 to 100 characters)."
+            ? "Проверьте корректность названия группы (от 2 до 100 символов)."
+            : "Please enter a valid group name (2 to 100 characters)."
         ),
       });
     } finally {
@@ -85,48 +85,48 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
       if (code === "CLASSROOM_CLOSED") {
         setNotice({
           variant: "closed",
-          title: lang === "ru" ? "Вход в класс закрыт" : "Classroom is closed",
+          title: lang === "ru" ? "Вход в группу закрыт" : "Group is closed",
           message:
             lang === "ru"
               ? className
-                ? `Владелец класса «${className}» временно закрыл присоединение по коду приглашения. Попросите владельца открыть доступ в разделе «Настройки» или добавить вас по логину.`
-                : "Владелец этого класса временно закрыл присоединение по коду приглашения. Попросите владельца открыть доступ в разделе «Настройки» или добавить вас по логину."
+                ? `Владелец группы «${className}» временно закрыл присоединение по коду приглашения. Попросите владельца открыть доступ в разделе «Настройки» или добавить вас по логину.`
+                : "Владелец этой группы временно закрыл присоединение по коду приглашения. Попросите владельца открыть доступ в разделе «Настройки» или добавить вас по логину."
               : className
               ? `The owner of "${className}" has temporarily disabled joining via invite code. Ask the owner to reopen access in Settings or add you by username.`
-              : "The classroom owner has temporarily disabled joining via invite code. Ask the owner to reopen access in Settings or add you by username.",
+              : "The group owner has temporarily disabled joining via invite code. Ask the owner to reopen access in Settings or add you by username.",
         });
       } else if (code === "CLASSROOM_FULL") {
         setNotice({
           variant: "limit",
-          title: lang === "ru" ? "Достигнут лимит участников" : "Classroom limit reached",
+          title: lang === "ru" ? "Достигнут лимит участников" : "Group limit reached",
           message:
             lang === "ru"
-              ? `В классе${className ? ` «${className}»` : ""} уже достигнуто максимальное количество участников (${
+              ? `В группе${className ? ` «${className}»` : ""} уже достигнуто максимальное количество участников (${
                   curCount ?? maxCap ?? ""
-                }${maxCap ? ` из ${maxCap}` : ""}). Попросите владельца увеличить лимит или снять ограничение в настройках класса.`
-              : `This classroom${className ? ` ("${className}")` : ""} has reached its maximum capacity (${
+                }${maxCap ? ` из ${maxCap}` : ""}). Попросите владельца увеличить лимит или снять ограничение в настройках группы.`
+              : `This group${className ? ` ("${className}")` : ""} has reached its maximum capacity (${
                   maxCap ?? ""
                 } members). Ask the owner to increase or remove the limit in Settings.`,
         });
       } else if (code === "CLASSROOM_NOT_FOUND" || apiErr?.status === 404) {
         setNotice({
           variant: "warning",
-          title: lang === "ru" ? "Класс не найден" : "Invalid invite code",
+          title: lang === "ru" ? "Группа не найдена" : "Invalid invite code",
           message:
             lang === "ru"
-              ? `Учебная группа с кодом приглашения «${trimmedCode}» не найдена. Проверьте правильность введённого кода.`
-              : `No classroom was found with invite code "${trimmedCode}". Please verify the code and try again.`,
+              ? `Группа с кодом приглашения «${trimmedCode}» не найдена. Проверьте правильность введённого кода.`
+              : `No group was found with invite code "${trimmedCode}". Please verify the code and try again.`,
         });
       } else {
         setNotice({
           variant: "error",
-          title: lang === "ru" ? "Не удалось присоединиться" : "Unable to join classroom",
+          title: lang === "ru" ? "Не удалось присоединиться" : "Unable to join group",
           message: getLocalizedApiError(
             err,
             lang,
             lang === "ru"
               ? "Не удалось выполнить вход по коду приглашения."
-              : "Could not join classroom with this invite code."
+              : "Could not join a group with this invite code."
           ),
         });
       }
@@ -141,10 +141,18 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
     return t.member_role;
   };
 
+  const groupsCountLabel = (count: number) => {
+    if (lang === "en") return `${count} ${count === 1 ? "group" : "groups"}`;
+    const mod10 = count % 10;
+    const mod100 = count % 100;
+    const word = mod10 === 1 && mod100 !== 11 ? "группа" : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? "группы" : "групп";
+    return `${count} ${word}`;
+  };
+
   return (
     <div id="home-view-container" className="space-y-8 py-2">
       {/* Intro Banner */}
-      <div className="bg-zinc-900 dark:bg-zinc-900 border-2 border-zinc-900 dark:border-zinc-700 p-6 sm:p-8 text-white">
+      <div className="rounded-[30px] bg-zinc-900 p-6 text-white shadow-[0_24px_60px_-32px_rgba(24,24,27,0.8)] sm:p-8 dark:bg-zinc-900">
         <div className="max-w-2xl">
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-balance">
             {t.welcome_title}
@@ -161,12 +169,12 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
               {t.registered_classrooms}
             </h2>
             <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 tabular-nums">
-              {classrooms.length} {t.active}
+              {groupsCountLabel(classrooms.length)}
             </span>
           </div>
 
           {classrooms.length === 0 ? (
-            <div className="border-2 border-dashed border-zinc-300 dark:border-zinc-700 p-12 text-center bg-white dark:bg-zinc-900">
+            <div className="rounded-[28px] border border-dashed border-zinc-300 bg-white/70 p-12 text-center backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/70">
               <Users className="mx-auto h-10 w-10 text-zinc-400 dark:text-zinc-500" />
               <h3 className="mt-4 text-sm font-bold text-zinc-900 dark:text-zinc-100">
                 {t.no_classrooms}
@@ -186,10 +194,10 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                     key={cr.id}
                     id={`classroom-card-${cr.id}`}
                     onClick={() => handleSelectGroup(cr)}
-                    className={`group flex flex-col justify-between border-2 p-5 transition-colors cursor-pointer ${
+                    className={`group flex cursor-pointer flex-col justify-between rounded-[24px] border p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-lg ${
                       isCurrent
-                        ? "border-zinc-900 dark:border-zinc-100 bg-white dark:bg-zinc-900"
-                        : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-900 dark:hover:border-zinc-500"
+                        ? "border-zinc-900 bg-white ring-1 ring-zinc-900/5 dark:border-zinc-100 dark:bg-zinc-900"
+                        : "border-zinc-200 bg-white hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-500"
                     }`}
                   >
                     <div>
@@ -213,7 +221,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                             {hasCap
                               ? `${count}/${cr.max_members}`
                               : lang === "ru"
-                              ? `${count} уч.`
+                              ? `${count} чел.`
                               : `${count} mbr`}
                           </span>
                         </div>
@@ -250,7 +258,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
         {/* Join & Create Forms */}
         <div className="space-y-6">
           {/* Join Classroom Card */}
-          <div className="border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6">
+          <div className="rounded-[28px] border border-zinc-200 bg-white p-6 shadow-[0_16px_40px_-32px_rgba(24,24,27,0.5)] dark:border-zinc-800 dark:bg-zinc-900">
             <div className="flex items-center gap-2 text-zinc-900 dark:text-zinc-50 font-extrabold text-sm mb-4">
               <Code2 className="h-4 w-4 shrink-0" />
               <span>{t.join_by_code}</span>
@@ -265,14 +273,14 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                   placeholder="A7K9P2"
                   value={inviteCode}
                   onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                  className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 px-3 text-sm uppercase font-mono tabular-nums tracking-widest focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-bold"
+                  className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 font-mono text-sm font-bold uppercase tabular-nums tracking-widest text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                 />
               </div>
               <button
                 id="join-class-btn"
                 type="submit"
                 disabled={joining || !inviteCode.trim()}
-                className="flex w-full items-center justify-center gap-2 bg-zinc-900 dark:bg-zinc-100 py-2.5 px-4 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40 cursor-pointer transition-colors"
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-all hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer"
               >
                 <span>{t.enroll_btn}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -281,7 +289,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
           </div>
 
           {/* Create Classroom Card */}
-          <div className="border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6">
+          <div className="rounded-[28px] border border-zinc-200 bg-white p-6 shadow-[0_16px_40px_-32px_rgba(24,24,27,0.5)] dark:border-zinc-800 dark:bg-zinc-900">
             <div className="flex items-center gap-2 text-zinc-900 dark:text-zinc-50 font-extrabold text-sm mb-4">
               <Plus className="h-4 w-4 shrink-0" />
               <span>{t.create_classroom}</span>
@@ -300,10 +308,10 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                   required
                   minLength={2}
                   maxLength={100}
-                  placeholder={lang === "ru" ? "Например: 10 «А» класс" : "e.g. Grade 10A"}
+                  placeholder={lang === "ru" ? "Например: Проектная команда" : "e.g. Product team"}
                   value={newClassName}
                   onChange={(e) => setNewClassName(e.target.value)}
-                  className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 px-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                  className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                 />
               </div>
 
@@ -321,7 +329,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                   placeholder={t.classroom_desc_placeholder}
                   value={newClassDesc}
                   onChange={(e) => setNewClassDesc(e.target.value)}
-                  className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 px-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                  className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                 />
               </div>
 
@@ -329,7 +337,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                 id="create-class-btn"
                 type="submit"
                 disabled={creating || !newClassName.trim()}
-                className="flex w-full items-center justify-center gap-2 bg-zinc-900 dark:bg-zinc-100 py-2.5 px-4 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 disabled:opacity-40 cursor-pointer transition-colors"
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-all hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer"
               >
                 <span>{t.establish_btn}</span>
               </button>

@@ -13,6 +13,7 @@ import {
 } from "./server/middleware.ts";
 import { createAuthRouter } from "./server/routes/auth.ts";
 import { createClassroomRouter } from "./server/routes/classrooms.ts";
+import { createDirectMessageRouter } from "./server/routes/directMessages.ts";
 import type { RateLimitConfig, ServerOptions } from "./server/types.ts";
 
 export { initDatabase, hashPassword, verifyPassword };
@@ -138,8 +139,16 @@ export async function createServerApp(options: ServerOptions = {}) {
 
   app.use("/auth", authRouter);
   app.use("/api/auth", authRouter);
+  const directMessageRouter = createDirectMessageRouter({
+    db: sqliteDb,
+    enableRateLimit,
+    rateLimits,
+  });
+
   app.use("/classrooms", classroomRouter);
   app.use("/api/classrooms", classroomRouter);
+  app.use("/dm", directMessageRouter);
+  app.use("/api/dm", directMessageRouter);
 
   // Unknown API routes return clean JSON 404 instead of SPA index.html
   app.use("/api", (_req: Request, res: Response) => {
@@ -222,7 +231,7 @@ export async function createServerApp(options: ServerOptions = {}) {
 async function startServer() {
   const instance = await createServerApp();
   const server = instance.app.listen(DEFAULT_PORT, LISTEN_HOST, () => {
-    console.log(`Interactive Calendar server running on http://${LISTEN_HOST}:${DEFAULT_PORT}`);
+    console.log(`Workspace server running on http://${LISTEN_HOST}:${DEFAULT_PORT}`);
   });
 
   let shuttingDown = false;
@@ -247,7 +256,7 @@ async function startServer() {
 
 if (process.env.DISABLE_AUTO_LISTEN !== "1") {
   startServer().catch((err) => {
-    console.error("Failed to start Interactive Calendar server:", err);
+    console.error("Failed to start Workspace server:", err);
     process.exit(1);
   });
 }

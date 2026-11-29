@@ -256,16 +256,16 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
       role="dialog"
       aria-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/45 p-4 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg border-2 border-zinc-900 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-6 shadow-xl relative space-y-4 text-zinc-900 dark:text-zinc-100 max-h-[90vh] overflow-y-auto"
+        className="relative max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-[28px] border border-white/70 bg-white/85 p-6 text-zinc-900 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/85 dark:text-zinc-100"
       >
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 text-zinc-400 hover:text-zinc-900 dark:hover:text-white focus:outline-none cursor-pointer"
+          className="absolute right-4 top-4 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-white"
           aria-label="Close"
         >
           <X className="h-5 w-5" />
@@ -281,7 +281,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
         {formError && (
           <div
             id="event-modal-error-panel"
-            className="border-2 border-red-600 bg-red-50 dark:bg-red-950/50 p-3 text-xs font-semibold text-red-700 dark:text-red-300"
+            className="rounded-2xl border border-red-600/30 bg-red-50/80 p-3 text-xs font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-300"
           >
             {formError}
           </div>
@@ -304,7 +304,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
               placeholder={t.event_title_placeholder}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2 px-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+              className="block w-full rounded-xl border border-zinc-200/90 bg-white/80 px-3 py-2 text-sm font-medium text-zinc-900 shadow-sm outline-none transition placeholder-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
             />
           </div>
 
@@ -322,12 +322,12 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
               placeholder={t.event_desc_placeholder}
               value={desc}
               onChange={(e) => setDesc(e.target.value)}
-              className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2 px-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+              className="block w-full rounded-xl border border-zinc-200/90 bg-white/80 px-3 py-2 text-sm font-medium text-zinc-900 shadow-sm outline-none transition placeholder-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
             />
           </div>
 
           {/* 4-step Date & Time Picker */}
-          <div className="border border-zinc-200 dark:border-zinc-700 p-3 bg-zinc-50 dark:bg-zinc-800/60 space-y-2">
+          <div className="space-y-2 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-3 dark:border-zinc-700/70 dark:bg-zinc-800/40">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
                 <CalendarDays className="h-3.5 w-3.5 shrink-0" />
@@ -340,7 +340,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                   setPickerMonth(Number.isNaN(base.getTime()) ? new Date() : base);
                   setShowDatePicker(!showDatePicker);
                 }}
-                className="py-1 px-2.5 text-xs font-bold bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 cursor-pointer whitespace-nowrap"
+                className="cursor-pointer whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               >
                 {showDatePicker
                   ? lang === "ru"
@@ -353,7 +353,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
             </div>
 
             {showDatePicker && (
-              <div className="border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-3 mt-2">
+              <div className="mt-2 rounded-2xl border border-zinc-200/80 bg-white/90 p-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-900/90">
                 <div className="grid grid-cols-4 gap-1 mb-3 pb-2 border-b border-zinc-200 dark:border-zinc-800 text-[11px] font-bold">
                   {(
                     [
@@ -398,7 +398,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                             new Date(pickerMonth.getFullYear(), pickerMonth.getMonth() - 1, 1)
                           )
                         }
-                        className="p-1 border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                        className="cursor-pointer rounded-lg border border-zinc-200 bg-white/70 p-1 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:hover:bg-zinc-800"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                       </button>
@@ -410,7 +410,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                             new Date(pickerMonth.getFullYear(), pickerMonth.getMonth() + 1, 1)
                           )
                         }
-                        className="p-1 border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                        className="cursor-pointer rounded-lg border border-zinc-200 bg-white/70 p-1 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:hover:bg-zinc-800"
                       >
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
@@ -532,7 +532,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                               }
                             }
                           }}
-                          className="px-2.5 py-1 text-xs font-bold bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 cursor-pointer hover:bg-zinc-800 dark:hover:bg-zinc-200"
+                          className="cursor-pointer rounded-lg bg-zinc-900 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
                         >
                           +{hours} {lang === "ru" ? "ч." : "h"}
                         </button>
@@ -593,7 +593,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                 required
                 value={startsAt}
                 onChange={(e) => setStartsAt(e.target.value)}
-                className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2 px-3 text-xs font-mono tabular-nums focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-semibold"
+                className="block w-full rounded-xl border border-zinc-200/90 bg-white/80 px-3 py-2 font-mono text-xs font-semibold tabular-nums text-zinc-900 shadow-sm outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:focus:border-zinc-300"
               />
             </div>
 
@@ -610,7 +610,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                 required
                 value={endsAt}
                 onChange={(e) => setEndsAt(e.target.value)}
-                className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2 px-3 text-xs font-mono tabular-nums focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-semibold"
+                className="block w-full rounded-xl border border-zinc-200/90 bg-white/80 px-3 py-2 font-mono text-xs font-semibold tabular-nums text-zinc-900 shadow-sm outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:focus:border-zinc-300"
               />
             </div>
           </div>
@@ -618,21 +618,21 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
           {warning && (
             <div
               id="conflict-warning-alert"
-              className="flex items-start gap-2 border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs font-semibold text-amber-900 dark:text-amber-200"
+              className="flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-50/80 p-3 text-xs font-semibold text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
             >
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
               <span>{warning}</span>
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-3 pt-4 border-t border-zinc-200 dark:border-zinc-800">
+          <div className="flex items-center justify-between gap-3 border-t border-zinc-200/70 pt-4 dark:border-zinc-800/80">
             <div>
               {editingEventId && onDelete && (
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={() => onDelete(editingEventId)}
-                  className="inline-flex items-center gap-1.5 border-2 border-red-600 bg-white dark:bg-zinc-900 py-2 px-3 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer transition-colors disabled:opacity-40"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-600/30 bg-white/80 px-3 py-2 text-xs font-bold text-red-600 transition hover:bg-red-50 disabled:opacity-40 dark:bg-zinc-900/80 dark:text-red-400 dark:hover:bg-red-950/40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{lang === "ru" ? "Удалить" : "Delete"}</span>
@@ -644,7 +644,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="border-2 border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 py-2 px-4 text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 cursor-pointer transition-colors"
+                className="cursor-pointer rounded-xl border border-zinc-200 bg-white/80 px-4 py-2 text-xs font-bold text-zinc-700 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
                 {t.cancel}
               </button>
@@ -652,7 +652,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                 id="save-event-btn"
                 type="submit"
                 disabled={submitting || !title.trim() || !startsAt || !endsAt}
-                className="bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 py-2 px-5 text-xs font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 focus:outline-none disabled:opacity-40 cursor-pointer transition-colors border-2 border-zinc-900 dark:border-zinc-100"
+                className="cursor-pointer rounded-xl bg-zinc-900 px-5 py-2 text-xs font-bold text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 focus:outline-none disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               >
                 {editingEventId ? t.save_changes : t.publish_event}
               </button>

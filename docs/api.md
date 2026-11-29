@@ -165,7 +165,7 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
 
 ---
 
-## 2. Classroom Endpoints
+## 2. Group (Classroom) Endpoints
 
 ### List My Classrooms
 * **Path**: `GET /api/classrooms`
@@ -175,7 +175,7 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
     {
       "id": "cr_a1b2c3d4e5f60718",
       "name": "10 «А» класс",
-      "description": "Расписание контрольных и классных мероприятий",
+      "description": "Встречи команды и общие дедлайны",
       "owner_id": "usr_902341ab12cd34ef",
       "owner_username": "ivan_petrov",
       "invite_code": "A7K9P2",
@@ -194,7 +194,7 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
   ```json
   {
     "name": "10 «А» класс",
-    "description": "Расписание контрольных и классных мероприятий"
+    "description": "Встречи команды и общие дедлайны"
   }
   ```
 * **Response (201 Created)**: Classroom object with `user_role: "owner"`.
@@ -288,7 +288,23 @@ Chat is tied to one classroom and is available to all of its members. Every requ
 
 ---
 
-## 5. Classroom Events Endpoints
+## 5. Direct Message Endpoints
+
+Private one-to-one messages between people who share at least one group. Sending requires a shared group; reading also works for history after leaving the group. The sender/recipient pair is enforced in every SQL query, so a third user cannot request somebody else's thread. Message bodies are plain text, 1–2000 characters.
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/dm/conversations` | authenticated | Contacts from shared classrooms + existing threads, last message and unread count |
+| `GET` | `/api/dm/summary` | authenticated | Total unread direct messages (header badge) |
+| `GET` | `/api/dm/:user_id/messages?before=&after=&limit=50` | shared classroom or existing history | Thread history, cursor pagination |
+| `POST` | `/api/dm/:user_id/messages` | shared classroom | Send `{ "body": "..." }` (1–2000 chars) |
+| `POST` | `/api/dm/:user_id/read` | shared classroom or existing history | Mark read (`{ "last_read_at": "..." }` optional) |
+
+`GET .../messages` returns `{ peer, messages, has_more, next_after, next_before }`. `after` and `before` are opaque message IDs; only one may be sent at a time. Attempts to message yourself return `400 SELF_MESSAGE`, strangers return `403 DM_FORBIDDEN`, and unknown users return `404 PEER_NOT_FOUND`. Direct messages use the same per-user chat rate limit as the classroom chat.
+
+---
+
+## 6. Classroom Events Endpoints
 
 ### List Events (Sorted Chronologically in SQL by `starts_at`)
 * **Path**: `GET /api/classrooms/:classroom_id/events`
@@ -302,7 +318,7 @@ Chat is tied to one classroom and is available to all of its members. Every requ
 * **Request Payload**:
   ```json
   {
-    "title": "Контрольная работа по алгебре",
+    "title": "Планирование спринта",
     "description": "Повторить параграфы 4–7",
     "starts_at": "2026-10-15T03:00:00.000Z",
     "ends_at": "2026-10-15T04:00:00.000Z"
@@ -321,10 +337,10 @@ Chat is tied to one classroom and is available to all of its members. Every requ
 
 ---
 
-## 6. Health & Error Format
+## 7. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }`
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok" }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 4 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`:
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }

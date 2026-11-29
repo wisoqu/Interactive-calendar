@@ -53,10 +53,10 @@ export const NoticeModal: React.FC<NoticeModalProps> = ({
 
   const accentBorder =
     variant === "closed" || variant === "error"
-      ? "border-red-600 dark:border-red-500 bg-red-50 dark:bg-red-950/50"
+      ? "border-red-600/25 bg-red-50/80 dark:bg-red-950/40"
       : variant === "limit" || variant === "warning"
-      ? "border-amber-500 dark:border-amber-400 bg-amber-50 dark:bg-amber-950/50"
-      : "border-emerald-600 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50";
+      ? "border-amber-500/30 bg-amber-50/80 dark:bg-amber-950/40"
+      : "border-emerald-600/25 bg-emerald-50/80 dark:bg-emerald-950/40";
 
   return (
     <div
@@ -65,17 +65,17 @@ export const NoticeModal: React.FC<NoticeModalProps> = ({
       aria-modal="true"
       aria-labelledby="notice-popup-title"
       onClick={onClose}
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-zinc-950/45 p-4 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md border-2 border-zinc-900 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-6 shadow-[6px_6px_0px_0px_rgba(24,24,27,1)] dark:shadow-none relative text-zinc-900 dark:text-zinc-100"
+        className="relative w-full max-w-md rounded-[28px] border border-white/70 bg-white/85 p-6 text-zinc-900 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/85 dark:text-zinc-100"
       >
         <button
           id="notice-popup-close-x"
           type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 focus:outline-none cursor-pointer"
+          className="absolute right-4 top-4 rounded-full p-1.5 text-zinc-400 transition-colors hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-zinc-100"
           aria-label="Close"
         >
           <X className="h-5 w-5" />
@@ -83,7 +83,7 @@ export const NoticeModal: React.FC<NoticeModalProps> = ({
 
         <div className="flex items-start gap-4 pr-6">
           <div
-            className={`flex h-11 w-11 shrink-0 items-center justify-center border-2 ${accentBorder}`}
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border shadow-sm ${accentBorder}`}
           >
             {renderIcon()}
           </div>
@@ -91,26 +91,26 @@ export const NoticeModal: React.FC<NoticeModalProps> = ({
           <div className="min-w-0 flex-1">
             <h3
               id="notice-popup-title"
-              className="text-base sm:text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50"
+              className="text-base font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-lg"
             >
               {notice.title}
             </h3>
             <p
               id="notice-popup-message"
-              className="mt-2 text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed"
+              className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300 sm:text-sm"
             >
               {notice.message}
             </p>
           </div>
         </div>
 
-        <div className="mt-6 flex justify-end border-t border-zinc-200 dark:border-zinc-800 pt-4">
+        <div className="mt-6 flex justify-end border-t border-zinc-200/70 pt-4 dark:border-zinc-800/80">
           <button
             id="notice-popup-ok-btn"
             type="button"
             autoFocus
             onClick={onClose}
-            className="bg-zinc-900 dark:bg-zinc-100 py-2.5 px-6 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 focus:outline-none cursor-pointer transition-colors"
+            className="rounded-2xl bg-zinc-900 px-6 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/20 transition-colors hover:bg-zinc-800 focus:outline-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
             {notice.actionLabel || defaultActionLabel}
           </button>

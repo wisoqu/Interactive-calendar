@@ -265,7 +265,7 @@ if command -v script >/dev/null 2>&1; then
   check "dialog: SMTP login saved" grep -qx "SMTP_USER=school@example.org" "$ENV4"
   check "dialog: SMTP password saved" grep -qx "SMTP_PASS=app-password" "$ENV4"
   check "dialog: secure=false for STARTTLS port 587" grep -qx "SMTP_SECURE=false" "$ENV4"
-  check "dialog: sender defaulted from SMTP login" grep -q 'SMTP_FROM="Школьный календарь <school@example.org>"' "$ENV4"
+  check "dialog: sender defaulted from SMTP login" grep -q 'SMTP_FROM="Рабочее пространство <school@example.org>"' "$ENV4"
   check "dialog: HTTPS profile enabled" grep -qx "BIND_HOST=127.0.0.1" "$ENV4"
   check "dialog: proxy trust enabled" grep -qx "TRUST_PROXY=1" "$ENV4"
   check "dialog: certbot got the prompted email" grep -q -- "-m admin@calendar.test" "$WORK/certbot.log"
