@@ -49,7 +49,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshUser = useCallback(async (throwOnError = false) => {
     try {
       const data = await apiClient.me();
-      setUser({ id: data.id, username: data.username, email: data.email });
+      setUser({ id: data.id, username: data.username, email: data.email, avatar_url: data.avatar_url });
     } catch (e) {
       // Only clear user state on genuine 401 authentication failure, never on transient network errors
       if (e instanceof ApiError && e.status === 401) {
@@ -139,7 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const data = await apiClient.me();
         if (active) {
-          setUser({ id: data.id, username: data.username, email: data.email });
+          setUser({ id: data.id, username: data.username, email: data.email, avatar_url: data.avatar_url });
         }
       } catch {
         if (active) {
@@ -181,7 +181,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         apiClient
           .me()
           .then((data) => {
-            setUser({ id: data.id, username: data.username, email: data.email });
+            setUser({ id: data.id, username: data.username, email: data.email, avatar_url: data.avatar_url });
             return refreshClassrooms();
           })
           .catch((err) => {

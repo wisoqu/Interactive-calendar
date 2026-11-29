@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import Database from "better-sqlite3";
+import { runMigrations } from "./migrations.ts";
 import type { ClassroomRecord, ClassroomWithMeta, MemberRecord, MemberRole } from "./types.ts";
 
 const LEGACY_JSON_DB_FILE = path.join(process.cwd(), "calendar_db.json");
@@ -18,112 +19,7 @@ export function initDatabase(dbFilePath: string, allowLegacyJsonMigration = fals
   db.pragma("foreign_keys = ON");
   db.pragma("busy_timeout = 5000");
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      username TEXT UNIQUE NOT NULL,
-      email TEXT,
-      password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS classrooms (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      description TEXT,
-      owner_id TEXT NOT NULL,
-      invite_code TEXT UNIQUE NOT NULL,
-      is_closed INTEGER NOT NULL DEFAULT 0,
-      max_members INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS members (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      classroom_id TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')),
-      created_at TEXT NOT NULL,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS events (
-      id TEXT PRIMARY KEY,
-      classroom_id TEXT NOT NULL,
-      creator_id TEXT NOT NULL,
-      title TEXT NOT NULL,
-      description TEXT,
-      starts_at TEXT NOT NULL,
-      ends_at TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
-      FOREIGN KEY (creator_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS sessions (
-      id TEXT PRIMARY KEY,
-      session_id TEXT UNIQUE NOT NULL,
-      user_id TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL,
-      revoked_at TEXT,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS reset_codes (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      code_hash TEXT NOT NULL,
-      expires_at TEXT NOT NULL,
-      used_at TEXT,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-  `);
-
-  // Backward-compatible migrations for existing SQLite databases created by earlier versions
-  for (const sql of [
-    "ALTER TABLE classrooms ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE classrooms ADD COLUMN max_members INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE reset_codes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
-  ]) {
-    try {
-      db.exec(sql);
-    } catch {
-      // Column already exists
-    }
-  }
-
-  // Indexes for fast lookups & database-level case-insensitive uniqueness
-  db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_classrooms_invite_code ON classrooms(invite_code);
-    CREATE INDEX IF NOT EXISTS idx_classrooms_owner ON classrooms(owner_id);
-    CREATE INDEX IF NOT EXISTS idx_members_classroom ON members(classroom_id);
-    CREATE INDEX IF NOT EXISTS idx_members_user ON members(user_id);
-    CREATE INDEX IF NOT EXISTS idx_events_classroom_starts ON events(classroom_id, starts_at);
-    CREATE INDEX IF NOT EXISTS idx_events_creator ON events(creator_id);
-    CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(session_id);
-    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
-    CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
-    CREATE INDEX IF NOT EXISTS idx_reset_codes_user ON reset_codes(user_id, created_at);
-  `);
-
-  for (const uniqueIdxSql of [
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))",
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users(LOWER(email)) WHERE email IS NOT NULL",
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_members_user_classroom ON members(user_id, classroom_id)",
-  ]) {
-    try {
-      db.exec(uniqueIdxSql);
-    } catch (err) {
-      console.warn("[SQLite] Не удалось создать уникальный индекс (возможны исторические дубли):", err);
-    }
-  }
+  runMigrations(db);
 
   // One-time migration from legacy calendar_db.json if SQLite database is empty
   if (allowLegacyJsonMigration && fs.existsSync(LEGACY_JSON_DB_FILE)) {
@@ -290,6 +186,11 @@ export function ensureOwnerMembership(
   return existing;
 }
 
+export function avatarUrlFor(userId: string, avatarVersion: number | null | undefined): string | null {
+  const version = Number(avatarVersion || 0);
+  return version > 0 ? `/api/auth/avatar/${encodeURIComponent(userId)}?v=${version}` : null;
+}
+
 export function formatClassroomResponse(
   row: ClassroomRecord & { owner_username?: string | null; member_count?: number },
   userRole: MemberRole
@@ -304,6 +205,7 @@ export function formatClassroomResponse(
     user_role: userRole,
     is_closed: Number(row.is_closed) === 1,
     max_members: Math.max(0, Number(row.max_members || 0)),
+    chat_enabled: Number(row.chat_enabled) !== 0,
     member_count: Math.max(1, Number(row.member_count || 1)),
     created_at: row.created_at,
   };

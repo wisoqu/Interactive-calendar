@@ -7,6 +7,7 @@ export interface UserRecord {
   username: string;
   email: string | null;
   password_hash: string;
+  avatar_version: number;
   created_at: string;
 }
 
@@ -18,6 +19,7 @@ export interface ClassroomRecord {
   invite_code: string;
   is_closed: number;
   max_members: number;
+  chat_enabled: number;
   created_at: string;
   updated_at: string;
 }
@@ -70,6 +72,7 @@ export interface AuthenticatedUser {
   id: string;
   username: string;
   email?: string;
+  avatar_url?: string | null;
 }
 
 export interface AppRequest extends Request {
@@ -92,6 +95,7 @@ export interface RateLimitConfig {
   resetRequest: RateLimitRule;
   resetConfirm: RateLimitRule;
   joinClassroom: RateLimitRule;
+  chatMessage: RateLimitRule;
 }
 
 export interface ServerOptions {

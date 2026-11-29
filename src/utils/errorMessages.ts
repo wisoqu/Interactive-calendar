@@ -38,6 +38,14 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     ru: "Отправка писем (SMTP) не настроена на этом сервере. Обратитесь к администратору.",
     en: "Email delivery (SMTP) is not configured on this server. Please contact the administrator.",
   },
+  REGISTRATION_CLOSED: {
+    ru: "Регистрация новых пользователей закрыта. Обратитесь к администратору школы.",
+    en: "Registration of new users is closed. Please contact the school administrator.",
+  },
+  INVALID_INVITE_CODE: {
+    ru: "Неверный или отсутствующий код приглашения.",
+    en: "Invalid or missing invitation code.",
+  },
   INVALID_RESET_INPUT: {
     ru: "Укажите почту, 6-значный код и новый пароль (от 6 до 128 символов).",
     en: "Enter your email, 6-digit code, and new password (6–128 characters).",
@@ -141,6 +149,38 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
   INVALID_INPUT: {
     ru: "Проверьте корректность введенных данных.",
     en: "Please check your input and try again.",
+  },
+  UNKNOWN_FIELD: {
+    ru: "Запрос содержит неизвестные поля. Обновите страницу и попробуйте снова.",
+    en: "The request contains unknown fields. Reload the page and try again.",
+  },
+  INVALID_BODY: {
+    ru: "Некорректный формат данных запроса.",
+    en: "Invalid request payload format.",
+  },
+  INVALID_CURRENT_PASSWORD: {
+    ru: "Неверный текущий пароль.",
+    en: "The current password is incorrect.",
+  },
+  SAME_PASSWORD: {
+    ru: "Новый пароль должен отличаться от текущего.",
+    en: "The new password must differ from the current one.",
+  },
+  INVALID_IMAGE: {
+    ru: "Не удалось загрузить фото. Используйте PNG или JPEG до 300 КБ.",
+    en: "Could not upload the photo. Use a PNG or JPEG up to 300 KB.",
+  },
+  CHAT_DISABLED: {
+    ru: "Чат этого класса отключён.",
+    en: "Chat is disabled for this classroom.",
+  },
+  INVALID_MESSAGE: {
+    ru: "Сообщение пустое или слишком длинное.",
+    en: "The message is empty or too long.",
+  },
+  INVALID_CURSOR: {
+    ru: "Не удалось загрузить сообщения. Обновите чат.",
+    en: "Could not load messages. Refresh the chat.",
   },
   INVALID_JSON: {
     ru: "Некорректный формат данных запроса.",

@@ -1,6 +1,6 @@
 import type { CookieOptions, NextFunction, Request, RequestHandler, Response } from "express";
 import type Database from "better-sqlite3";
-import { ensureOwnerMembership, getClassroomWithMeta } from "./db.ts";
+import { avatarUrlFor, ensureOwnerMembership, getClassroomWithMeta } from "./db.ts";
 import type {
   AppRequest,
   MemberRecord,
@@ -33,6 +33,10 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   joinClassroom: {
     windowMs: 15 * 60 * 1000,
     max: envPositiveInt("RATE_LIMIT_JOIN_MAX", 25),
+  },
+  chatMessage: {
+    windowMs: 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_CHAT_MAX", 30),
   },
 };
 
@@ -293,6 +297,7 @@ export function createAuthenticateUser(db: Database.Database): RequestHandler {
       id: user.id,
       username: user.username,
       email: user.email || undefined,
+      avatar_url: avatarUrlFor(user.id, user.avatar_version),
     };
     next();
   };

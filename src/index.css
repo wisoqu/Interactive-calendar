@@ -10,3 +10,34 @@
 html, body {
   @apply bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 antialiased transition-colors duration-150;
 }
+
+/* Side drawer and modal entry animations (kept subtle and disabled for reduced motion). */
+@keyframes chat-drawer-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes overlay-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+#chat-drawer > aside {
+  animation: chat-drawer-in 180ms ease-out;
+}
+
+#chat-drawer > button:first-child {
+  animation: overlay-fade-in 160ms ease-out;
+}
+
+#account-modal > div {
+  animation: overlay-fade-in 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #chat-drawer > aside,
+  #chat-drawer > button:first-child,
+  #account-modal > div {
+    animation: none;
+  }
+}

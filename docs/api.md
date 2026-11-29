@@ -11,8 +11,9 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
   * registration — `IP`, 50 / hour;
   * password-reset request — `IP + email`, 5 / 15 min (plus a 100 / 15 min per-IP anti-abuse cap);
   * password-reset confirm — `IP + email`, 15 / 15 min;
-  * invite-code join — `IP + authenticated user`, 25 / 15 min.
-  Values are tunable via `RATE_LIMIT_LOGIN_MAX`, `RATE_LIMIT_REGISTER_MAX`, `RATE_LIMIT_RESET_REQUEST_MAX`, `RATE_LIMIT_RESET_CONFIRM_MAX`, `RATE_LIMIT_JOIN_MAX`.
+  * invite-code join — `IP + authenticated user`, 25 / 15 min;
+  * chat message — authenticated user, 30 / minute.
+  Values are tunable via `RATE_LIMIT_LOGIN_MAX`, `RATE_LIMIT_REGISTER_MAX`, `RATE_LIMIT_RESET_REQUEST_MAX`, `RATE_LIMIT_RESET_CONFIRM_MAX`, `RATE_LIMIT_JOIN_MAX`, `RATE_LIMIT_CHAT_MAX`.
 
 ---
 
@@ -23,9 +24,13 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
 * **Response (200 OK)**:
   ```json
   {
-    "smtp_configured": true
+    "smtp_configured": true,
+    "registration_mode": "open",
+    "registration_requires_invite": false,
+    "registration_available": true
   }
   ```
+* `registration_mode` is `open`, `invite` or `closed` (`REGISTRATION_MODE`). In `invite` mode the register body must include `invite_code` equal to `REGISTRATION_INVITE_CODE`; if the code is not configured, `registration_available` is `false` and registration returns `403 REGISTRATION_CLOSED`. Unknown values are treated as `closed`.
 
 ### Register
 * **Path**: `POST /api/auth/register` (alias: `POST /auth/register`)
@@ -37,13 +42,15 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
     "email": "ivan@school42.ru"
   }
   ```
-* **Validation**: `username` 3–50 chars (case-insensitive unique), `password` 6–128 chars, optional `email` (case-insensitive unique when provided).
+* **Validation**: `username` 3–50 chars (case-insensitive unique), `password` 6–128 chars, optional `email` (case-insensitive unique when provided), and `invite_code` only when `REGISTRATION_MODE=invite`. Unknown fields (for example `role` or `is_admin`) are rejected with `400 UNKNOWN_FIELD`; no role is accepted by registration.
+* **Registration modes**: `open` (default), `invite` (wrong/missing code → `400 INVALID_INVITE_CODE`), `closed` (→ `403 REGISTRATION_CLOSED`). Existing users are unaffected.
 * **Response (201 Created)**:
   ```json
   {
     "id": "usr_902341ab12cd34ef",
     "username": "ivan_petrov",
-    "email": "ivan@school42.ru"
+    "email": "ivan@school42.ru",
+    "avatar_url": null
   }
   ```
 
@@ -62,7 +69,8 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
   {
     "id": "usr_902341ab12cd34ef",
     "username": "ivan_petrov",
-    "email": "ivan@school42.ru"
+    "email": "ivan@school42.ru",
+    "avatar_url": null
   }
   ```
 
@@ -74,7 +82,8 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
   {
     "id": "usr_902341ab12cd34ef",
     "username": "ivan_petrov",
-    "email": "ivan@school42.ru"
+    "email": "ivan@school42.ru",
+    "avatar_url": null
   }
   ```
 
@@ -88,6 +97,34 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
     "message": "Выход выполнен успешно."
   }
   ```
+
+### Update Profile (`username`)
+* **Path**: `PATCH /api/auth/me`
+* **Cookies**: `session_id`
+* **Request Payload**:
+  ```json
+  { "username": "new_name", "current_password": "CurrentPassword123" }
+  ```
+* **Behavior**: Verifies the current password, enforces 3–50 chars and case-insensitive uniqueness, updates the display/login username and returns the updated user. Sessions and classroom memberships are linked by `id`, so they remain valid.
+* **Errors**: `400 INVALID_USERNAME`, `400 USERNAME_TAKEN`, `400 INVALID_CURRENT_PASSWORD`, `400 UNKNOWN_FIELD`.
+
+### Change Password
+* **Path**: `POST /api/auth/change-password`
+* **Cookies**: `session_id`
+* **Request Payload**:
+  ```json
+  { "current_password": "OldPassword123", "new_password": "NewPassword123" }
+  ```
+* **Behavior**: Verifies the current password, hashes the new one, invalidates unused reset codes and revokes all **other** sessions. The current session stays alive.
+* **Errors**: `400 INVALID_PASSWORD`, `400 INVALID_CURRENT_PASSWORD`, `400 SAME_PASSWORD`.
+
+### Upload Avatar
+* **Path**: `POST /api/auth/me/avatar`
+* **Request Payload**:
+  ```json
+  { "image": "data:image/png;base64,..." }
+  ```
+* **Behavior**: Accepts PNG/JPEG up to 300 KB decoded and max 1024×1024; the client centre-crops to 256×256. The file is stored in `data/avatars/` and served by `GET /api/auth/avatar/:user_id` only to authenticated users. Every upload increments `users.avatar_version` for cache busting.
 
 ### Password Reset Request
 * **Path**: `POST /api/auth/password-reset/request`
@@ -235,7 +272,23 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
 
 ---
 
-## 4. Classroom Events Endpoints
+## 4. Classroom Chat Endpoints
+
+Chat is tied to one classroom and is available to all of its members. Every request goes through the same classroom membership guard. A disabled chat returns `403 CHAT_DISABLED` for reading and writing; the history stays in SQLite.
+
+| Method | Path | Rights | Purpose |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/classrooms/:id/chat/messages?before=&after=&limit=50` | member | History/new messages, cursor pagination |
+| `POST` | `/api/classrooms/:id/chat/messages` | member | Send `{ "body": "..." }` (1–2000 chars) |
+| `GET` | `/api/classrooms/:id/chat/summary` | member | Unread count and `chat_enabled` |
+| `POST` | `/api/classrooms/:id/chat/read` | member | Mark read (`{ "last_read_at": "..." }` optional) |
+| `PATCH` | `/api/classrooms/:id/chat` | owner/admin | `{ "enabled": false }` to disable or enable chat |
+
+`GET .../messages` returns `{ messages, chat_enabled, has_more, next_after, next_before }`. `after` and `before` are opaque message IDs; only one may be sent at a time.
+
+---
+
+## 5. Classroom Events Endpoints
 
 ### List Events (Sorted Chronologically in SQL by `starts_at`)
 * **Path**: `GET /api/classrooms/:classroom_id/events`
@@ -268,7 +321,7 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
 
 ---
 
-## 5. Health & Error Format
+## 6. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }`
 * `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok" }` (used by Docker healthcheck and `install.sh`)

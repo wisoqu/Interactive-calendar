@@ -2,6 +2,7 @@ export interface User {
   id: string;
   username: string;
   email?: string;
+  avatar_url?: string | null;
 }
 
 export type ClassMemberRole = "owner" | "admin" | "member";
@@ -17,6 +18,7 @@ export interface Classroom {
   is_closed?: boolean;
   max_members?: number;
   member_count?: number;
+  chat_enabled?: boolean;
   created_at: string;
 }
 
@@ -24,7 +26,18 @@ export interface ClassMember {
   id: string;
   user_id: string;
   username: string;
+  avatar_url?: string | null;
   role: ClassMemberRole;
+  created_at: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  classroom_id: string;
+  sender_id: string;
+  sender_username: string;
+  sender_avatar_url?: string | null;
+  body: string;
   created_at: string;
 }
 

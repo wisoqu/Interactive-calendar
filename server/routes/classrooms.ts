@@ -2,6 +2,7 @@ import crypto from "crypto";
 import express from "express";
 import type Database from "better-sqlite3";
 import {
+  avatarUrlFor,
   ensureOwnerMembership,
   formatClassroomResponse,
   generateUniqueInviteCode,
@@ -13,6 +14,7 @@ import {
   createRateLimiter,
   requireClassroomRole,
 } from "../middleware.ts";
+import { rejectUnknownFields } from "../validation.ts";
 import type {
   AppRequest,
   ClassroomRecord,
@@ -26,6 +28,7 @@ import type {
 export const MAX_CLASSROOM_DESC_LENGTH = 2000;
 export const MAX_EVENT_DESC_LENGTH = 4000;
 export const MAX_MEMBERS_CAP = 1000;
+export const MAX_CHAT_MESSAGE_LENGTH = 2000;
 
 function parseBooleanFlag(value: unknown, fallback: number): number {
   if (value === true || value === 1 || value === "1" || value === "true") {
@@ -66,6 +69,29 @@ function formatEventResponse(e: EventRecord & { creator_username: string }) {
   };
 }
 
+interface ChatMessageRow {
+  id: string;
+  classroom_id: string;
+  sender_id: string;
+  body: string;
+  created_at: string;
+  deleted_at: string | null;
+  sender_username: string;
+  avatar_version: number | null;
+}
+
+function formatChatMessage(row: ChatMessageRow) {
+  return {
+    id: row.id,
+    classroom_id: row.classroom_id,
+    sender_id: row.sender_id,
+    sender_username: row.sender_username,
+    sender_avatar_url: avatarUrlFor(row.sender_id, row.avatar_version),
+    body: row.body,
+    created_at: row.created_at,
+  };
+}
+
 interface ClassroomRouterDeps {
   db: Database.Database;
   enableRateLimit: boolean;
@@ -84,6 +110,11 @@ export function createClassroomRouter({
   // school NAT address; each student must get their own join budget.
   const joinLimiter = createRateLimiter(
     rateLimits.joinClassroom,
+    enableRateLimit,
+    (req) => (req as AppRequest).user?.id || ""
+  );
+  const chatLimiter = createRateLimiter(
+    rateLimits.chatMessage,
     enableRateLimit,
     (req) => (req as AppRequest).user?.id || ""
   );
@@ -119,6 +150,7 @@ export function createClassroomRouter({
   // Create classroom
   router.post("/", authenticateUser, (rawReq, res) => {
     const req = rawReq as AppRequest;
+    if (!rejectUnknownFields(req, res, ["name", "description", "is_closed", "max_members"])) return;
     const { name, description, is_closed, max_members } = req.body || {};
     const cleanName = typeof name === "string" ? name.trim() : "";
     const cleanDesc =
@@ -178,6 +210,7 @@ export function createClassroomRouter({
       user_role: "owner",
       is_closed: closedFlag === 1,
       max_members: cap,
+      chat_enabled: true,
       member_count: 1,
       created_at: nowIso,
     });
@@ -186,6 +219,7 @@ export function createClassroomRouter({
   // Join classroom by invite code
   router.post("/join", authenticateUser, joinLimiter, (rawReq, res) => {
     const req = rawReq as AppRequest;
+    if (!rejectUnknownFields(req, res, ["invite_code"])) return;
     const { invite_code } = req.body || {};
     const cleanCode = typeof invite_code === "string" ? invite_code.trim().toUpperCase() : "";
 
@@ -314,6 +348,7 @@ export function createClassroomRouter({
     requireClassroomRole(["owner"], "Изменять настройки класса может только его владелец."),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["name", "description", "is_closed", "max_members"])) return;
       const classroom = req.classroom!;
       const { name, description, is_closed, max_members } = req.body || {};
 
@@ -394,6 +429,7 @@ export function createClassroomRouter({
     const rows = db
       .prepare(
         `SELECT m.id, m.user_id, COALESCE(u.username, 'unknown') as username,
+                u.avatar_version,
                 CASE WHEN ? = m.user_id THEN 'owner' ELSE m.role END as role,
                 m.created_at
          FROM members m
@@ -401,9 +437,22 @@ export function createClassroomRouter({
          WHERE m.classroom_id = ?
          ORDER BY CASE WHEN ? = m.user_id THEN 0 WHEN m.role = 'owner' THEN 0 WHEN m.role = 'admin' THEN 1 ELSE 2 END, m.created_at ASC`
       )
-      .all(classroom.owner_id, classroom.id, classroom.owner_id);
+      .all(classroom.owner_id, classroom.id, classroom.owner_id) as Array<{
+        id: string;
+        user_id: string;
+        username: string;
+        avatar_version: number | null;
+        role: MemberRole;
+        created_at: string;
+      }>;
 
-    res.json(rows);
+    res.json(
+      rows.map((row) => ({
+        ...row,
+        avatar_url: avatarUrlFor(row.user_id, row.avatar_version),
+        avatar_version: undefined,
+      }))
+    );
   });
 
   router.post(
@@ -413,6 +462,7 @@ export function createClassroomRouter({
     requireClassroomRole(["owner", "admin"], "Недостаточно прав для добавления участников."),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["username", "role"])) return;
       const classroomId = req.classroom!.id;
       const callerRole = req.callerRole!;
       const { username, role } = req.body || {};
@@ -546,6 +596,7 @@ export function createClassroomRouter({
     requireClassroomRole(["owner"], "Изменять роли участников может только владелец класса."),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["role"])) return;
       const classroom = req.classroom!;
       const { member_id } = req.params;
       const { role } = req.body || {};
@@ -644,6 +695,258 @@ export function createClassroomRouter({
     }
   );
 
+  // --- Classroom Chat (group chat tied to one classroom) ---
+
+  function getChatAnchor(classroomId: string, messageId: string) {
+    return db
+      .prepare(
+        "SELECT rowid, created_at FROM messages WHERE id = ? AND classroom_id = ? AND deleted_at IS NULL"
+      )
+      .get(messageId, classroomId) as { rowid: number; created_at: string } | undefined;
+  }
+
+  router.get(
+    "/:classroom_id/chat/messages",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const classroom = req.classroom!;
+      if (Number(classroom.chat_enabled) === 0) {
+        res.status(403).json({
+          code: "CHAT_DISABLED",
+          detail: "Чат этого класса отключён владельцем или администратором.",
+        });
+        return;
+      }
+
+      const rawLimit = typeof req.query.limit === "string" ? Number(req.query.limit) : 50;
+      const limit = Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(100, Math.floor(rawLimit)))
+        : 50;
+      const afterId = typeof req.query.after === "string" ? req.query.after.trim() : "";
+      const beforeId = typeof req.query.before === "string" ? req.query.before.trim() : "";
+
+      if (afterId && beforeId) {
+        res.status(400).json({
+          code: "INVALID_CURSOR",
+          detail: "Нельзя одновременно указывать after и before.",
+        });
+        return;
+      }
+
+      const select = `
+        SELECT m.id, m.classroom_id, m.sender_id, m.body, m.created_at, m.deleted_at,
+               COALESCE(u.username, 'unknown') as sender_username, u.avatar_version
+        FROM messages m
+        LEFT JOIN users u ON u.id = m.sender_id
+        WHERE m.classroom_id = ? AND m.deleted_at IS NULL
+      `;
+
+      let rows: ChatMessageRow[] = [];
+      let hasMore = false;
+
+      if (afterId) {
+        const anchor = getChatAnchor(classroom.id, afterId);
+        if (!anchor) {
+          res.status(400).json({
+            code: "INVALID_CURSOR",
+            detail: "Сообщение-курсор не найдено.",
+          });
+          return;
+        }
+        rows = db
+          .prepare(
+            `${select}
+             AND (m.created_at > ? OR (m.created_at = ? AND m.rowid > ?))
+             ORDER BY m.created_at ASC, m.rowid ASC LIMIT ?`
+          )
+          .all(classroom.id, anchor.created_at, anchor.created_at, anchor.rowid, limit) as ChatMessageRow[];
+        hasMore = rows.length === limit;
+      } else if (beforeId) {
+        const anchor = getChatAnchor(classroom.id, beforeId);
+        if (!anchor) {
+          res.status(400).json({
+            code: "INVALID_CURSOR",
+            detail: "Сообщение-курсор не найдено.",
+          });
+          return;
+        }
+        const desc = db
+          .prepare(
+            `${select}
+             AND (m.created_at < ? OR (m.created_at = ? AND m.rowid < ?))
+             ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`
+          )
+          .all(classroom.id, anchor.created_at, anchor.created_at, anchor.rowid, limit) as ChatMessageRow[];
+        rows = desc.reverse();
+        hasMore = desc.length === limit;
+      } else {
+        const desc = db
+          .prepare(
+            `${select}
+             ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`
+          )
+          .all(classroom.id, limit) as ChatMessageRow[];
+        rows = desc.reverse();
+        hasMore = desc.length === limit;
+      }
+
+      res.json({
+        messages: rows.map(formatChatMessage),
+        chat_enabled: true,
+        has_more: hasMore,
+        next_after: rows.length > 0 ? rows[rows.length - 1].id : null,
+        next_before: rows.length > 0 ? rows[0].id : null,
+      });
+    }
+  );
+
+  router.post(
+    "/:classroom_id/chat/messages",
+    authenticateUser,
+    loadClassroomMember,
+    chatLimiter,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["body"])) return;
+
+      const classroom = req.classroom!;
+      if (Number(classroom.chat_enabled) === 0) {
+        res.status(403).json({
+          code: "CHAT_DISABLED",
+          detail: "Чат этого класса отключён владельцем или администратором.",
+        });
+        return;
+      }
+
+      const rawBody = req.body?.body;
+      const body = typeof rawBody === "string" ? rawBody.replace(/\r\n/g, "\n").trim() : "";
+      if (
+        body.length === 0 ||
+        body.length > MAX_CHAT_MESSAGE_LENGTH ||
+        /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(body)
+      ) {
+        res.status(400).json({
+          code: "INVALID_MESSAGE",
+          detail: `Сообщение должно содержать от 1 до ${MAX_CHAT_MESSAGE_LENGTH} символов.`,
+        });
+        return;
+      }
+
+      const id = "msg_" + crypto.randomBytes(10).toString("hex");
+      const createdAt = new Date().toISOString();
+      db.prepare(
+        "INSERT INTO messages (id, classroom_id, sender_id, body, created_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, NULL, NULL)"
+      ).run(id, classroom.id, req.user!.id, body, createdAt);
+
+      const row = db
+        .prepare(
+          `SELECT m.id, m.classroom_id, m.sender_id, m.body, m.created_at, m.deleted_at,
+                  COALESCE(u.username, 'unknown') as sender_username, u.avatar_version
+           FROM messages m LEFT JOIN users u ON u.id = m.sender_id
+           WHERE m.id = ?`
+        )
+        .get(id) as ChatMessageRow;
+
+      res.status(201).json(formatChatMessage(row));
+    }
+  );
+
+  router.patch(
+    "/:classroom_id/chat",
+    authenticateUser,
+    loadClassroomMember,
+    requireClassroomRole(["owner", "admin"], "Включать и отключать чат могут владелец и администраторы класса."),
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["enabled"])) return;
+
+      const enabledRaw = req.body?.enabled;
+      const enabled =
+        enabledRaw === true || enabledRaw === 1 || enabledRaw === "1" || enabledRaw === "true"
+          ? 1
+          : enabledRaw === false || enabledRaw === 0 || enabledRaw === "0" || enabledRaw === "false"
+          ? 0
+          : null;
+
+      if (enabled === null) {
+        res.status(400).json({
+          code: "INVALID_INPUT",
+          detail: "Поле enabled должно быть true или false.",
+        });
+        return;
+      }
+
+      db.prepare("UPDATE classrooms SET chat_enabled = ? WHERE id = ?").run(
+        enabled,
+        req.classroom!.id
+      );
+      res.json({ chat_enabled: enabled === 1 });
+    }
+  );
+
+  router.get(
+    "/:classroom_id/chat/summary",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const classroom = req.classroom!;
+      const read = db
+        .prepare(
+          "SELECT last_read_at FROM chat_read_state WHERE user_id = ? AND classroom_id = ?"
+        )
+        .get(req.user!.id, classroom.id) as { last_read_at: string } | undefined;
+
+      const unread = db
+        .prepare(
+          "SELECT COUNT(*) as count FROM messages WHERE classroom_id = ? AND deleted_at IS NULL AND sender_id <> ? AND created_at > ?"
+        )
+        .get(classroom.id, req.user!.id, read?.last_read_at || "") as { count: number };
+
+      const chatEnabled = Number(classroom.chat_enabled) !== 0;
+      res.json({
+        chat_enabled: chatEnabled,
+        unread_count: chatEnabled ? Number(unread.count || 0) : 0,
+        last_read_at: read?.last_read_at || null,
+      });
+    }
+  );
+
+  router.post(
+    "/:classroom_id/chat/read",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["last_read_at"])) return;
+
+      const classroom = req.classroom!;
+      const raw = req.body?.last_read_at;
+      let lastReadAt = new Date().toISOString();
+      if (raw !== undefined) {
+        const parsed = typeof raw === "string" ? new Date(raw) : null;
+        if (!parsed || Number.isNaN(parsed.getTime())) {
+          res.status(400).json({
+            code: "INVALID_INPUT",
+            detail: "Некорректная дата прочтения.",
+          });
+          return;
+        }
+        lastReadAt = parsed.toISOString();
+      }
+
+      db.prepare(
+        `INSERT INTO chat_read_state (user_id, classroom_id, last_read_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(user_id, classroom_id) DO UPDATE SET last_read_at = excluded.last_read_at`
+      ).run(req.user!.id, classroom.id, lastReadAt);
+
+      res.json({ last_read_at: lastReadAt });
+    }
+  );
+
   // --- Classroom Events ---
 
   router.get("/:classroom_id/events", authenticateUser, loadClassroomMember, (rawReq, res) => {
@@ -704,6 +1007,7 @@ export function createClassroomRouter({
     ),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["title", "description", "starts_at", "ends_at"])) return;
       const classroomId = req.classroom!.id;
       const { title, description, starts_at, ends_at } = req.body || {};
 
@@ -824,6 +1128,7 @@ export function createClassroomRouter({
     ),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["title", "description", "starts_at", "ends_at"])) return;
       const classroomId = req.classroom!.id;
       const { event_id } = req.params;
       const { title, description, starts_at, ends_at } = req.body || {};

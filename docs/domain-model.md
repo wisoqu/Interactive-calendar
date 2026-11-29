@@ -12,6 +12,7 @@ Represents an individual who can authenticate and participate in school classroo
 * `username`: unique username (3–50 characters, enforced via `UNIQUE` index on `LOWER(username)`). Required.
 * `email`: optional email address (enforced via `UNIQUE` index on `LOWER(email)` when set). Required for email password recovery.
 * `password_hash`: PBKDF2-SHA256 salted password hash (`pbkdf2_sha256$100000$<salt>$<hash>`). Raw password length is restricted to 6–128 characters.
+* `avatar_version`: integer incremented on each avatar upload; `0` means no uploaded avatar. The image itself is stored in `data/avatars/` under the persistent Docker volume; `avatar_url` is derived only for authenticated requests.
 * `created_at`: UTC ISO-8601 timestamp of account creation.
 
 ### Classroom (`classrooms`)
@@ -23,6 +24,7 @@ An academic class, club, or school group containing events and members.
 * `invite_code`: unique 6-character alphanumeric code used to join the group.
 * `is_closed`: boolean flag (`0` / `1` in SQLite). When enabled, joining via invite code is blocked.
 * `max_members`: integer capacity limit (`0` = unlimited, up to `1000`). When `> 0`, new enrollments are blocked once current member count reaches `max_members`.
+* `chat_enabled`: boolean (`0` / `1`) toggled by the classroom owner or an admin. When disabled, reading and posting return `403 CHAT_DISABLED`; messages are retained and become available again after re-enabling.
 * `created_at`: UTC ISO-8601 timestamp of classroom creation.
 * `updated_at`: UTC ISO-8601 timestamp of last settings update.
 
@@ -34,6 +36,20 @@ Maps a `User` to a `Classroom` with a specific access role.
 * `role`: `MemberRole` (`owner` | `admin` | `member`); enforced by a SQLite `CHECK` constraint on newly created databases and by strict API validation for databases created by earlier versions.
 * `created_at`: UTC ISO-8601 timestamp of enrollment.
 * *Constraint*: Unique pair `(user_id, classroom_id)`.
+
+### ChatMessage (`messages`)
+A plain-text message in a classroom's group chat.
+* `id`: unique identifier (`msg_...`).
+* `classroom_id`: references `classrooms(id) ON DELETE CASCADE`.
+* `sender_id`: references `users(id) ON DELETE CASCADE`.
+* `body`: plain text, 1–2000 characters; never rendered as HTML.
+* `created_at`: UTC ISO-8601 timestamp.
+* `deleted_at`, `deleted_by`: reserved for soft deletion/moderation.
+
+### ChatReadState (`chat_read_state`)
+Per-user, per-classroom read cursor used for unread counts.
+* `user_id` + `classroom_id`: composite primary key.
+* `last_read_at`: UTC ISO-8601 timestamp of the last read.
 
 ### Event (`events`)
 A scheduled school event occurring within a specific classroom.
@@ -95,7 +111,12 @@ One-time 6-digit email verification code for password recovery.
    * Reset requests never disclose whether an email address is registered.
    * Reset codes lock out after 5 invalid attempts (`429`, `RESET_CODE_LOCKED`).
    * Confirming a password reset marks the verification code as used and immediately revokes all active sessions of that user (`revoked_at`).
-8. **Periodic Hygiene**:
+8. **Account & Chat Hardening**:
+   * Registration and profile endpoints reject unknown fields; there is no site-wide `role` column to mass-assign.
+   * Changing the username or password requires the current password. A password change revokes all other sessions and unused reset codes.
+   * Avatars are validated by magic bytes and dimensions, stored outside SQLite in the persistent data volume, and served only to authenticated users.
+   * Chat access is checked on every read/write through classroom membership; class admins cannot read anything beyond the classroom group chat. Chat messages are plain text and rendered safely by React.
+9. **Periodic Hygiene**:
    * Expired/revoked sessions and expired/consumed/locked reset codes are periodically purged from SQLite at startup and every hour.
 
 9. **Session Semantics**:

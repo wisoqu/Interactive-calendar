@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import type Database from "better-sqlite3";
+import Database from "better-sqlite3";
 import { createServerApp, hashPassword, verifyPassword } from "../server.ts";
 import { cleanupExpiredAuthRecords } from "../server/db.ts";
 import { hashResetCode, verifyResetCodeHash } from "../server/crypto.ts";
@@ -1236,6 +1236,485 @@ async function runAllTests() {
         assert.equal(blocked, true, "Repeated attempts against one username must be limited");
       } finally {
         await natSrv.close();
+      }
+    });
+
+    console.log("\n10. Registration Hardening, Account Settings, Avatars & Classroom Chat");
+
+    await runStep("Unknown registration fields are rejected and role is never persisted", async () => {
+      const attempt = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        body: {
+          username: "role_attempt",
+          password: "Password123!",
+          email: "role_attempt@example.com",
+          role: "admin",
+          is_admin: true,
+        },
+      });
+      assert.equal(attempt.status, 400);
+      assert.equal(attempt.data.code, "UNKNOWN_FIELD");
+      assert.ok(Array.isArray(attempt.data.fields));
+      assert.ok(attempt.data.fields.includes("role"));
+      assert.equal(attempt.data.fields.includes("is_admin"), true);
+
+      const row = srv.db.prepare("SELECT * FROM users WHERE username = ?").get("role_attempt");
+      assert.equal(row, undefined);
+
+      const columns = (srv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>).map(
+        (column) => column.name
+      );
+      assert.equal(columns.includes("role"), false);
+      assert.equal(columns.includes("is_admin"), false);
+
+      // The same protection applies to member management and chat writes.
+      const memberJarLocal = new CookieJar();
+      await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        body: { username: "field_guard_user", password: "Password123!" },
+      });
+      await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+        jar: memberJarLocal,
+        body: { username: "field_guard_user", password: "Password123!" },
+      });
+      const classCreate = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: memberJarLocal,
+        body: { name: "Field Guard Class" },
+      });
+      assert.equal(classCreate.status, 201);
+      const addWithRole = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classCreate.data.id}/members`,
+        { jar: memberJarLocal, body: { username: "field_guard_user", role: "admin", extra: 1 } }
+      );
+      assert.equal(addWithRole.status, 400);
+      assert.equal(addWithRole.data.code, "UNKNOWN_FIELD");
+    });
+
+    await runStep("Registration modes close open signup and gate invite mode", async () => {
+      const previousMode = process.env.REGISTRATION_MODE;
+      const previousCode = process.env.REGISTRATION_INVITE_CODE;
+
+      try {
+        process.env.REGISTRATION_MODE = "closed";
+        delete process.env.REGISTRATION_INVITE_CODE;
+        const closed = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+          body: { username: "mode_closed_user", password: "Password123!" },
+        });
+        assert.equal(closed.status, 403);
+        assert.equal(closed.data.code, "REGISTRATION_CLOSED");
+
+        process.env.REGISTRATION_MODE = "invite";
+        process.env.REGISTRATION_INVITE_CODE = "school-invite-2026";
+        const missing = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+          body: { username: "mode_invite_user", password: "Password123!" },
+        });
+        assert.equal(missing.status, 400);
+        assert.equal(missing.data.code, "INVALID_INVITE_CODE");
+
+        const wrong = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+          body: {
+            username: "mode_invite_user",
+            password: "Password123!",
+            invite_code: "wrong-code",
+          },
+        });
+        assert.equal(wrong.status, 400);
+        assert.equal(wrong.data.code, "INVALID_INVITE_CODE");
+
+        const accepted = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+          body: {
+            username: "mode_invite_user",
+            password: "Password123!",
+            invite_code: "school-invite-2026",
+          },
+        });
+        assert.equal(accepted.status, 201);
+        assert.equal(accepted.data.username, "mode_invite_user");
+
+        const config = await apiRequest(srv.baseUrl, "GET", "/api/auth/config");
+        assert.equal(config.data.registration_mode, "invite");
+        assert.equal(config.data.registration_requires_invite, true);
+        assert.equal(config.data.registration_available, true);
+      } finally {
+        if (previousMode === undefined) delete process.env.REGISTRATION_MODE;
+        else process.env.REGISTRATION_MODE = previousMode;
+        if (previousCode === undefined) delete process.env.REGISTRATION_INVITE_CODE;
+        else process.env.REGISTRATION_INVITE_CODE = previousCode;
+      }
+    });
+
+    await runStep("Avatar upload, username change and password change are authenticated", async () => {
+      const profileJar = new CookieJar();
+      const secondJar = new CookieJar();
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR42u3OIQEAAAgDsKd5/0B0gRiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABD4OceasImh4AAAAASUVORK5CYII=";
+
+      const reg = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        body: { username: "profile_user", password: "OldPassword123!" },
+      });
+      assert.equal(reg.status, 201);
+      assert.equal(reg.data.avatar_url, null);
+
+      await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+        jar: profileJar,
+        body: { username: "profile_user", password: "OldPassword123!" },
+      });
+      await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+        jar: secondJar,
+        body: { username: "profile_user", password: "OldPassword123!" },
+      });
+
+      const invalidAvatar = await apiRequest(srv.baseUrl, "POST", "/api/auth/me/avatar", {
+        jar: profileJar,
+        body: { image: "data:image/png;base64,bm90LWFuLWltYWdl" },
+      });
+      assert.equal(invalidAvatar.status, 400);
+      assert.equal(invalidAvatar.data.code, "INVALID_IMAGE");
+
+      const avatar = await apiRequest(srv.baseUrl, "POST", "/api/auth/me/avatar", {
+        jar: profileJar,
+        body: { image: `data:image/png;base64,${pngBase64}` },
+      });
+      assert.equal(avatar.status, 200);
+      assert.match(avatar.data.avatar_url, /^\/api\/auth\/avatar\/usr_/);
+
+      const avatarFile = await fetch(`${srv.baseUrl}${avatar.data.avatar_url}`, {
+        headers: { Cookie: profileJar.header() },
+      });
+      assert.equal(avatarFile.status, 200);
+      assert.equal(avatarFile.headers.get("content-type"), "image/png");
+      assert.ok((await avatarFile.arrayBuffer()).byteLength > 50);
+
+      const anonymousAvatar = await fetch(`${srv.baseUrl}${avatar.data.avatar_url}`);
+      assert.equal(anonymousAvatar.status, 401);
+
+      const wrongRename = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar: profileJar,
+        body: { username: "profile_renamed", current_password: "wrong-password" },
+      });
+      assert.equal(wrongRename.status, 400);
+      assert.equal(wrongRename.data.code, "INVALID_CURRENT_PASSWORD");
+
+      const rename = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar: profileJar,
+        body: { username: "profile_renamed", current_password: "OldPassword123!" },
+      });
+      assert.equal(rename.status, 200);
+      assert.equal(rename.data.username, "profile_renamed");
+      assert.match(rename.data.avatar_url, /^\/api\/auth\/avatar\/usr_/);
+
+      const oldLogin = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+        body: { username: "profile_user", password: "OldPassword123!" },
+      });
+      assert.equal(oldLogin.status, 401);
+      const newLogin = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+        body: { username: "profile_renamed", password: "OldPassword123!" },
+      });
+      assert.equal(newLogin.status, 200);
+
+      const change = await apiRequest(srv.baseUrl, "POST", "/api/auth/change-password", {
+        jar: profileJar,
+        body: { current_password: "OldPassword123!", new_password: "NewPassword123!" },
+      });
+      assert.equal(change.status, 200);
+
+      // The current session survives; every other session is revoked.
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: profileJar })).status,
+        200
+      );
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: secondJar })).status,
+        401
+      );
+
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+            body: { username: "profile_renamed", password: "OldPassword123!" },
+          })
+        ).status,
+        401
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+            body: { username: "profile_renamed", password: "NewPassword123!" },
+          })
+        ).status,
+        200
+      );
+    });
+
+    await runStep("Class chat permissions, pagination, read state and owner toggle", async () => {
+      const chatOwnerJar = new CookieJar();
+      const chatMemberJar = new CookieJar();
+      const chatOutsiderJar = new CookieJar();
+
+      for (const [name, jar] of [
+        ["chat_owner", chatOwnerJar],
+        ["chat_member", chatMemberJar],
+        ["chat_outsider", chatOutsiderJar],
+      ] as Array<[string, CookieJar]>) {
+        await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+          body: { username: name, password: "Password123!" },
+        });
+        await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+          jar,
+          body: { username: name, password: "Password123!" },
+        });
+      }
+
+      const created = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: chatOwnerJar,
+        body: { name: "Chat Class" },
+      });
+      assert.equal(created.status, 201);
+      assert.equal(created.data.chat_enabled, true);
+      const chatClassId = created.data.id;
+
+      const joined = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+        jar: chatMemberJar,
+        body: { invite_code: created.data.invite_code },
+      });
+      assert.equal(joined.status, 200);
+
+      const outsiderRead = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${chatClassId}/chat/messages`,
+        { jar: chatOutsiderJar }
+      );
+      assert.equal(outsiderRead.status, 403);
+      assert.equal(outsiderRead.data.code, "NOT_A_MEMBER");
+
+      const outsiderWrite = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${chatClassId}/chat/messages`,
+        { jar: chatOutsiderJar, body: { body: "intrusion" } }
+      );
+      assert.equal(outsiderWrite.status, 403);
+
+      const first = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${chatClassId}/chat/messages`,
+        { jar: chatMemberJar, body: { body: "Привет <b>мир</b>" } }
+      );
+      assert.equal(first.status, 201);
+      assert.equal(first.data.body, "Привет <b>мир</b>");
+
+      const invalidMessage = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${chatClassId}/chat/messages`,
+        { jar: chatMemberJar, body: { body: "x".repeat(2001) } }
+      );
+      assert.equal(invalidMessage.status, 400);
+      assert.equal(invalidMessage.data.code, "INVALID_MESSAGE");
+
+      const unknownMessageField = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${chatClassId}/chat/messages`,
+        { jar: chatMemberJar, body: { body: "role injection", role: "admin" } }
+      );
+      assert.equal(unknownMessageField.status, 400);
+      assert.equal(unknownMessageField.data.code, "UNKNOWN_FIELD");
+
+      const ownerSummary = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${chatClassId}/chat/summary`,
+        { jar: chatOwnerJar }
+      );
+      assert.equal(ownerSummary.status, 200);
+      assert.equal(ownerSummary.data.unread_count, 1);
+      assert.equal(ownerSummary.data.chat_enabled, true);
+
+      await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${chatClassId}/chat/read`, {
+        jar: chatOwnerJar,
+        body: {},
+      });
+      const readSummary = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${chatClassId}/chat/summary`,
+        { jar: chatOwnerJar }
+      );
+      assert.equal(readSummary.data.unread_count, 0);
+
+      const memberDisable = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${chatClassId}/chat`,
+        { jar: chatMemberJar, body: { enabled: false } }
+      );
+      assert.equal(memberDisable.status, 403);
+
+      const ownerDisable = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${chatClassId}/chat`,
+        { jar: chatOwnerJar, body: { enabled: false } }
+      );
+      assert.equal(ownerDisable.status, 200);
+      assert.equal(ownerDisable.data.chat_enabled, false);
+
+      const disabledRead = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${chatClassId}/chat/messages`,
+        { jar: chatMemberJar }
+      );
+      assert.equal(disabledRead.status, 403);
+      assert.equal(disabledRead.data.code, "CHAT_DISABLED");
+
+      await apiRequest(srv.baseUrl, "PATCH", `/api/classrooms/${chatClassId}/chat`, {
+        jar: chatOwnerJar,
+        body: { enabled: true },
+      });
+
+      for (const text of ["second", "third", "fourth"]) {
+        const sent = await apiRequest(
+          srv.baseUrl,
+          "POST",
+          `/api/classrooms/${chatClassId}/chat/messages`,
+          { jar: chatOwnerJar, body: { body: text } }
+        );
+        assert.equal(sent.status, 201);
+      }
+
+      const page = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${chatClassId}/chat/messages?limit=2`,
+        { jar: chatMemberJar }
+      );
+      assert.equal(page.status, 200);
+      assert.equal(page.data.messages.length, 2);
+      assert.equal(page.data.has_more, true);
+      const older = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${chatClassId}/chat/messages?limit=2&before=${encodeURIComponent(page.data.next_before)}`,
+        { jar: chatMemberJar }
+      );
+      assert.equal(older.status, 200);
+      assert.ok(older.data.messages.length >= 2);
+      assert.ok(
+        older.data.messages.every((message: any) => message.id !== page.data.next_before)
+      );
+    });
+
+    await runStep("Old databases upgrade to the latest schema idempotently", async () => {
+      const oldDbPath = path.join(tmpDir, "old_schema.sqlite");
+      const oldDb = new Database(oldDbPath);
+      oldDb.exec(`
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          username TEXT UNIQUE NOT NULL,
+          email TEXT,
+          password_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE classrooms (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          description TEXT,
+          owner_id TEXT NOT NULL,
+          invite_code TEXT UNIQUE NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE members (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          classroom_id TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')),
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE events (
+          id TEXT PRIMARY KEY,
+          classroom_id TEXT NOT NULL,
+          creator_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT,
+          starts_at TEXT NOT NULL,
+          ends_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      const now = new Date().toISOString();
+      oldDb
+        .prepare("INSERT INTO users (id, username, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run("usr_old_owner", "old_owner", "old@example.com", "x", now);
+      oldDb
+        .prepare(
+          "INSERT INTO classrooms (id, name, description, owner_id, invite_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        )
+        .run("cr_old", "Old Class", "legacy", "usr_old_owner", "OLD001", now, now);
+      oldDb
+        .prepare("INSERT INTO members (id, user_id, classroom_id, role, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run("mem_old", "usr_old_owner", "cr_old", "owner", now);
+      oldDb
+        .prepare(
+          "INSERT INTO events (id, classroom_id, creator_id, title, starts_at, ends_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .run("ev_old", "cr_old", "usr_old_owner", "Legacy event", now, now, now, now);
+      oldDb.close();
+
+      const oldSrv = await startTestServer(oldDbPath, { enableRateLimit: false });
+      try {
+        assert.equal(
+           (oldSrv.db.prepare("SELECT username FROM users WHERE id = ?").get("usr_old_owner") as { username: string }).username,
+          "old_owner"
+        );
+        assert.equal(
+           (oldSrv.db.prepare("SELECT name FROM classrooms WHERE id = ?").get("cr_old") as { name: string }).name,
+          "Old Class"
+        );
+        assert.equal(
+           (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM events").get() as { count: number }).count,
+          1
+        );
+        const version =  (oldSrv.db
+          .prepare("SELECT MAX(version) AS version FROM schema_migrations")
+          .get() as { version: number }).version;
+        assert.equal(version, 3);
+        const userColumns = (
+          oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
+        ).map((column) => column.name);
+        const classroomColumns = (
+          oldSrv.db.prepare("PRAGMA table_info(classrooms)").all() as Array<{ name: string }>
+        ).map((column) => column.name);
+        assert.ok(userColumns.includes("avatar_version"));
+        assert.ok(classroomColumns.includes("chat_enabled"));
+        assert.ok(classroomColumns.includes("is_closed"));
+        assert.ok(classroomColumns.includes("max_members"));
+        assert.equal(
+           (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM messages").get() as { count: number }).count,
+          0
+        );
+      } finally {
+        await oldSrv.close();
+      }
+
+      // A second startup must not re-apply migrations or duplicate data.
+      const oldSrvAgain = await startTestServer(oldDbPath, { enableRateLimit: false });
+      try {
+        assert.equal(
+           (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count,
+          1
+        );
+        assert.equal(
+           (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
+          3
+        );
+      } finally {
+        await oldSrvAgain.close();
       }
     });
 
