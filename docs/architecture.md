@@ -1,5 +1,7 @@
 # System Architecture - Interactive Calendar
 
+> [Оглавление документации](README.md) · [README проекта](../README.md) · [Обновление сервера](UPDATING.md)
+
 This document describes the architecture of the Interactive Calendar full-stack web application.
 
 ## 1. Unified Full-Stack Architecture
@@ -11,12 +13,13 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
 │                Browser (React 19 SPA, strict TS)            │
 │  AuthPage · HomePage · CalendarPage · MembersPage · Settings│
 │  calendar/* Views · AuthContext · ThemeLanguageContext      │
+│  LanguagePicker (7 languages, RTL) · ChatPanel · ClockPicker│
 │  URL Hash Routing (#/home, #/classroom/:id/:tab)            │
 └──────────────────────────────┬──────────────────────────────┘
                                │ JSON over HTTP(S) + HttpOnly SameSite=Lax Cookie
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
-│           Node.js 22+ + Express (server.ts + server/)        │
+│           Node.js 22+ + Express (server.ts + server/)       │
 │  • Security Headers incl. HSTS (HTTPS) + CSRF Origin Check  │
 │  • Account/user-scoped Sliding-Window Rate Limits           │
 │  • HttpOnly Cookie Sessions + Hourly Expired-Record Cleanup │
@@ -29,10 +32,11 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │            Embedded SQLite Database (better-sqlite3)        │
-│   users · classrooms · members · events · sessions · codes  │
-│  messages · chat_read_state · direct_messages · read_state  │
-│                      schema_migrations                      │
-│        Persisted in ./data/calendar_db.sqlite + avatars/     │
+│  users · classrooms · members · events · sessions · codes   │
+│  messages · chat_read_state · direct_messages · DM read     │
+│  state · DM preferences · class_chat_mutes                  │
+│                    schema_migrations (v5)                   │
+│        Persisted in ./data/calendar_db.sqlite + avatars/    │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -44,11 +48,13 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `src/api/client.ts`: Strictly typed `fetch` wrapper with `credentials: "include"`, `AbortSignal` support, and structured `ApiError` (`status`, `code`, `meta`).
    * `src/utils/errorMessages.ts`: Maps backend error `code` values, HTTP status codes, and offline errors into clean Russian and English messages.
    * `src/utils/calendarDate.ts`: Pure date/time helpers for multi-day event overlap detection, dynamic week grid hour expansion, month/week grid generation, and conflict detection.
-   * `src/components/calendar/*`: Modular calendar subcomponents (`MonthGridView`, `WeekGridView`, `EventListView`, `EventEditorModal`, `EventViewModal`) plus shared `ConfirmModal` and `NoticeModal`.
+   * `src/components/calendar/*`: Modular calendar subcomponents (`MonthGridView`, `WeekGridView`, `EventListView`, `EventEditorModal`, `EventViewModal`, `AnalogClockPicker`) plus shared `ConfirmModal` and `NoticeModal`. `AnalogClockPicker` provides draggable hour/minute hands, hour/minute modes, AM/PM and a numeric fallback; its geometry lives in `src/utils/clock.ts`.
+   * `src/i18n/*`: Seven dictionaries (Russian, English, Korean, Japanese, Chinese, French, Arabic), 273 keys each, the language catalogue in `languages.ts`, and `resolveLanguage()` for safe fallback. Arabic switches the document to `dir="rtl"`.
    * `src/store/AuthContext.tsx`: Restores active user session via `GET /api/auth/me`, deduplicates concurrent classroom refreshes, and preserves sessions on transient network blips.
-   * `src/store/ThemeLanguageContext.tsx`: Manages Russian/English localization (`<html lang>`) and Light/Dark theme state persisted safely in `localStorage`.
+   * `src/store/ThemeLanguageContext.tsx`: Manages the selected language (`<html lang>`, `<html dir>`, date formatting), Light/Dark theme state, and persistence in `localStorage`. All seven languages are first-class; there is no RU↔EN toggle.
+   * `src/components/LanguagePicker.tsx`: Accessible popup listing all seven languages — changing the language opens a dialog rather than flipping a binary switch.
    * `src/App.tsx`: Synchronizes application views with URL hash navigation (`#/home`, `#/classroom/:id/:tab`) for Back/Forward and reload support; hosts the account modal and chat drawer.
-   * `src/components/AccountModal.tsx`, `AvatarCropModal.tsx`, `ChatPanel.tsx`, `Avatar.tsx`: profile editing with an in-browser crop/zoom dialog, group chat plus private messages with polling, and avatar rendering with an initials fallback.
+   * `src/components/AccountModal.tsx`, `AvatarCropModal.tsx`, `ChatPanel.tsx`, `Avatar.tsx`: profile editing with an in-browser crop/zoom dialog, group chat plus private messages with polling, per-sender mutes and reversible DM block/mute, and avatar rendering with an initials fallback. `ChatPanel` keeps a bounded message window (400) and aborts in-flight requests when the thread changes.
 
 2. **Application & API Layer (`/server.ts` + `/server/*`)**
    * `server.ts`: Slim composition root exposing `createServerApp()`, dynamically loading Vite only in development mode, handling JSON 404/413/400 for API routes, running hourly cleanup of expired sessions/OTPs, executing graceful `SIGTERM`/`SIGINT` shutdown, and honoring `PORT`, `LISTEN_HOST` and `TRUST_PROXY`.
@@ -60,7 +66,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `server/avatar.ts`: PNG/JPEG magic-byte and dimension validation for uploaded avatars.
    * `server/middleware.ts`: Security headers (HSTS on HTTPS), proxy-aware secure-cookie detection, CSRF Origin/Referer verification, sliding-window IP/counter-key rate limiters, cookie session management, and `createAuthenticateUser` / `createLoadClassroomMember` / `requireClassroomRole` guards.
    * `server/mailer.ts`: Nodemailer SMTP wrapper with explicit socket timeouts, connection cleanup, and localized RU/EN email templates.
-   * `server/routes/auth.ts` & `server/routes/classrooms.ts`: REST route handlers with strict payload validation, partial `PATCH` updates, SQL-sorted and date-range-filtered event listing, and structured error codes.
+   * `server/routes/auth.ts`, `server/routes/classrooms.ts` & `server/routes/directMessages.ts`: REST route handlers with strict payload validation, partial `PATCH` updates, SQL-sorted and date-range-filtered event listing, classroom chat, direct-message threads, read cursors, per-sender mutes, and reversible `muted`/`blocked` preferences. All responses use structured error codes.
 
 3. **Persistence Layer (`better-sqlite3`)**
    * Runs inside the Node.js process with `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout = 5000`, `PRAGMA foreign_keys = ON`, and indexed foreign keys, eliminating network round-trips and external DBMS overhead.
@@ -77,6 +83,6 @@ In production the application container is published on `127.0.0.1:3000` and exp
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 37 integration/unit checks (crypto, calendar math, auth, CSRF, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema, registration hardening/modes, avatars, account settings, group chat, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
+* `tests/verify.ts` – 37 integration/unit checks (crypto, calendar math, auth, CSRF, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v5, registration hardening/modes, avatars, account settings, group chat, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
 * `tests/install-sim.sh` – 89 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.

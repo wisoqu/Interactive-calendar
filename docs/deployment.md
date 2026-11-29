@@ -1,5 +1,7 @@
 # Deployment Guide - Interactive Calendar
 
+> [Оглавление документации](README.md) · [README проекта](../README.md) · [Обновление сервера](UPDATING.md)
+
 This document describes the production container packaging, environment configuration, persistent SQLite volume mounting, HTTPS reverse proxy setup, upgrades and backups.
 
 ## 1. Environment Variables (`.env`)
@@ -143,9 +145,11 @@ bash /opt/interactive-calendar/update.sh
 #   curl -fsS http://127.0.0.1:3000/api/health/db
 # After that update.sh exists for all following upgrades.
 
-# Alternative: installer update (keeps .env, SQLite and HTTPS settings, but does not
-# create the pre-update backup automatically)
-bash /opt/interactive-calendar/install.sh --yes
+# Only for a non-git installation, or when install.sh / Nginx / BIND_HOST /
+# TRUST_PROXY / the .env key set changed. The installer keeps .env, SQLite and
+# HTTPS settings but does NOT create the pre-update backup automatically:
+#   bash /opt/interactive-calendar/backup.sh
+#   bash /opt/interactive-calendar/install.sh --yes
 
 # Consistent backup: stops the container for a second, archives data/ and .env, restarts
 # (update.sh does this automatically before pulling code)
@@ -166,6 +170,16 @@ Changing SMTP after installation:
 nano /opt/interactive-calendar/.env
 cd /opt/interactive-calendar && docker compose up -d
 ```
+
+After any upgrade, verify both liveness and the applied schema version:
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/health/db
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":5}
+```
+
+A `schema_version` below 5 means the old image is still running; rebuild with
+`docker compose up -d --build`. See [UPDATING.md](UPDATING.md) for migrations and rollback.
 
 ## 5. Manual Docker Deployment (without `install.sh`)
 
@@ -188,7 +202,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 34 integration/unit checks
+npm test              # 37 integration/unit checks
 npm run test:install  # 89 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```

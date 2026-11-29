@@ -1,6 +1,12 @@
 # API Contract - Interactive Calendar
 
+> [Оглавление документации](README.md) · [README проекта](../README.md) · [Обновление сервера](UPDATING.md)
+
 All endpoints accept and return JSON (`application/json`). Every API route is mounted under `/api/...` (used by the React SPA client), with direct root aliases (`/auth/...`, `/classrooms/...`, `/health`) also available. Unknown `/api/*` paths return `404` JSON instead of SPA HTML.
+
+### Localization
+
+The REST contract is language-neutral: errors carry a stable machine-readable `code` plus a human-readable `detail` (Russian). The SPA translates codes into its seven UI languages on the client. Email templates and `detail` strings intentionally support only Russian and English; `POST /api/auth/password-reset/request` accepts `lang: "ru" | "en"` and falls back to English for any other value. Do not build logic on `detail` — switch on `code`.
 
 ### Authentication & Security Model
 * **Sessions**: Strictly cookie-based using the `session_id` `HttpOnly` cookie (`SameSite=Lax`, 7-day `Max-Age`). The `Secure` flag is added when the request is HTTPS, either directly or via `X-Forwarded-Proto: https` **from a trusted proxy** (`TRUST_PROXY=1`, set by `install.sh` for the Nginx profile). Session tokens are **never** exposed in JSON responses and are **never** accepted from `X-Session-Token` headers.
@@ -135,7 +141,7 @@ All endpoints accept and return JSON (`application/json`). Every API route is mo
     "lang": "ru"
   }
   ```
-* **Behavior**: Returns `503` (`code: "SMTP_NOT_CONFIGURED"`) in production if SMTP is not configured. Otherwise, always returns a uniform `200 OK` message regardless of whether the email exists (preventing email enumeration).
+* **Behavior**: Returns `503` (`code: "SMTP_NOT_CONFIGURED"`) in production if SMTP is not configured. Otherwise, always returns a uniform `200 OK` message regardless of whether the email exists (preventing email enumeration). `lang` selects the email template (`ru` or `en`; anything else falls back to English).
 * **Response (200 OK)**:
   ```json
   {
@@ -343,12 +349,12 @@ Private one-to-one messages between people who share at least one group. Sending
 ## 7. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }`
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 4 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 5 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`:
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }
   ```
-* All `4xx` / `5xx` errors return structured JSON with a machine-readable `code` (mapped to RU/EN on the frontend) and a human-readable `detail`:
+* All `4xx` / `5xx` errors return structured JSON with a machine-readable `code` (translated by the SPA from RU/EN messages; other UI languages fall back to English) and a human-readable `detail`:
   ```json
   {
     "detail": "Достигнут максимальный лимит участников в классе (30).",

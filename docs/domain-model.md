@@ -1,5 +1,7 @@
 # Domain Model - Interactive Calendar
 
+> [Оглавление документации](README.md) · [README проекта](../README.md) · [Обновление сервера](UPDATING.md)
+
 This document defines the core domain model, entities, roles, and business invariants implemented in the Interactive Calendar application (`server/db.ts` + SQLite).
 
 All tables enforce real foreign key constraints (`PRAGMA foreign_keys = ON`) with `ON DELETE CASCADE` on child tables.
@@ -51,6 +53,27 @@ A private plain-text message from one user to another. `sender_id` and `recipien
 
 ### DirectMessageReadState (`direct_message_read_state`)
 Per-user, per-peer `last_read_at` timestamp used for unread counts and badges. It is independent of `chat_read_state` so muting one scope does not affect the other.
+
+### DirectMessagePreference (`direct_message_preferences`)
+Per-user, per-peer delivery preferences.
+* `user_id` + `peer_id`: composite primary key.
+* `muted`: boolean (`0` / `1`); the conversation stays readable, but unread badges and notifications stop counting it as unread.
+* `blocked`: boolean (`0` / `1`); reversible. While either participant blocks, sends in that conversation are rejected with `403 DM_BLOCKED`; the existing history remains readable and the blocker can unblock from the dialog.
+* `updated_at`: UTC ISO-8601 timestamp of the last change.
+
+The preference rows are directed (A's row does not change B's settings), but the send guard checks both directions. `blocked_by_peer` is computed for the UI so the other side sees that sending is unavailable.
+
+### ClassChatMute (`class_chat_mutes`)
+Per-user list of muted senders inside one classroom's group chat.
+* `user_id`, `classroom_id`, `sender_id`: composite primary key.
+* `created_at`: UTC ISO-8601 timestamp of the mute.
+* Muting affects only the muting user's unread counter/badges; messages remain in the shared history and other members still see them. Unmuting deletes the row.
+
+### SchemaMigration (`schema_migrations`)
+Service table written by `server/migrations.ts`.
+* `version`: integer primary key, current maximum is **5**.
+* `name`: human-readable migration name.
+* `applied_at`: UTC ISO-8601 timestamp of application.
 
 ### ChatReadState (`chat_read_state`)
 Per-user, per-classroom read cursor used for unread counts.
@@ -122,8 +145,12 @@ One-time 6-digit email verification code for password recovery.
    * Changing the username or password requires the current password. A password change revokes all other sessions and unused reset codes.
    * Avatars are validated by magic bytes and dimensions, stored outside SQLite in the persistent data volume, and served only to authenticated users.
    * Chat access is checked on every read/write through group membership; group admins cannot read anything beyond the group chat. Direct messages are visible only to their two participants and can be sent only while both share a group. All messages are plain text and rendered safely by React.
-9. **Periodic Hygiene**:
+9. **Notification Preferences Are Reversible and Per-User**:
+   * A classroom mute suppresses unread/badge growth only for the user who set it; it never hides messages from other members and never blocks sending.
+   * A DM `muted` preference suppresses unread counting for that user; `blocked` rejects new messages in both directions with `403 DM_BLOCKED` but keeps the existing history readable.
+   * Both preferences are directed and can be cleared at any time; no moderator or owner can set them on behalf of another user.
+10. **Periodic Hygiene**:
    * Expired/revoked sessions and expired/consumed/locked reset codes are periodically purged from SQLite at startup and every hour.
 
-9. **Session Semantics**:
+11. **Session Semantics**:
    * A login creates a new server-side session row with a random `sess_...` token (7-day TTL). Logout marks that session as revoked; a successful password reset revokes **all** sessions of the user.
