@@ -15,6 +15,7 @@ import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import type { User } from "../types.ts";
+import { displayNameOf } from "../utils/displayName.ts";
 
 interface AccountModalProps {
   open: boolean;
@@ -26,8 +27,15 @@ type Status = { kind: "success" | "error"; text: string } | null;
 
 const MAX_SOURCE_IMAGE_BYTES = 5 * 1024 * 1024;
 
-const fieldClass =
-  "block w-full rounded-xl border border-zinc-200/90 bg-white/80 px-3 py-2.5 text-sm font-medium text-zinc-900 placeholder-zinc-400 shadow-sm outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:focus:border-zinc-300 dark:focus:ring-white/10";
+const fieldBaseClass =
+  "block w-full rounded-xl border bg-white/80 px-3 py-2.5 text-sm font-medium text-zinc-900 placeholder-zinc-400 shadow-sm outline-none transition focus:ring-2 dark:bg-zinc-800/80 dark:text-zinc-100";
+
+const fieldClass = `${fieldBaseClass} border-zinc-200/90 focus:border-zinc-900 focus:ring-zinc-900/10 dark:border-zinc-700 dark:focus:border-zinc-300 dark:focus:ring-white/10`;
+
+const fieldErrorClass = `${fieldBaseClass} border-red-500 focus:border-red-600 focus:ring-red-500/15 dark:border-red-500 dark:focus:border-red-400 dark:focus:ring-red-400/15`;
+
+const errorTextClass =
+  "flex items-start gap-1.5 text-[11px] font-semibold leading-relaxed text-red-700 dark:text-red-400";
 
 const sectionClass =
   "rounded-3xl border border-zinc-200/80 bg-white/60 p-4 shadow-sm backdrop-blur-sm dark:border-zinc-700/70 dark:bg-zinc-800/40";
@@ -37,22 +45,37 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const { lang, t } = useThemeLanguage();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [displayName, setDisplayName] = useState(displayNameOf(user));
   const [username, setUsername] = useState(user.username);
   const [usernamePassword, setUsernamePassword] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [avatarBusy, setAvatarBusy] = useState(false);
-  const [usernameBusy, setUsernameBusy] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileErrors, setProfileErrors] = useState<{
+    displayName?: string;
+    username?: string;
+    password?: string;
+  }>({});
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      // Drop the cropped preview (a base64 data URL) while the dialog is closed
+      // instead of retaining it for the lifetime of the app.
+      setPreviewUrl(null);
+      setCropFile(null);
+      setProfileErrors({});
+      return;
+    }
+    setDisplayName(displayNameOf(user));
     setUsername(user.username);
     setUsernamePassword("");
+    setProfileErrors({});
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
@@ -107,30 +130,89 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     }
   };
 
-  const handleUsernameSubmit = async (event: React.FormEvent) => {
+  const cleanDisplayName = displayName.trim().replace(/\s+/g, " ");
+  const cleanUsername = username.trim();
+  const usernameChanged = cleanUsername !== user.username;
+  const displayNameChanged = cleanDisplayName !== displayNameOf(user);
+
+  const validateProfile = () => {
+    const next: { displayName?: string; username?: string; password?: string } = {};
+    if (cleanDisplayName.length < 3) {
+      next.displayName = t.display_name_too_short;
+    } else if (cleanDisplayName.length > 50) {
+      next.displayName = t.display_name_too_long;
+    } else if (/[\x00-\x1F\x7F]/.test(cleanDisplayName)) {
+      next.displayName = t.display_name_invalid_format;
+    }
+
+    if (cleanUsername.length < 3) {
+      next.username = t.username_too_short;
+    } else if (cleanUsername.length > 50) {
+      next.username = t.username_too_long;
+    } else if (/[\x00-\x1F\x7F]/.test(cleanUsername) || /\s{2,}/.test(cleanUsername)) {
+      next.username = t.username_invalid_format;
+    }
+
+    if (usernameChanged && !usernamePassword) {
+      next.password = t.current_password_required;
+    }
+    return next;
+  };
+
+  const handleProfileSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!usernamePassword) {
-      setStatus({ kind: "error", text: t.current_password_required });
+    const nextErrors = validateProfile();
+    setProfileErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      setStatus(null);
       return;
     }
+    if (!usernameChanged && !displayNameChanged) return;
+
     setStatus(null);
-    setUsernameBusy(true);
+    setProfileBusy(true);
     try {
-      const updated = await apiClient.updateProfile(username.trim(), usernamePassword);
+      const updated = await apiClient.updateProfile({
+        ...(displayNameChanged ? { display_name: cleanDisplayName } : {}),
+        ...(usernameChanged ? { username: cleanUsername, current_password: usernamePassword } : {}),
+      });
+      setDisplayName(displayNameOf(updated));
       setUsername(updated.username);
       await refreshUser();
       await refreshClassrooms();
       setUsernamePassword("");
-      setStatus({ kind: "success", text: t.username_updated });
+      setProfileErrors({});
+      setStatus({ kind: "success", text: t.profile_updated });
     } catch (err) {
-      showError(
-        err,
-        t.error_generic
-      );
+      let fieldError: string | undefined;
+      let target: "displayName" | "username" | "password" | null = null;
+      if (err instanceof ApiError) {
+        if (err.code === "INVALID_DISPLAY_NAME") {
+          target = "displayName";
+          fieldError = t.display_name_too_short;
+        } else if (err.code === "INVALID_USERNAME" || err.code === "USERNAME_TAKEN") {
+          target = "username";
+          fieldError = getLocalizedApiError(err, lang, t.error_generic);
+        } else if (err.code === "INVALID_CURRENT_PASSWORD") {
+          target = "password";
+          fieldError = getLocalizedApiError(err, lang, t.current_password_required);
+        }
+      }
+      if (target && fieldError) {
+        setProfileErrors((current) => ({ ...current, [target]: fieldError }));
+        setStatus(null);
+      } else {
+        showError(err, t.error_generic);
+      }
     } finally {
-      setUsernameBusy(false);
+      setProfileBusy(false);
     }
   };
+
+  const liveProfileErrors = validateProfile();
+  const shownDisplayError = profileErrors.displayName ?? liveProfileErrors.displayName;
+  const shownUsernameError = profileErrors.username ?? liveProfileErrors.username;
+  const shownPasswordError = profileErrors.password ?? liveProfileErrors.password;
 
   const handlePasswordSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -221,7 +303,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
 
             <div className={`${sectionClass} flex flex-col gap-4 sm:flex-row sm:items-center`}>
               <Avatar
-                username={user.username}
+                username={displayNameOf(user)}
                 url={previewUrl || user.avatar_url}
                 size="lg"
                 className="mx-auto rounded-full sm:mx-0"
@@ -258,42 +340,139 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
               </div>
             </div>
 
-            <form onSubmit={handleUsernameSubmit} className={`${sectionClass} space-y-3`}>
+            <form onSubmit={handleProfileSubmit} noValidate className={`${sectionClass} space-y-4`}>
               <div className="flex items-center gap-2 text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
                 <UserRound className="h-4 w-4" />
-                {t.username_label}
+                {t.account_title}
               </div>
-              <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                {t.username_help}
-              </p>
-              <input
-                id="account-username-input"
-                type="text"
-                required
-                minLength={3}
-                maxLength={50}
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                className={fieldClass}
-              />
-              <input
-                id="account-username-password"
-                type="password"
-                required
-                autoComplete="current-password"
-                placeholder={t.current_password}
-                value={usernamePassword}
-                onChange={(event) => setUsernamePassword(event.target.value)}
-                className={fieldClass}
-              />
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="account-display-name-input"
+                  className="block text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+                >
+                  {t.display_name_label}
+                </label>
+                <input
+                  id="account-display-name-input"
+                  type="text"
+                  maxLength={50}
+                  autoComplete="nickname"
+                  value={displayName}
+                  aria-invalid={Boolean(shownDisplayError)}
+                  aria-describedby={
+                    shownDisplayError
+                      ? "account-display-name-help account-display-name-error"
+                      : "account-display-name-help"
+                  }
+                  onChange={(event) => {
+                    setDisplayName(event.target.value);
+                    setProfileErrors((current) => ({ ...current, displayName: undefined }));
+                  }}
+                  className={shownDisplayError ? fieldErrorClass : fieldClass}
+                />
+                <p
+                  id="account-display-name-help"
+                  className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400"
+                >
+                  {t.display_name_help}
+                </p>
+                {shownDisplayError && (
+                  <p id="account-display-name-error" role="alert" className={errorTextClass}>
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{shownDisplayError}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="account-username-input"
+                  className="block text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+                >
+                  {t.username_label}
+                </label>
+                <input
+                  id="account-username-input"
+                  type="text"
+                  maxLength={50}
+                  autoComplete="username"
+                  value={username}
+                  aria-invalid={Boolean(shownUsernameError)}
+                  aria-describedby={
+                    shownUsernameError
+                      ? "account-username-help account-username-error"
+                      : "account-username-help"
+                  }
+                  onChange={(event) => {
+                    setUsername(event.target.value);
+                    setProfileErrors((current) => ({ ...current, username: undefined }));
+                  }}
+                  className={shownUsernameError ? fieldErrorClass : fieldClass}
+                />
+                <p
+                  id="account-username-help"
+                  className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400"
+                >
+                  {t.username_help}
+                </p>
+                {shownUsernameError && (
+                  <p id="account-username-error" role="alert" className={errorTextClass}>
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{shownUsernameError}</span>
+                  </p>
+                )}
+              </div>
+
+              {usernameChanged && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="account-username-password"
+                    className="block text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+                  >
+                    {t.current_password}
+                  </label>
+                  <input
+                    id="account-username-password"
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder={t.current_password}
+                    value={usernamePassword}
+                    aria-invalid={Boolean(shownPasswordError)}
+                    aria-describedby={
+                      shownPasswordError
+                        ? "account-username-password-help account-username-password-error"
+                        : "account-username-password-help"
+                    }
+                    onChange={(event) => {
+                      setUsernamePassword(event.target.value);
+                      setProfileErrors((current) => ({ ...current, password: undefined }));
+                    }}
+                    className={shownPasswordError ? fieldErrorClass : fieldClass}
+                  />
+                  <p
+                    id="account-username-password-help"
+                    className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400"
+                  >
+                    {t.profile_password_hint}
+                  </p>
+                  {shownPasswordError && (
+                    <p id="account-username-password-error" role="alert" className={errorTextClass}>
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{shownPasswordError}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
               <button
                 id="account-save-username"
                 type="submit"
-                disabled={usernameBusy || username.trim() === user.username}
+                disabled={profileBusy || (!usernameChanged && !displayNameChanged)}
                 className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               >
-                {usernameBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {usernameBusy ? t.saving : t.change_username}
+                {profileBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {profileBusy ? t.saving : t.change_username}
               </button>
             </form>
 

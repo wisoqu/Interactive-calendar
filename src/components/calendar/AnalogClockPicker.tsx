@@ -43,6 +43,7 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
   const draggingRef = useRef(false);
   const [mode, setMode] = useState<"hour" | "minute">("hour");
   const [dragging, setDragging] = useState(false);
+  const minuteModeTimerRef = useRef<number | null>(null);
 
   const period = periodForHour(hour);
   const hour12 = hour12ForHour(hour);
@@ -111,7 +112,13 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
     }
     if (mode === "hour") {
       // Natural flow: after the hour hand lands, the minute hand becomes active.
-      window.setTimeout(() => setMode("minute"), 180);
+      if (minuteModeTimerRef.current !== null) {
+        window.clearTimeout(minuteModeTimerRef.current);
+      }
+      minuteModeTimerRef.current = window.setTimeout(() => {
+        minuteModeTimerRef.current = null;
+        setMode("minute");
+      }, 180);
     }
   };
 
@@ -121,7 +128,13 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
       setDragging(false);
     };
     window.addEventListener("pointercancel", stop);
-    return () => window.removeEventListener("pointercancel", stop);
+    return () => {
+      window.removeEventListener("pointercancel", stop);
+      if (minuteModeTimerRef.current !== null) {
+        window.clearTimeout(minuteModeTimerRef.current);
+        minuteModeTimerRef.current = null;
+      }
+    };
   }, []);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {

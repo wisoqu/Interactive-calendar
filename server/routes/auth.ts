@@ -32,6 +32,10 @@ import type { AppRequest, RateLimitConfig, ResetCodeRecord, UserRecord } from ".
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CONTROL_CHARS_REGEX = /[\x00-\x1F\x7F]/;
+const MIN_USERNAME_LENGTH = 3;
+const MAX_USERNAME_LENGTH = 50;
+const MIN_DISPLAY_NAME_LENGTH = 3;
+const MAX_DISPLAY_NAME_LENGTH = 50;
 const MAX_RESET_ATTEMPTS = 5;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 
@@ -47,9 +51,31 @@ function formatUser(user: UserRecord) {
   return {
     id: user.id,
     username: user.username,
+    display_name: user.display_name || user.username,
     email: user.email || undefined,
     avatar_url: avatarUrlFor(user.id, user.avatar_version),
   };
+}
+
+function normalizeDisplayName(raw: unknown): string {
+  return typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
+}
+
+function isValidDisplayName(value: string): boolean {
+  return (
+    value.length >= MIN_DISPLAY_NAME_LENGTH &&
+    value.length <= MAX_DISPLAY_NAME_LENGTH &&
+    !CONTROL_CHARS_REGEX.test(value)
+  );
+}
+
+function isValidUsername(value: string): boolean {
+  return (
+    value.length >= MIN_USERNAME_LENGTH &&
+    value.length <= MAX_USERNAME_LENGTH &&
+    !CONTROL_CHARS_REGEX.test(value) &&
+    !/\s{2,}/.test(value)
+  );
 }
 
 export function createAuthRouter({
@@ -126,12 +152,7 @@ export function createAuthRouter({
       const cleanUsername = typeof username === "string" ? username.trim() : "";
       const cleanEmail = typeof email === "string" && email.trim() ? email.trim() : null;
 
-      if (
-        cleanUsername.length < 3 ||
-        cleanUsername.length > 50 ||
-        CONTROL_CHARS_REGEX.test(cleanUsername) ||
-        /\s{2,}/.test(cleanUsername)
-      ) {
+      if (!isValidUsername(cleanUsername)) {
         res.status(400).json({
           code: "INVALID_USERNAME",
           detail: "Имя пользователя должно содержать от 3 до 50 допустимых символов.",
@@ -189,8 +210,8 @@ export function createAuthRouter({
 
       try {
         db.prepare(
-          "INSERT INTO users (id, username, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)"
-        ).run(userId, cleanUsername, cleanEmail, passwordHash, createdAt);
+          "INSERT INTO users (id, username, display_name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+        ).run(userId, cleanUsername, cleanUsername, cleanEmail, passwordHash, createdAt);
       } catch (err: any) {
         if (err?.code === "SQLITE_CONSTRAINT_UNIQUE") {
           const msg = String(err?.message || "").toLowerCase();
@@ -213,6 +234,7 @@ export function createAuthRouter({
       res.status(201).json({
         id: userId,
         username: cleanUsername,
+        display_name: cleanUsername,
         email: cleanEmail || undefined,
         avatar_url: null,
       });
@@ -274,6 +296,7 @@ export function createAuthRouter({
     res.json({
       id: req.user!.id,
       username: req.user!.username,
+      display_name: req.user!.display_name,
       email: req.user!.email,
       avatar_url: req.user!.avatar_url || null,
     });
@@ -409,20 +432,16 @@ export function createAuthRouter({
   router.patch("/me", authenticateUser, profileLimiter, async (rawReq, res, next) => {
     try {
       const req = rawReq as AppRequest;
-      if (!rejectUnknownFields(req, res, ["username", "current_password"])) return;
+      if (!rejectUnknownFields(req, res, ["username", "display_name", "current_password"])) return;
 
-      const { username, current_password } = req.body || {};
-      const cleanUsername = typeof username === "string" ? username.trim() : "";
+      const body = (req.body || {}) as Record<string, unknown>;
+      const usernameProvided = Object.prototype.hasOwnProperty.call(body, "username");
+      const displayProvided = Object.prototype.hasOwnProperty.call(body, "display_name");
 
-      if (
-        cleanUsername.length < 3 ||
-        cleanUsername.length > 50 ||
-        CONTROL_CHARS_REGEX.test(cleanUsername) ||
-        /\s{2,}/.test(cleanUsername)
-      ) {
+      if (!usernameProvided && !displayProvided) {
         res.status(400).json({
-          code: "INVALID_USERNAME",
-          detail: "Имя пользователя должно содержать от 3 до 50 допустимых символов.",
+          code: "NO_CHANGES",
+          detail: "Укажите новое отображаемое имя или имя пользователя.",
         });
         return;
       }
@@ -435,30 +454,90 @@ export function createAuthRouter({
         return;
       }
 
-      if (
-        typeof current_password !== "string" ||
-        !(await verifyPassword(current_password, current.password_hash))
-      ) {
+      let nextUsername = current.username;
+      if (usernameProvided) {
+        if (typeof body.username !== "string") {
+          res.status(400).json({
+            code: "INVALID_USERNAME",
+            detail: `Имя пользователя должно содержать от ${MIN_USERNAME_LENGTH} до ${MAX_USERNAME_LENGTH} символов.`,
+          });
+          return;
+        }
+        nextUsername = body.username.trim();
+        if (!isValidUsername(nextUsername)) {
+          res.status(400).json({
+            code: "INVALID_USERNAME",
+            detail: `Имя пользователя должно содержать от ${MIN_USERNAME_LENGTH} до ${MAX_USERNAME_LENGTH} допустимых символов.`,
+          });
+          return;
+        }
+      }
+
+      const usernameChanged = usernameProvided && nextUsername !== current.username;
+
+      let nextDisplayName = current.display_name || current.username;
+      if (displayProvided) {
+        if (typeof body.display_name !== "string") {
+          res.status(400).json({
+            code: "INVALID_DISPLAY_NAME",
+            detail: `Отображаемое имя должно содержать от ${MIN_DISPLAY_NAME_LENGTH} до ${MAX_DISPLAY_NAME_LENGTH} символов.`,
+          });
+          return;
+        }
+        nextDisplayName = normalizeDisplayName(body.display_name);
+        if (!isValidDisplayName(nextDisplayName)) {
+          res.status(400).json({
+            code: "INVALID_DISPLAY_NAME",
+            detail: `Отображаемое имя должно содержать от ${MIN_DISPLAY_NAME_LENGTH} до ${MAX_DISPLAY_NAME_LENGTH} допустимых символов.`,
+          });
+          return;
+        }
+      } else if (usernameChanged && nextDisplayName === current.username) {
+        // Old clients only send `username`. For accounts that never had a
+        // separate visible name, keep the display name in sync instead of
+        // leaving the previous login handle on screen.
+        nextDisplayName = nextUsername;
+      }
+
+      if (!usernameChanged && nextDisplayName === (current.display_name || current.username)) {
         res.status(400).json({
-          code: "INVALID_CURRENT_PASSWORD",
-          detail: "Неверный текущий пароль.",
+          code: "NO_CHANGES",
+          detail: "Имя пользователя и отображаемое имя не изменились.",
         });
         return;
       }
 
-      const existing = db
-        .prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id <> ?")
-        .get(cleanUsername, current.id) as { id: string } | undefined;
-      if (existing) {
-        res.status(400).json({
-          code: "USERNAME_TAKEN",
-          detail: "Это имя пользователя уже занято.",
-        });
-        return;
+      if (usernameChanged) {
+        const currentPassword = body.current_password;
+        if (
+          typeof currentPassword !== "string" ||
+          !(await verifyPassword(currentPassword, current.password_hash))
+        ) {
+          res.status(400).json({
+            code: "INVALID_CURRENT_PASSWORD",
+            detail: "Для изменения имени пользователя введите текущий пароль.",
+          });
+          return;
+        }
+
+        const existing = db
+          .prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id <> ?")
+          .get(nextUsername, current.id) as { id: string } | undefined;
+        if (existing) {
+          res.status(400).json({
+            code: "USERNAME_TAKEN",
+            detail: "Это имя пользователя уже занято.",
+          });
+          return;
+        }
       }
 
       try {
-        db.prepare("UPDATE users SET username = ? WHERE id = ?").run(cleanUsername, current.id);
+        db.prepare("UPDATE users SET username = ?, display_name = ? WHERE id = ?").run(
+          nextUsername,
+          nextDisplayName,
+          current.id
+        );
       } catch (err: any) {
         if (err?.code === "SQLITE_CONSTRAINT_UNIQUE") {
           res.status(400).json({
@@ -610,7 +689,7 @@ export function createAuthRouter({
 
         onResetCodeGenerated?.(cleanEmail, code);
 
-        sendResetEmail(cleanEmail, user.username, code, emailLang)
+        sendResetEmail(cleanEmail, user.display_name || user.username, code, emailLang)
           .then((sent) => {
             if (!sent && process.env.NODE_ENV !== "production") {
               console.log(`[DEV OTP] Пользователь: ${user.username} (${cleanEmail}) | Код: ${code}`);

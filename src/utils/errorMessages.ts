@@ -26,6 +26,14 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     ru: "Указан некорректный адрес электронной почты.",
     en: "Please enter a valid email address.",
   },
+  INVALID_DISPLAY_NAME: {
+    ru: "Отображаемое имя должно содержать от 3 до 50 допустимых символов.",
+    en: "Display name must be between 3 and 50 valid characters.",
+  },
+  NO_CHANGES: {
+    ru: "Имя пользователя и отображаемое имя не изменились.",
+    en: "The username and display name have not changed.",
+  },
   USERNAME_TAKEN: {
     ru: "Это имя пользователя уже занято.",
     en: "This username is already taken.",

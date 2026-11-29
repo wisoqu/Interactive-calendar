@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { apiClient, type ClassroomPatchPayload } from "../api/client.ts";
@@ -57,6 +57,7 @@ export const SettingsPage: React.FC = () => {
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmModalState | null>(null);
 
   useEffect(() => {
@@ -96,7 +97,10 @@ export const SettingsPage: React.FC = () => {
           {t.settings_restricted}
         </h3>
         <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-          {t.only_owner_restricted.replace("{owner}", currentClassroom.owner_username)}
+          {t.only_owner_restricted.replace(
+            "{owner}",
+            currentClassroom.owner_display_name || currentClassroom.owner_username
+          )}
         </p>
       </div>
     );
@@ -106,11 +110,21 @@ export const SettingsPage: React.FC = () => {
   const currentMemberCount = currentClassroom.member_count ?? 1;
   const isLimitBlockingJoin = parsedMaxMembers > 0 && parsedMaxMembers <= currentMemberCount;
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const handleCopyCode = async () => {
     const ok = await copyTextWithFallback(currentClassroom.invite_code);
     if (ok) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 2000);
     } else {
       setNotice({
         variant: "warning",

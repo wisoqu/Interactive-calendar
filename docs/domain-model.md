@@ -11,7 +11,8 @@ All tables enforce real foreign key constraints (`PRAGMA foreign_keys = ON`) wit
 ### User (`users`)
 Represents an individual who can authenticate and participate in shared groups.
 * `id`: unique string identifier (`usr_...`).
-* `username`: unique username (3–50 characters, enforced via `UNIQUE` index on `LOWER(username)`). Required.
+* `username`: unique login handle (3–50 characters, enforced via `UNIQUE` index on `LOWER(username)`). Required. Used for sign-in and for adding a person to a group by handle.
+* `display_name`: visible name shown in groups, chats and events (3–50 characters). Required, defaults to `username`, and is deliberately **not** unique, so two people can share a name. Editable without a password; the login handle is not changed by it.
 * `email`: optional email address (enforced via `UNIQUE` index on `LOWER(email)` when set). Required for email password recovery.
 * `password_hash`: PBKDF2-SHA256 salted password hash (`pbkdf2_sha256$100000$<salt>$<hash>`). Raw password length is restricted to 6–128 characters.
 * `avatar_version`: integer incremented on each avatar upload; `0` means no uploaded avatar. The image itself is stored in `data/avatars/` under the persistent Docker volume; `avatar_url` is derived only for authenticated requests.
@@ -143,7 +144,7 @@ One-time 6-digit email verification code for password recovery.
    * Confirming a password reset marks the verification code as used and immediately revokes all active sessions of that user (`revoked_at`).
 8. **Account & Chat Hardening**:
    * Registration and profile endpoints reject unknown fields; there is no site-wide `role` column to mass-assign.
-   * Changing the username or password requires the current password. A password change revokes all other sessions and unused reset codes.
+   * Changing the login `username` or the password requires the current password; changing only `display_name` does not. A password change revokes all other sessions and unused reset codes. Display names are never used for authentication or uniqueness checks.
    * Avatars are validated by magic bytes and dimensions, stored outside SQLite in the persistent data volume, and served only to authenticated users.
    * Chat access is checked on every read/write through group membership; group admins cannot read anything beyond the group chat. Direct messages are visible only to their two participants and can be sent only while both share a group. All messages are plain text and rendered safely by React.
 9. **Notification Preferences Are Reversible and Per-User**:

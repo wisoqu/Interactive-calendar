@@ -55,6 +55,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   {
     "id": "usr_902341ab12cd34ef",
     "username": "ivan_petrov",
+    "display_name": "Иван Петров",
     "email": "ivan@school42.ru",
     "avatar_url": null
   }
@@ -75,6 +76,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   {
     "id": "usr_902341ab12cd34ef",
     "username": "ivan_petrov",
+    "display_name": "Иван Петров",
     "email": "ivan@school42.ru",
     "avatar_url": null
   }
@@ -88,6 +90,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   {
     "id": "usr_902341ab12cd34ef",
     "username": "ivan_petrov",
+    "display_name": "Иван Петров",
     "email": "ivan@school42.ru",
     "avatar_url": null
   }
@@ -104,15 +107,15 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   }
   ```
 
-### Update Profile (`username`)
+### Update Profile (`display_name` and `username`)
 * **Path**: `PATCH /api/auth/me`
 * **Cookies**: `session_id`
-* **Request Payload**:
+* **Request Payload** (either field, or both):
   ```json
-  { "username": "new_name", "current_password": "CurrentPassword123" }
+  { "display_name": "Иван Петров", "username": "new_login", "current_password": "CurrentPassword123" }
   ```
-* **Behavior**: Verifies the current password, enforces 3–50 chars and case-insensitive uniqueness, updates the display/login username and returns the updated user. Sessions and classroom memberships are linked by `id`, so they remain valid.
-* **Errors**: `400 INVALID_USERNAME`, `400 USERNAME_TAKEN`, `400 INVALID_CURRENT_PASSWORD`, `400 UNKNOWN_FIELD`.
+* **Behavior**: `display_name` is the visible name in groups, chats and events; it is not unique and does not affect login. It can be changed without a password. `username` is the unique login handle: changing it requires the correct `current_password`, is case-insensitively unique, and keeps sessions/memberships because they are linked by `id`. Both values are trimmed, 3–50 characters; repeated spaces are collapsed in the display name and rejected in the username. Sending no actual change returns `400 NO_CHANGES`.
+* **Errors**: `400 INVALID_DISPLAY_NAME`, `400 INVALID_USERNAME`, `400 USERNAME_TAKEN`, `400 INVALID_CURRENT_PASSWORD`, `400 NO_CHANGES`, `400 UNKNOWN_FIELD`.
 
 ### Change Password
 * **Path**: `POST /api/auth/change-password`
@@ -184,6 +187,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
       "description": "Встречи команды и общие дедлайны",
       "owner_id": "usr_902341ab12cd34ef",
       "owner_username": "ivan_petrov",
+      "owner_display_name": "Иван Петров",
       "invite_code": "A7K9P2",
       "user_role": "owner",
       "is_closed": false,
@@ -248,7 +252,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
 
 ### List Members
 * **Path**: `GET /api/classrooms/:classroom_id/members`
-* **Response (200 OK)**: Array of `{ id, user_id, username, role, created_at }`.
+* **Response (200 OK)**: Array of `{ id, user_id, username, display_name, avatar_url, role, created_at }`. `username` is the login handle used by "Add member"; `display_name` is the name the roster shows.
 
 ### Add Member by Username (Owner / Admin)
 * **Path**: `POST /api/classrooms/:classroom_id/members`
@@ -292,7 +296,7 @@ Chat is tied to one classroom and is available to all of its members. Every requ
 | `GET` | `/api/classrooms/:id/chat/mutes` | member | `{ muted_user_ids }` for this user |
 | `PATCH` | `/api/classrooms/:id/chat/mutes/:user_id` | member | `{ "muted": true }` — reversible per-sender mute |
 
-`GET .../messages` returns `{ messages, chat_enabled, has_more, next_after, next_before }`. `after` and `before` are opaque message IDs; only one may be sent at a time.
+`GET .../messages` returns `{ messages, chat_enabled, has_more, next_after, next_before }`. Each message includes `sender_username`, `sender_display_name` and `sender_avatar_url`; render `sender_display_name` (the server already falls back to the handle). `after` and `before` are opaque message IDs; only one may be sent at a time.
 
 ---
 
@@ -309,7 +313,7 @@ Private one-to-one messages between people who share at least one group. Sending
 | `POST` | `/api/dm/:user_id/read` | shared classroom or existing history | Mark read (`{ "last_read_at": "..." }` optional) |
 | `PATCH` | `/api/dm/:user_id/preferences` | shared classroom or existing history | `{ "muted"?: boolean, "blocked"?: boolean }` — independent flags; blocking stops sending both ways |
 
-`GET .../messages` returns `{ peer, messages, has_more, next_after, next_before }`. `peer` includes `muted`, `blocked` and `blocked_by_peer`. `after` and `before` are opaque message IDs; only one may be sent at a time. Attempts to message yourself return `400 SELF_MESSAGE`, strangers return `403 DM_FORBIDDEN`, blocked conversations return `403 DM_BLOCKED`, and unknown users return `404 PEER_NOT_FOUND`. Direct messages use the same per-user chat rate limit as the classroom chat.
+`GET .../messages` returns `{ peer, messages, has_more, next_after, next_before }`. `peer` and conversation rows include `username` (login handle) plus `display_name` (visible name), and messages include `sender_display_name`. `peer` also includes `muted`, `blocked` and `blocked_by_peer`. `after` and `before` are opaque message IDs; only one may be sent at a time. Attempts to message yourself return `400 SELF_MESSAGE`, strangers return `403 DM_FORBIDDEN`, blocked conversations return `403 DM_BLOCKED`, and unknown users return `404 PEER_NOT_FOUND`. Direct messages use the same per-user chat rate limit as the classroom chat.
 
 ---
 
@@ -320,7 +324,7 @@ Private one-to-one messages between people who share at least one group. Sending
 * **Optional Query Parameters**:
   * `from`: ISO-8601 UTC timestamp — returns events overlapping `[from, ...]` (`ends_at >= from`).
   * `to`: ISO-8601 UTC timestamp — returns events overlapping `[..., to]` (`starts_at <= to`).
-* **Response (200 OK)**: Array of event objects in UTC ISO-8601 format.
+* **Response (200 OK)**: Array of event objects in UTC ISO-8601 format. Events expose `creator_username` (handle) and `creator_display_name` (name to show).
 
 ### Create Event (Owner / Admin Only)
 * **Path**: `POST /api/classrooms/:classroom_id/events`
@@ -334,7 +338,7 @@ Private one-to-one messages between people who share at least one group. Sending
     "color": "blue"
   }
   ```
-* **Response (201 Created)**: Created event object (`400` if `ends_at <= starts_at` or title `< 2` chars).
+* **Response (201 Created)**: Created event object with `creator_username` and `creator_display_name` (`400` if `ends_at <= starts_at` or title `< 2` chars).
 * **Color**: optional `color` is one of `zinc`, `blue`, `emerald`, `amber`, `rose`, `violet`; omitted or `null` means `zinc`. Invalid values return `400 INVALID_EVENT_COLOR`. The same field is accepted by `PATCH` and returned by every event endpoint.
 
 ### Get Event Details
@@ -351,7 +355,7 @@ Private one-to-one messages between people who share at least one group. Sending
 ## 7. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }`
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 6 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 7 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`:
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }

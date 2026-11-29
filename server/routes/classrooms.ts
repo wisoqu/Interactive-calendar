@@ -63,12 +63,15 @@ function parseMaxMembersValue(value: unknown, fallback: number): number {
   return Math.max(0, Math.min(MAX_MEMBERS_CAP, Math.floor(Number(fallback) || 0)));
 }
 
-function formatEventResponse(e: EventRecord & { creator_username: string }) {
+function formatEventResponse(
+  e: EventRecord & { creator_username: string; creator_display_name?: string | null }
+) {
   return {
     id: e.id,
     classroom_id: e.classroom_id,
     creator_id: e.creator_id,
     creator_username: e.creator_username,
+    creator_display_name: e.creator_display_name || e.creator_username,
     title: e.title,
     description: e.description || undefined,
     starts_at: e.starts_at,
@@ -87,6 +90,7 @@ interface ChatMessageRow {
   created_at: string;
   deleted_at: string | null;
   sender_username: string;
+  sender_display_name: string;
   avatar_version: number | null;
 }
 
@@ -96,6 +100,7 @@ function formatChatMessage(row: ChatMessageRow) {
     classroom_id: row.classroom_id,
     sender_id: row.sender_id,
     sender_username: row.sender_username,
+    sender_display_name: row.sender_display_name || row.sender_username,
     sender_avatar_url: avatarUrlFor(row.sender_id, row.avatar_version),
     body: row.body,
     created_at: row.created_at,
@@ -138,6 +143,7 @@ export function createClassroomRouter({
         SELECT c.*,
                CASE WHEN c.owner_id = m.user_id THEN 'owner' ELSE m.role END as user_role,
                u.username as owner_username,
+               COALESCE(NULLIF(u.display_name, ''), u.username) as owner_display_name,
                (SELECT COUNT(*) FROM members m2 WHERE m2.classroom_id = c.id) as member_count
         FROM members m
         JOIN classrooms c ON c.id = m.classroom_id
@@ -150,6 +156,7 @@ export function createClassroomRouter({
       ClassroomRecord & {
         user_role: MemberRole;
         owner_username: string | null;
+        owner_display_name: string | null;
         member_count: number;
       }
     >;
@@ -216,6 +223,7 @@ export function createClassroomRouter({
       description: cleanDesc || undefined,
       owner_id: req.user!.id,
       owner_username: req.user!.username,
+      owner_display_name: req.user!.display_name,
       invite_code: inviteCode,
       user_role: "owner",
       is_closed: closedFlag === 1,
@@ -251,12 +259,15 @@ export function createClassroomRouter({
     const outcome = db.transaction((): JoinOutcome => {
       const classroom = db
         .prepare(
-          `SELECT c.*, u.username as owner_username
+          `SELECT c.*, u.username as owner_username,
+                  COALESCE(NULLIF(u.display_name, ''), u.username) as owner_display_name
            FROM classrooms c
            LEFT JOIN users u ON u.id = c.owner_id
            WHERE UPPER(c.invite_code) = ?`
         )
-        .get(cleanCode) as (ClassroomRecord & { owner_username: string | null }) | undefined;
+        .get(cleanCode) as
+        | (ClassroomRecord & { owner_username: string | null; owner_display_name: string | null })
+        | undefined;
 
       if (!classroom) {
         return {
@@ -439,6 +450,7 @@ export function createClassroomRouter({
     const rows = db
       .prepare(
         `SELECT m.id, m.user_id, COALESCE(u.username, 'unknown') as username,
+                COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as display_name,
                 u.avatar_version,
                 CASE WHEN ? = m.user_id THEN 'owner' ELSE m.role END as role,
                 m.created_at
@@ -451,6 +463,7 @@ export function createClassroomRouter({
         id: string;
         user_id: string;
         username: string;
+        display_name: string;
         avatar_version: number | null;
         role: MemberRole;
         created_at: string;
@@ -584,6 +597,7 @@ export function createClassroomRouter({
             id: memberId,
             user_id: targetUser.id,
             username: targetUser.username,
+            display_name: targetUser.display_name || targetUser.username,
             role,
             created_at: nowIso,
           },
@@ -642,13 +656,14 @@ export function createClassroomRouter({
       db.prepare("UPDATE members SET role = ? WHERE id = ?").run(role, member_id);
 
       const u = db
-        .prepare("SELECT username FROM users WHERE id = ?")
-        .get(targetMember.user_id) as { username: string } | undefined;
+        .prepare("SELECT username, display_name FROM users WHERE id = ?")
+        .get(targetMember.user_id) as { username: string; display_name: string } | undefined;
 
       res.json({
         id: targetMember.id,
         user_id: targetMember.user_id,
         username: u ? u.username : "unknown",
+        display_name: u ? u.display_name || u.username : "unknown",
         role,
         created_at: targetMember.created_at,
       });
@@ -747,7 +762,9 @@ export function createClassroomRouter({
 
       const select = `
         SELECT m.id, m.classroom_id, m.sender_id, m.body, m.created_at, m.deleted_at,
-               COALESCE(u.username, 'unknown') as sender_username, u.avatar_version
+               COALESCE(u.username, 'unknown') as sender_username,
+               COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as sender_display_name,
+               u.avatar_version
         FROM messages m
         LEFT JOIN users u ON u.id = m.sender_id
         WHERE m.classroom_id = ? AND m.deleted_at IS NULL
@@ -853,7 +870,9 @@ export function createClassroomRouter({
       const row = db
         .prepare(
           `SELECT m.id, m.classroom_id, m.sender_id, m.body, m.created_at, m.deleted_at,
-                  COALESCE(u.username, 'unknown') as sender_username, u.avatar_version
+                  COALESCE(u.username, 'unknown') as sender_username,
+                  COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as sender_display_name,
+                  u.avatar_version
            FROM messages m LEFT JOIN users u ON u.id = m.sender_id
            WHERE m.id = ?`
         )
@@ -1069,13 +1088,16 @@ export function createClassroomRouter({
 
     const rows = db
       .prepare(
-        `SELECT e.*, COALESCE(u.username, 'unknown') as creator_username
+        `SELECT e.*, COALESCE(u.username, 'unknown') as creator_username,
+                COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as creator_display_name
          FROM events e
          LEFT JOIN users u ON u.id = e.creator_id
          WHERE ${conditions.join(" AND ")}
          ORDER BY e.starts_at ASC`
       )
-      .all(...params) as Array<EventRecord & { creator_username: string }>;
+      .all(...params) as Array<
+        EventRecord & { creator_username: string; creator_display_name: string }
+      >;
 
     res.json(rows.map(formatEventResponse));
   });
@@ -1171,6 +1193,7 @@ export function createClassroomRouter({
         classroom_id: classroomId,
         creator_id: req.user!.id,
         creator_username: req.user!.username,
+        creator_display_name: req.user!.display_name,
         title: cleanTitle,
         description: cleanDesc || undefined,
         starts_at: utcStarts,
@@ -1193,12 +1216,15 @@ export function createClassroomRouter({
 
       const event = db
         .prepare(
-          `SELECT e.*, COALESCE(u.username, 'unknown') as creator_username
+          `SELECT e.*, COALESCE(u.username, 'unknown') as creator_username,
+                  COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as creator_display_name
            FROM events e
            LEFT JOIN users u ON u.id = e.creator_id
            WHERE e.id = ? AND e.classroom_id = ?`
         )
-        .get(event_id, classroomId) as (EventRecord & { creator_username: string }) | undefined;
+        .get(event_id, classroomId) as
+        | (EventRecord & { creator_username: string; creator_display_name: string })
+        | undefined;
 
       if (!event) {
         res.status(404).json({
@@ -1310,14 +1336,15 @@ export function createClassroomRouter({
       ).run(nextTitle, nextDesc, utcStarts, utcEnds, nextColor, nowIso, event.id);
 
       const creator = db
-        .prepare("SELECT username FROM users WHERE id = ?")
-        .get(event.creator_id) as { username: string } | undefined;
+        .prepare("SELECT username, display_name FROM users WHERE id = ?")
+        .get(event.creator_id) as { username: string; display_name: string } | undefined;
 
       res.json({
         id: event.id,
         classroom_id: event.classroom_id,
         creator_id: event.creator_id,
         creator_username: creator ? creator.username : "unknown",
+        creator_display_name: creator ? creator.display_name || creator.username : "unknown",
         title: nextTitle,
         description: nextDesc || undefined,
         starts_at: utcStarts,

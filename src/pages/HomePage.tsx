@@ -212,7 +212,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
 
                     <div className="mt-5 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
                       <span className="truncate max-w-[150px]">
-                        {t.owner}: {cr.owner_username}
+                        {t.owner}: {cr.owner_display_name || cr.owner_username}
                       </span>
                       <span className="inline-flex items-center gap-1 font-bold text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
                         <span>{t.open}</span>

@@ -165,7 +165,7 @@ export const EventListView: React.FC<EventListViewProps> = ({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        {t.by}: {ev.creator_username}
+                        {t.by}: {ev.creator_display_name || ev.creator_username}
                       </span>
                     </div>
                     {ev.description && (

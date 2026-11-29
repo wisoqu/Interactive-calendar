@@ -79,7 +79,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
           <div className="text-zinc-500 dark:text-zinc-400">
             {t.by}:{" "}
             <span className="font-semibold text-zinc-800 dark:text-zinc-200">
-              {event.creator_username}
+              {event.creator_display_name || event.creator_username}
             </span>
           </div>
         </div>

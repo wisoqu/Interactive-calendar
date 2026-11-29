@@ -395,7 +395,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 280);
+      assert.equal(referenceKeys.length, 290);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -1588,6 +1588,7 @@ async function runAllTests() {
       });
       assert.equal(reg.status, 201);
       assert.equal(reg.data.avatar_url, null);
+      assert.equal(reg.data.display_name, "profile_user");
 
       await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
         jar: profileJar,
@@ -1622,6 +1623,56 @@ async function runAllTests() {
       const anonymousAvatar = await fetch(`${srv.baseUrl}${avatar.data.avatar_url}`);
       assert.equal(anonymousAvatar.status, 401);
 
+      const shortDisplayName = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar: profileJar,
+        body: { display_name: "ab" },
+      });
+      assert.equal(shortDisplayName.status, 400);
+      assert.equal(shortDisplayName.data.code, "INVALID_DISPLAY_NAME");
+
+      // A visible name is not a credential: it can be changed without the
+      // password, while the login handle stays exactly the same.
+      const displayOnly = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar: profileJar,
+        body: { display_name: "  Profile   Person  " },
+      });
+      assert.equal(displayOnly.status, 200);
+      assert.equal(displayOnly.data.username, "profile_user");
+      assert.equal(displayOnly.data.display_name, "Profile Person");
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: profileJar })).data
+          .display_name,
+        "Profile Person"
+      );
+
+      // Display names are visible labels, not identifiers: two accounts may
+      // share one, while the login handles stay unique.
+      const otherProfileJar = new CookieJar();
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+            body: { username: "profile_other", password: "OldPassword123!" },
+          })
+        ).status,
+        201
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+            jar: otherProfileJar,
+            body: { username: "profile_other", password: "OldPassword123!" },
+          })
+        ).status,
+        200
+      );
+      const sameVisibleName = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar: otherProfileJar,
+        body: { display_name: "Profile Person" },
+      });
+      assert.equal(sameVisibleName.status, 200);
+      assert.equal(sameVisibleName.data.username, "profile_other");
+      assert.equal(sameVisibleName.data.display_name, "Profile Person");
+
       const wrongRename = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
         jar: profileJar,
         body: { username: "profile_renamed", current_password: "wrong-password" },
@@ -1635,7 +1686,53 @@ async function runAllTests() {
       });
       assert.equal(rename.status, 200);
       assert.equal(rename.data.username, "profile_renamed");
+      assert.equal(rename.data.display_name, "Profile Person");
       assert.match(rename.data.avatar_url, /^\/api\/auth\/avatar\/usr_/);
+
+      const displayClass = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: profileJar,
+        body: { name: "Display names class" },
+      });
+      assert.equal(displayClass.status, 201);
+      assert.equal(displayClass.data.owner_username, "profile_renamed");
+      assert.equal(displayClass.data.owner_display_name, "Profile Person");
+
+      const classList = await apiRequest(srv.baseUrl, "GET", "/api/classrooms", {
+        jar: profileJar,
+      });
+      const listedClass = (classList.data as Array<{ id: string; owner_display_name: string }>).find(
+        (item) => item.id === displayClass.data.id
+      );
+      assert.equal(listedClass?.owner_display_name, "Profile Person");
+
+      const displayMembers = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${displayClass.data.id}/members`,
+        { jar: profileJar }
+      );
+      assert.equal(displayMembers.data[0].username, "profile_renamed");
+      assert.equal(displayMembers.data[0].display_name, "Profile Person");
+
+      const start = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      const end = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+      const displayEvent = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${displayClass.data.id}/events`,
+        { jar: profileJar, body: { title: "Display event", starts_at: start, ends_at: end } }
+      );
+      assert.equal(displayEvent.status, 201);
+      assert.equal(displayEvent.data.creator_display_name, "Profile Person");
+
+      const displayMessage = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${displayClass.data.id}/chat/messages`,
+        { jar: profileJar, body: { body: "Visible name check" } }
+      );
+      assert.equal(displayMessage.status, 201);
+      assert.equal(displayMessage.data.sender_display_name, "Profile Person");
 
       const oldLogin = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
         body: { username: "profile_user", password: "OldPassword123!" },
@@ -1863,6 +1960,13 @@ async function runAllTests() {
         assert.equal(loggedIn.status, 200);
       }
 
+      const bobVisibleName = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar: bobJar,
+        body: { display_name: "Bob Visible" },
+      });
+      assert.equal(bobVisibleName.status, 200);
+      assert.equal(bobVisibleName.data.username, "dm_bob");
+
       const alice = (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
         jar: aliceJar,
       })).data;
@@ -1893,6 +1997,7 @@ async function runAllTests() {
       assert.equal(aliceContacts.status, 200);
       assert.equal(aliceContacts.data.conversations.length, 1);
       assert.equal(aliceContacts.data.conversations[0].user_id, bob.id);
+      assert.equal(aliceContacts.data.conversations[0].display_name, "Bob Visible");
       assert.equal(aliceContacts.data.conversations[0].last_message, null);
       assert.equal(aliceContacts.data.unread_count, 0);
 
@@ -1954,6 +2059,7 @@ async function runAllTests() {
       assert.equal(firstMessage.data.sender_id, alice.id);
       assert.equal(firstMessage.data.recipient_id, bob.id);
       assert.equal(firstMessage.data.body, "Привет, Боб <b>безопасно</b>");
+      assert.equal(firstMessage.data.sender_display_name, "dm_alice");
 
       const bobSummary = await apiRequest(srv.baseUrl, "GET", "/api/dm/summary", {
         jar: bobJar,
@@ -1976,6 +2082,7 @@ async function runAllTests() {
       assert.equal(aliceConversation.unread_count, 1);
       assert.equal(aliceConversation.last_message.body, "Привет, Боб <b>безопасно</b>");
       assert.equal(aliceConversation.last_message.mine, false);
+      assert.equal(aliceConversation.display_name, "dm_alice");
 
       assert.equal(
         (
@@ -2470,7 +2577,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 6);
+        assert.equal(version, 7);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -2478,6 +2585,16 @@ async function runAllTests() {
           oldSrv.db.prepare("PRAGMA table_info(classrooms)").all() as Array<{ name: string }>
         ).map((column) => column.name);
         assert.ok(userColumns.includes("avatar_version"));
+        assert.ok(userColumns.includes("display_name"));
+        assert.equal(
+          (
+            oldSrv.db.prepare("SELECT display_name FROM users WHERE id = ?").get("usr_old_owner") as {
+              display_name: string;
+            }
+          ).display_name,
+          "old_owner",
+          "migration backfills the visible name from the old login handle"
+        );
         assert.ok(classroomColumns.includes("chat_enabled"));
         assert.ok(classroomColumns.includes("is_closed"));
         assert.ok(classroomColumns.includes("max_members"));
@@ -2522,7 +2639,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          6
+          7
         );
       } finally {
         await oldSrvAgain.close();

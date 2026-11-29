@@ -290,6 +290,18 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 7,
+    name: "user_display_names",
+    up: (db) => {
+      addColumnIfMissing(db, "users", "display_name", "TEXT NOT NULL DEFAULT ''");
+      // Existing accounts keep their current visible name: the login handle is
+      // the only name the application has shown so far.
+      db.prepare(
+        "UPDATE users SET display_name = username WHERE TRIM(COALESCE(display_name, '')) = ''"
+      ).run();
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {
