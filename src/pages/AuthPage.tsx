@@ -33,13 +33,26 @@ export const AuthPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
+  const [registration, setRegistration] = useState({
+    mode: "open" as "open" | "invite" | "closed",
+    requires_invite: false,
+    available: true,
+  });
+  const [inviteCode, setInviteCode] = useState("");
 
   useEffect(() => {
     let active = true;
     apiClient
       .getAuthConfig()
       .then((cfg) => {
-        if (active) setSmtpConfigured(cfg.smtp_configured);
+        if (active) {
+          setSmtpConfigured(cfg.smtp_configured);
+          setRegistration({
+            mode: cfg.registration_mode || "open",
+            requires_invite: Boolean(cfg.registration_requires_invite),
+            available: cfg.registration_available !== false,
+          });
+        }
       })
       .catch(() => {
         // Ignore if unreachable
@@ -96,7 +109,12 @@ export const AuthPage: React.FC = () => {
     setLoading(true);
 
     try {
-      await apiClient.register(username, password, email || undefined);
+      await apiClient.register(
+        username,
+        password,
+        email || undefined,
+        registration.requires_invite ? inviteCode.trim() : undefined
+      );
       setMessage(
         lang === "ru"
           ? "Аккаунт создан. Теперь вы можете войти."
@@ -105,6 +123,7 @@ export const AuthPage: React.FC = () => {
       setShowPassword(false);
       setTab("login");
       setPassword("");
+      setInviteCode("");
     } catch (err) {
       setError(
         getLocalizedApiError(
@@ -329,22 +348,52 @@ export const AuthPage: React.FC = () => {
               {loading ? t.logging_in : t.log_in}
             </button>
 
-            <div className="text-center text-xs">
-              <span className="text-zinc-500 dark:text-zinc-400">{t.dont_have_account} </span>
-              <button
-                type="button"
-                onClick={() => switchTab("register")}
-                className="font-bold text-zinc-900 dark:text-zinc-100 hover:underline cursor-pointer bg-transparent"
-                id="go-register"
+            {registration.available ? (
+              <div className="text-center text-xs">
+                <span className="text-zinc-500 dark:text-zinc-400">{t.dont_have_account} </span>
+                <button
+                  type="button"
+                  onClick={() => switchTab("register")}
+                  className="font-bold text-zinc-900 dark:text-zinc-100 hover:underline cursor-pointer bg-transparent"
+                  id="go-register"
+                >
+                  {t.sign_up}
+                </button>
+              </div>
+            ) : (
+              <div
+                id="registration-closed"
+                className="border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs font-semibold text-amber-800 dark:text-amber-200"
               >
-                {t.sign_up}
-              </button>
-            </div>
+                <p>{t.registration_closed_notice}</p>
+                <p className="mt-1 font-medium text-amber-700 dark:text-amber-300">
+                  {t.registration_closed_help}
+                </p>
+              </div>
+            )}
           </form>
         )}
 
         {/* Register Form */}
-        {tab === "register" && (
+        {tab === "register" && !registration.available && (
+          <div
+            id="register-unavailable"
+            className="border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs font-semibold text-amber-800 dark:text-amber-200"
+          >
+            <p>{t.registration_closed_notice}</p>
+            <p className="mt-1 font-medium text-amber-700 dark:text-amber-300">
+              {t.registration_closed_help}
+            </p>
+            <button
+              type="button"
+              onClick={() => switchTab("login")}
+              className="mt-3 border-2 border-zinc-900 dark:border-zinc-300 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-900 dark:text-zinc-100"
+            >
+              {t.log_in}
+            </button>
+          </div>
+        )}
+        {tab === "register" && registration.available && (
           <form id="register-form" className="space-y-5" onSubmit={handleRegister}>
             <div className="space-y-4">
               <div>
@@ -396,6 +445,33 @@ export const AuthPage: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {registration.requires_invite && (
+                <div>
+                  <label
+                    htmlFor="register-invite-code"
+                    className="block text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1.5"
+                  >
+                    {t.invite_code} *
+                  </label>
+                  <div className="relative">
+                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-zinc-400 dark:text-zinc-500">
+                      <KeyRound className="h-4 w-4" />
+                    </div>
+                    <input
+                      id="register-invite-code"
+                      type="text"
+                      required
+                      maxLength={256}
+                      autoComplete="off"
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value)}
+                      className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 pl-10 pr-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors placeholder-zinc-400 dark:placeholder-zinc-500 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                      placeholder={t.invite_code_help}
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label

@@ -20,6 +20,48 @@ export interface Translations {
   active: string;
   toggle_theme: string;
 
+  // Account modal
+  account_title: string;
+  account_desc: string;
+  profile_photo: string;
+  change_photo: string;
+  avatar_hint: string;
+  username_label: string;
+  username_help: string;
+  current_password: string;
+  confirm_new_password: string;
+  change_username: string;
+  change_password: string;
+  saving: string;
+  username_updated: string;
+  password_updated: string;
+  avatar_updated: string;
+  password_mismatch: string;
+  choose_image_error: string;
+  current_password_required: string;
+  new_password_hint: string;
+  account_security_note: string;
+  close: string;
+
+  // Classroom chat
+  chat_title: string;
+  chat_subtitle: string;
+  chat_members: string;
+  chat_empty: string;
+  chat_placeholder: string;
+  chat_send: string;
+  chat_disabled_title: string;
+  chat_disabled_desc: string;
+  chat_enable: string;
+  chat_disable: string;
+  chat_enabled_label: string;
+  chat_disabled_label: string;
+  chat_loading: string;
+  chat_load_earlier: string;
+  chat_you: string;
+  chat_error: string;
+  chat_open: string;
+
   // AuthPage
   login_title: string;
   register_title: string;
@@ -37,6 +79,10 @@ export interface Translations {
   logging_in: string;
   dont_have_account: string;
   sign_up: string;
+  registration_closed_notice: string;
+  registration_closed_help: string;
+  invite_code: string;
+  invite_code_help: string;
   already_registered: string;
   creating_account: string;
   note_recovery: string;
@@ -142,6 +188,48 @@ export const translationDict: Record<Language, Translations> = {
     active: "групп",
     toggle_theme: "Переключить тему оформления",
 
+    // Account modal
+    account_title: "Аккаунт",
+    account_desc: "Фото профиля, имя пользователя и пароль.",
+    profile_photo: "Фото профиля",
+    change_photo: "Изменить фото",
+    avatar_hint: "PNG или JPEG. Фото обрежется до квадрата 256×256.",
+    username_label: "Имя пользователя",
+    username_help: "Это имя видят участники классов. Оно должно быть уникальным.",
+    current_password: "Текущий пароль",
+    confirm_new_password: "Повторите новый пароль",
+    change_username: "Сохранить имя",
+    change_password: "Сменить пароль",
+    saving: "Сохранение...",
+    username_updated: "Имя пользователя обновлено.",
+    password_updated: "Пароль обновлён. Остальные сессии завершены.",
+    avatar_updated: "Фото профиля обновлено.",
+    password_mismatch: "Новые пароли не совпадают.",
+    choose_image_error: "Выберите изображение PNG или JPEG до 5 МБ.",
+    current_password_required: "Введите текущий пароль.",
+    new_password_hint: "От 6 до 128 символов.",
+    account_security_note: "Для изменения имени и пароля нужен текущий пароль. После смены пароля все другие сессии будут завершены.",
+    close: "Закрыть",
+
+    // Classroom chat
+    chat_title: "Чат класса",
+    chat_subtitle: "Общий чат участников",
+    chat_members: "Участники",
+    chat_empty: "Сообщений пока нет. Начните разговор первым.",
+    chat_placeholder: "Написать сообщение...",
+    chat_send: "Отправить",
+    chat_disabled_title: "Чат отключён",
+    chat_disabled_desc: "Владелец или администратор класса отключил общий чат. История сохранится, если чат снова включат.",
+    chat_enable: "Включить чат",
+    chat_disable: "Отключить чат",
+    chat_enabled_label: "Чат включён",
+    chat_disabled_label: "Чат отключён",
+    chat_loading: "Загрузка сообщений...",
+    chat_load_earlier: "Загрузить более ранние",
+    chat_you: "Вы",
+    chat_error: "Не удалось загрузить чат.",
+    chat_open: "Открыть чат класса",
+
     // AuthPage
     login_title: "Войдите в аккаунт для работы с расписанием класса",
     register_title: "Регистрация нового пользователя",
@@ -159,6 +247,10 @@ export const translationDict: Record<Language, Translations> = {
     logging_in: "Вход...",
     dont_have_account: "Нет аккаунта?",
     sign_up: "Зарегистрироваться",
+    registration_closed_notice: "Регистрация новых пользователей закрыта.",
+    registration_closed_help: "Попросите администратора школы создать аккаунт или включить регистрацию на сервере.",
+    invite_code: "Код приглашения",
+    invite_code_help: "Общий код выдаёт администратор школы.",
     already_registered: "Уже есть аккаунт?",
     creating_account: "Регистрация...",
     note_recovery: "Укажите адрес электронной почты, привязанный к вашему аккаунту. Мы отправим на него одноразовый 6-значный код подтверждения.",
@@ -262,6 +354,48 @@ export const translationDict: Record<Language, Translations> = {
     active: "groups",
     toggle_theme: "Toggle color theme",
 
+    // Account modal
+    account_title: "Account",
+    account_desc: "Profile photo, username, and password.",
+    profile_photo: "Profile photo",
+    change_photo: "Change photo",
+    avatar_hint: "PNG or JPEG. The image will be cropped to a 256×256 square.",
+    username_label: "Username",
+    username_help: "This is the name other classroom members see. It must be unique.",
+    current_password: "Current password",
+    confirm_new_password: "Repeat new password",
+    change_username: "Save username",
+    change_password: "Change password",
+    saving: "Saving...",
+    username_updated: "Username updated.",
+    password_updated: "Password updated. Other sessions have been signed out.",
+    avatar_updated: "Profile photo updated.",
+    password_mismatch: "The new passwords do not match.",
+    choose_image_error: "Choose a PNG or JPEG image up to 5 MB.",
+    current_password_required: "Enter your current password.",
+    new_password_hint: "6 to 128 characters.",
+    account_security_note: "Changing your username or password requires your current password. Changing the password signs out all other sessions.",
+    close: "Close",
+
+    // Classroom chat
+    chat_title: "Class chat",
+    chat_subtitle: "Members-only group chat",
+    chat_members: "Members",
+    chat_empty: "No messages yet. Start the conversation.",
+    chat_placeholder: "Write a message...",
+    chat_send: "Send",
+    chat_disabled_title: "Chat is disabled",
+    chat_disabled_desc: "The classroom owner or an admin disabled the group chat. History is kept if chat is enabled again.",
+    chat_enable: "Enable chat",
+    chat_disable: "Disable chat",
+    chat_enabled_label: "Chat enabled",
+    chat_disabled_label: "Chat disabled",
+    chat_loading: "Loading messages...",
+    chat_load_earlier: "Load earlier messages",
+    chat_you: "You",
+    chat_error: "Could not load the chat.",
+    chat_open: "Open class chat",
+
     // AuthPage
     login_title: "Sign in to view your classroom schedule and events",
     register_title: "Create a new account",
@@ -279,6 +413,10 @@ export const translationDict: Record<Language, Translations> = {
     logging_in: "Signing in...",
     dont_have_account: "No account yet?",
     sign_up: "Create account",
+    registration_closed_notice: "Registration of new users is closed.",
+    registration_closed_help: "Ask the school administrator to create an account or enable registration on the server.",
+    invite_code: "Invitation code",
+    invite_code_help: "The shared code is issued by the school administrator.",
     already_registered: "Already have an account?",
     creating_account: "Creating account...",
     note_recovery: "Enter the email address linked to your account. We will send a one-time 6-digit verification code.",

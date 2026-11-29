@@ -30,7 +30,8 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
 ┌─────────────────────────────────────────────────────────────┐
 │            Embedded SQLite Database (better-sqlite3)        │
 │ users · classrooms · members · events · sessions · reset_codes
-│                Persisted in ./data/calendar_db.sqlite       │
+│ messages · chat_read_state · schema_migrations               │
+│        Persisted in ./data/calendar_db.sqlite + avatars/     │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -45,12 +46,17 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `src/components/calendar/*`: Modular calendar subcomponents (`MonthGridView`, `WeekGridView`, `EventListView`, `EventEditorModal`, `EventViewModal`) plus shared `ConfirmModal` and `NoticeModal`.
    * `src/store/AuthContext.tsx`: Restores active user session via `GET /api/auth/me`, deduplicates concurrent classroom refreshes, and preserves sessions on transient network blips.
    * `src/store/ThemeLanguageContext.tsx`: Manages Russian/English localization (`<html lang>`) and Light/Dark theme state persisted safely in `localStorage`.
-   * `src/App.tsx`: Synchronizes application views with URL hash navigation (`#/home`, `#/classroom/:id/:tab`) for Back/Forward and reload support.
+   * `src/App.tsx`: Synchronizes application views with URL hash navigation (`#/home`, `#/classroom/:id/:tab`) for Back/Forward and reload support; hosts the account modal and class-chat drawer.
+   * `src/components/AccountModal.tsx`, `ChatPanel.tsx`, `Avatar.tsx`: profile editing, class-scoped group chat with polling, and avatar rendering with an initials fallback.
 
 2. **Application & API Layer (`/server.ts` + `/server/*`)**
    * `server.ts`: Slim composition root exposing `createServerApp()`, dynamically loading Vite only in development mode, handling JSON 404/413/400 for API routes, running hourly cleanup of expired sessions/OTPs, executing graceful `SIGTERM`/`SIGINT` shutdown, and honoring `PORT`, `LISTEN_HOST` and `TRUST_PROXY`.
    * `server/crypto.ts`: Async `crypto.pbkdf2` hashing/verification with `timingSafeEqual`, SHA-256 OTP hashing, and cryptographically random ID/token generators.
-   * `server/db.ts`: SQLite initialization (`WAL`, `busy_timeout`, `foreign_keys = ON`, `ON DELETE CASCADE`, `CHECK` role constraint on new databases, case-insensitive unique indexes) and expired record cleanup.
+   * `server/db.ts`: SQLite initialization (`WAL`, `busy_timeout`, `foreign_keys = ON`, `ON DELETE CASCADE`, `CHECK` role constraint on new databases, case-insensitive unique indexes), versioned migrations via `server/migrations.ts`, and expired record cleanup.
+   * `server/migrations.ts`: ordered, transactional schema migrations recorded in `schema_migrations`; current version is exposed by `GET /api/health/db`.
+   * `server/validation.ts`: explicit request-field allowlists; unknown fields return `400 UNKNOWN_FIELD`.
+   * `server/registration.ts`: `open` / `invite` / `closed` registration policy; unknown mode or missing invite code fails closed.
+   * `server/avatar.ts`: PNG/JPEG magic-byte and dimension validation for uploaded avatars.
    * `server/middleware.ts`: Security headers (HSTS on HTTPS), proxy-aware secure-cookie detection, CSRF Origin/Referer verification, sliding-window IP/counter-key rate limiters, cookie session management, and `createAuthenticateUser` / `createLoadClassroomMember` / `requireClassroomRole` guards.
    * `server/mailer.ts`: Nodemailer SMTP wrapper with explicit socket timeouts, connection cleanup, and localized RU/EN email templates.
    * `server/routes/auth.ts` & `server/routes/classrooms.ts`: REST route handlers with strict payload validation, partial `PATCH` updates, SQL-sorted and date-range-filtered event listing, and structured error codes.
@@ -70,6 +76,6 @@ In production the application container is published on `127.0.0.1:3000` and exp
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 26 integration/unit checks (crypto, calendar math, auth, CSRF, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema).
+* `tests/verify.ts` – 31 integration/unit checks (crypto, calendar math, auth, CSRF, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema, registration hardening/modes, avatars, account settings, chat, old-DB migration).
 * `tests/install-sim.sh` – 89 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.

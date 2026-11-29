@@ -7,6 +7,7 @@ import { NoticeModal, type NoticeModalState } from "../components/NoticeModal.ts
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { ArrowRight, ShieldAlert, UserPlus, Users, X } from "lucide-react";
+import { Avatar } from "../components/Avatar.tsx";
 
 export const MembersPage: React.FC = () => {
   const { currentClassroom, user, selectClassroom, refreshClassrooms } = useAuth();
@@ -280,7 +281,9 @@ export const MembersPage: React.FC = () => {
                     id={`member-row-${m.id}`}
                     className="flex items-center justify-between gap-4 p-4 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors"
                   >
-                    <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Avatar username={m.username} url={m.avatar_url} size="md" />
+                      <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-bold text-zinc-900 dark:text-zinc-50 truncate">
                           {m.username}
@@ -301,6 +304,7 @@ export const MembersPage: React.FC = () => {
                           lang === "ru" ? "ru-RU" : "en-US"
                         )}
                       </p>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2.5 shrink-0">

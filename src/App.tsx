@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AuthProvider, useAuth } from "./store/AuthContext.tsx";
 import { ThemeLanguageProvider, useThemeLanguage } from "./store/ThemeLanguageContext.tsx";
 import { AuthPage } from "./pages/AuthPage.tsx";
@@ -6,16 +6,19 @@ import { HomePage } from "./pages/HomePage.tsx";
 import { CalendarPage } from "./pages/CalendarPage.tsx";
 import { MembersPage } from "./pages/MembersPage.tsx";
 import { SettingsPage } from "./pages/SettingsPage.tsx";
+import { ChatPanel } from "./components/ChatPanel.tsx";
+import { AccountModal } from "./components/AccountModal.tsx";
+import { Avatar } from "./components/Avatar.tsx";
 import type { Classroom } from "./types.ts";
 import {
   Calendar,
   ChevronDown,
   Home,
   LogOut,
+  MessageSquare,
   Moon,
   Settings as SettingsIcon,
   Sun,
-  User,
   Users,
 } from "lucide-react";
 
@@ -45,7 +48,13 @@ const ClassroomDashboard: React.FC = () => {
   const { lang, setLang, theme, setTheme, t } = useThemeLanguage();
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => parseHashRoute().tab);
   const [classDropdownOpen, setClassDropdownOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const handleUnreadChange = useCallback((count: number) => setUnreadCount(count), []);
+  const closeChat = useCallback(() => setChatOpen(false), []);
+  const closeAccount = useCallback(() => setAccountOpen(false), []);
 
   // Close classroom dropdown on Escape or outside click
   useEffect(() => {
@@ -138,7 +147,7 @@ const ClassroomDashboard: React.FC = () => {
         className="sticky top-0 z-40 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 transition-colors duration-150"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center gap-4 h-16">
+          <div className="flex min-h-16 flex-wrap items-center justify-between gap-2 py-2 sm:h-16 sm:flex-nowrap sm:gap-4 sm:py-0">
             {/* Brand Wordmark */}
             <button
               type="button"
@@ -162,8 +171,8 @@ const ClassroomDashboard: React.FC = () => {
                   onClick={() => setClassDropdownOpen((prev) => !prev)}
                   className="inline-flex items-center gap-2 border-2 border-zinc-900 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 py-1.5 px-3 text-xs font-bold text-zinc-900 dark:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <span className="text-zinc-500 dark:text-zinc-400">{t.group}:</span>
-                  <span className="font-extrabold max-w-[140px] sm:max-w-[200px] truncate">
+                  <span className="hidden text-zinc-500 dark:text-zinc-400 sm:inline">{t.group}:</span>
+                  <span className="max-w-[105px] truncate font-extrabold sm:max-w-[200px]">
                     {currentClassroom ? currentClassroom.name : t.choose_group}
                   </span>
                   <ChevronDown className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-400 shrink-0" />
@@ -214,12 +223,12 @@ const ClassroomDashboard: React.FC = () => {
             )}
 
             {/* Right Controls: Theme, Language, User, Logout */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
               <button
                 id="theme-toggle-btn"
                 type="button"
                 onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-                className="inline-flex h-9 w-9 items-center justify-center border-2 border-zinc-900 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center border-2 border-zinc-900 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:w-9"
                 title={t.toggle_theme}
                 aria-label={t.toggle_theme}
               >
@@ -230,22 +239,48 @@ const ClassroomDashboard: React.FC = () => {
                 id="lang-toggle-btn"
                 type="button"
                 onClick={() => setLang(lang === "ru" ? "en" : "ru")}
-                className="inline-flex h-9 items-center justify-center px-2.5 border-2 border-zinc-900 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-bold text-xs hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex h-8 items-center justify-center border-2 border-zinc-900 bg-zinc-50 px-2 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:px-2.5"
                 title="Сменить язык / Switch language"
               >
                 {lang === "ru" ? "EN" : "RU"}
               </button>
 
-              <div className="hidden md:flex items-center gap-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-800 px-3 py-1.5 border border-zinc-200 dark:border-zinc-700">
-                <User className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
-                <span className="max-w-[120px] truncate">{user?.username}</span>
-              </div>
+              {currentClassroom && (
+                <button
+                  id="chat-toggle-header"
+                  type="button"
+                  onClick={() => setChatOpen(true)}
+                  className="relative inline-flex h-8 w-8 items-center justify-center border-2 border-zinc-900 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:w-9"
+                  title={t.chat_open}
+                  aria-label={t.chat_open}
+                >
+                  <MessageSquare className="h-4 w-4" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center border border-white bg-red-600 px-1 text-[9px] font-extrabold leading-none text-white dark:border-zinc-900">
+                      {unreadCount > 99 ? "99+" : unreadCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {user && (
+                <button
+                  id="account-btn"
+                  type="button"
+                  onClick={() => setAccountOpen(true)}
+                  className="flex h-8 items-center gap-1.5 border border-zinc-200 bg-zinc-100 px-1.5 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:h-9 sm:px-2"
+                  title={t.account_title}
+                >
+                  <Avatar username={user.username} url={user.avatar_url} size="xs" />
+                  <span className="hidden max-w-[120px] truncate md:inline">{user.username}</span>
+                </button>
+              )}
 
               <button
                 id="logout-btn"
                 type="button"
                 onClick={logout}
-                className="inline-flex h-9 items-center justify-center gap-1.5 px-3 font-bold text-xs bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex h-8 items-center justify-center gap-1.5 bg-zinc-900 px-2 text-xs font-bold text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:h-9 sm:px-3"
                 title={t.logout}
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -340,6 +375,16 @@ const ClassroomDashboard: React.FC = () => {
       <footer className="bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 py-4 text-center mt-auto text-xs text-zinc-500 dark:text-zinc-400 transition-colors duration-150">
         <div>{t.footer_text}</div>
       </footer>
+
+      <ChatPanel
+        open={chatOpen}
+        onClose={closeChat}
+        onUnreadChange={handleUnreadChange}
+      />
+
+      {user && (
+        <AccountModal open={accountOpen} user={user} onClose={closeAccount} />
+      )}
     </div>
   );
 };

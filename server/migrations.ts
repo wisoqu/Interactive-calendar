@@ -1,0 +1,249 @@
+import type Database from "better-sqlite3";
+
+/**
+ * Ordered, idempotent schema migrations.
+ *
+ * The application used to rely on "CREATE TABLE IF NOT EXISTS" plus a few
+ * guarded ALTER TABLE statements. That is fine for adding a column, but it
+ * gives no record of what has already been applied and makes multi-step changes
+ * hard to reason about. Every schema change now goes through this list and is
+ * recorded in `schema_migrations`, so an in-place server update is predictable.
+ *
+ * Rules for future migrations:
+ *   1. Never drop or rewrite user data in a migration.
+ *   2. Add a new version; do not edit an already released migration.
+ *   3. Keep each migration safe to run on a database created by any older version.
+ */
+
+interface Migration {
+  version: number;
+  name: string;
+  up: (db: Database.Database) => void;
+}
+
+function hasColumn(db: Database.Database, table: string, column: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return rows.some((row) => row.name === column);
+}
+
+function addColumnIfMissing(
+  db: Database.Database,
+  table: string,
+  column: string,
+  definition: string
+): void {
+  if (!hasColumn(db, table, column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+function tryExec(db: Database.Database, sql: string, label: string): void {
+  try {
+    db.exec(sql);
+  } catch (err) {
+    // Historical databases may contain duplicate usernames/emails or duplicate
+    // membership rows. The API still enforces uniqueness, so a failed index must
+    // not prevent the server from starting after an update.
+    console.warn(`[SQLite] Миграция: не удалось выполнить ${label}:`, err);
+  }
+}
+
+const migrations: Migration[] = [
+  {
+    version: 1,
+    name: "initial_schema",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS users (
+          id TEXT PRIMARY KEY,
+          username TEXT UNIQUE NOT NULL,
+          email TEXT,
+          password_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS classrooms (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          description TEXT,
+          owner_id TEXT NOT NULL,
+          invite_code TEXT UNIQUE NOT NULL,
+          is_closed INTEGER NOT NULL DEFAULT 0,
+          max_members INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS members (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          classroom_id TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member')),
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS events (
+          id TEXT PRIMARY KEY,
+          classroom_id TEXT NOT NULL,
+          creator_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT,
+          starts_at TEXT NOT NULL,
+          ends_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+          FOREIGN KEY (creator_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS sessions (
+          id TEXT PRIMARY KEY,
+          session_id TEXT UNIQUE NOT NULL,
+          user_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          revoked_at TEXT,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS reset_codes (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          code_hash TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at TEXT,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+      `);
+
+      // Columns added by earlier releases of the application. They are kept here
+      // so a very old database reaches the same shape as a fresh one.
+      addColumnIfMissing(db, "users", "email", "TEXT");
+      addColumnIfMissing(db, "classrooms", "description", "TEXT");
+      addColumnIfMissing(db, "classrooms", "is_closed", "INTEGER NOT NULL DEFAULT 0");
+      addColumnIfMissing(db, "classrooms", "max_members", "INTEGER NOT NULL DEFAULT 0");
+      addColumnIfMissing(db, "sessions", "revoked_at", "TEXT");
+      addColumnIfMissing(db, "reset_codes", "used_at", "TEXT");
+      addColumnIfMissing(db, "reset_codes", "attempts", "INTEGER NOT NULL DEFAULT 0");
+
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_classrooms_invite_code ON classrooms(invite_code);
+        CREATE INDEX IF NOT EXISTS idx_classrooms_owner ON classrooms(owner_id);
+        CREATE INDEX IF NOT EXISTS idx_members_classroom ON members(classroom_id);
+        CREATE INDEX IF NOT EXISTS idx_members_user ON members(user_id);
+        CREATE INDEX IF NOT EXISTS idx_events_classroom_starts ON events(classroom_id, starts_at);
+        CREATE INDEX IF NOT EXISTS idx_events_creator ON events(creator_id);
+        CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(session_id);
+        CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+        CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+        CREATE INDEX IF NOT EXISTS idx_reset_codes_user ON reset_codes(user_id, created_at);
+      `);
+
+      tryExec(
+        db,
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))",
+        "idx_users_username_lower"
+      );
+      tryExec(
+        db,
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users(LOWER(email)) WHERE email IS NOT NULL",
+        "idx_users_email_lower"
+      );
+      tryExec(
+        db,
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_members_user_classroom ON members(user_id, classroom_id)",
+        "idx_members_user_classroom"
+      );
+    },
+  },
+  {
+    version: 2,
+    name: "user_avatars",
+    up: (db) => {
+      addColumnIfMissing(db, "users", "avatar_version", "INTEGER NOT NULL DEFAULT 0");
+    },
+  },
+  {
+    version: 3,
+    name: "classroom_chat",
+    up: (db) => {
+      addColumnIfMissing(db, "classrooms", "chat_enabled", "INTEGER NOT NULL DEFAULT 1");
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS messages (
+          id TEXT PRIMARY KEY,
+          classroom_id TEXT NOT NULL,
+          sender_id TEXT NOT NULL,
+          body TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          deleted_at TEXT,
+          deleted_by TEXT,
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+          FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (deleted_by) REFERENCES users(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS chat_read_state (
+          user_id TEXT NOT NULL,
+          classroom_id TEXT NOT NULL,
+          last_read_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, classroom_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_messages_classroom_created
+          ON messages(classroom_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_messages_sender
+          ON messages(sender_id);
+        CREATE INDEX IF NOT EXISTS idx_chat_read_state_classroom
+          ON chat_read_state(classroom_id);
+      `);
+    },
+  },
+];
+
+export function runMigrations(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  const applied = new Set(
+    (db.prepare("SELECT version FROM schema_migrations").all() as Array<{ version: number }>).map(
+      (row) => row.version
+    )
+  );
+
+  for (const migration of migrations) {
+    if (applied.has(migration.version)) continue;
+
+    db.transaction(() => {
+      migration.up(db);
+      // INSERT OR IGNORE makes two processes starting at the same time safe:
+      // SQLite serializes the transaction, and the loser records nothing twice.
+      db.prepare(
+        "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)"
+      ).run(migration.version, migration.name, new Date().toISOString());
+    })();
+
+    console.log(`[SQLite] Применена миграция ${migration.version}: ${migration.name}`);
+  }
+}
+
+export function getSchemaVersion(db: Database.Database): number {
+  const row = db
+    .prepare("SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations")
+    .get() as { version: number } | undefined;
+  return Number(row?.version || 0);
+}
+
+export const LATEST_SCHEMA_VERSION = migrations[migrations.length - 1]?.version || 0;

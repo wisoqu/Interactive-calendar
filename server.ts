@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import fs from "fs";
 import path from "path";
 import { cleanupExpiredAuthRecords, initDatabase } from "./server/db.ts";
+import { getSchemaVersion } from "./server/migrations.ts";
 import { hashPassword, verifyPassword } from "./server/crypto.ts";
 import {
   cookieParserMiddleware,
@@ -104,7 +105,12 @@ export async function createServerApp(options: ServerOptions = {}) {
   const handleDbHealth = (_req: Request, res: Response) => {
     try {
       sqliteDb.prepare("SELECT 1 as ok").get();
-      res.json({ status: "healthy", database: "sqlite", connection: "ok" });
+      res.json({
+        status: "healthy",
+        database: "sqlite",
+        connection: "ok",
+        schema_version: getSchemaVersion(sqliteDb),
+      });
     } catch {
       res.status(500).json({ status: "unhealthy", database: "sqlite", connection: "failed" });
     }
@@ -120,6 +126,7 @@ export async function createServerApp(options: ServerOptions = {}) {
     db: sqliteDb,
     enableRateLimit,
     rateLimits,
+    avatarDir: path.join(path.dirname(dbPath), "avatars"),
     onResetCodeGenerated: options.onResetCodeGenerated,
   });
 

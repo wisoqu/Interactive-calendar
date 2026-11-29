@@ -133,10 +133,22 @@ On failure the installer prints the failed command, the installation log path (`
 ## 4. Upgrades, Backups and Restore
 
 ```bash
-# Upgrade code + rebuild container (keeps .env, SQLite and HTTPS settings)
+# Recommended for installations that already contain update.sh:
+# backup + pull + rebuild + healthcheck + migrations, in one command
+bash /opt/interactive-calendar/update.sh
+
+# First upgrade from an older release that does not have update.sh yet:
+#   cd /opt/interactive-calendar && bash backup.sh
+#   git pull --ff-only && docker compose up -d --build
+#   curl -fsS http://127.0.0.1:3000/api/health/db
+# After that update.sh exists for all following upgrades.
+
+# Alternative: installer update (keeps .env, SQLite and HTTPS settings, but does not
+# create the pre-update backup automatically)
 bash /opt/interactive-calendar/install.sh --yes
 
 # Consistent backup: stops the container for a second, archives data/ and .env, restarts
+# (update.sh does this automatically before pulling code)
 bash /opt/interactive-calendar/backup.sh
 # Manual equivalent:
 #   cd /opt/interactive-calendar && docker compose stop
@@ -176,7 +188,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 26 integration/unit checks
+npm test              # 31 integration/unit checks
 npm run test:install  # 89 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```

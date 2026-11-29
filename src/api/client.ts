@@ -1,4 +1,4 @@
-import type { CalendarEvent, ClassMember, ClassMemberRole, Classroom, User } from "../types.ts";
+import type { CalendarEvent, ChatMessage, ClassMember, ClassMemberRole, Classroom, User } from "../types.ts";
 
 const BASE_URL = "/api";
 
@@ -11,6 +11,23 @@ export interface ApiMessageResponse {
 
 export interface AuthConfigResponse {
   smtp_configured: boolean;
+  registration_mode: "open" | "invite" | "closed";
+  registration_requires_invite: boolean;
+  registration_available: boolean;
+}
+
+export interface ChatMessagesResponse {
+  messages: ChatMessage[];
+  chat_enabled: boolean;
+  has_more: boolean;
+  next_after: string | null;
+  next_before: string | null;
+}
+
+export interface ChatSummaryResponse {
+  chat_enabled: boolean;
+  unread_count: number;
+  last_read_at: string | null;
 }
 
 export interface ClassroomPatchPayload {
@@ -105,12 +122,22 @@ export const apiClient = {
     return request<AuthConfigResponse>("/auth/config", { method: "GET" }, true);
   },
 
-  async register(username: string, password: string, email?: string): Promise<User> {
+  async register(
+    username: string,
+    password: string,
+    email?: string,
+    inviteCode?: string
+  ): Promise<User> {
     return request<User>(
       "/auth/register",
       {
         method: "POST",
-        body: JSON.stringify({ username, password, email: email || undefined }),
+        body: JSON.stringify({
+          username,
+          password,
+          email: email || undefined,
+          invite_code: inviteCode || undefined,
+        }),
       },
       true
     );
@@ -129,6 +156,27 @@ export const apiClient = {
 
   async me(): Promise<User> {
     return request<User>("/auth/me", { method: "GET" }, true);
+  },
+
+  async updateProfile(username: string, currentPassword: string): Promise<User> {
+    return request<User>("/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify({ username, current_password: currentPassword }),
+    });
+  },
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<ApiMessageResponse> {
+    return request<ApiMessageResponse>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+  },
+
+  async uploadAvatar(image: string): Promise<{ avatar_url: string | null }> {
+    return request<{ avatar_url: string | null }>("/auth/me/avatar", {
+      method: "POST",
+      body: JSON.stringify({ image }),
+    });
   },
 
   async logout(): Promise<ApiMessageResponse> {
@@ -230,6 +278,53 @@ export const apiClient = {
   async removeMember(classroomId: string, memberId: string): Promise<ApiMessageResponse> {
     return request<ApiMessageResponse>(`/classrooms/${classroomId}/members/${memberId}`, {
       method: "DELETE",
+    });
+  },
+
+  // Classroom chat endpoints
+  async listChatMessages(
+    classroomId: string,
+    options?: { before?: string; after?: string; limit?: number; signal?: AbortSignal }
+  ): Promise<ChatMessagesResponse> {
+    const params = new URLSearchParams();
+    if (options?.before) params.set("before", options.before);
+    if (options?.after) params.set("after", options.after);
+    if (options?.limit) params.set("limit", String(options.limit));
+    const qs = params.toString();
+    return request<ChatMessagesResponse>(
+      `/classrooms/${classroomId}/chat/messages${qs ? `?${qs}` : ""}`,
+      { method: "GET", signal: options?.signal }
+    );
+  },
+
+  async sendChatMessage(classroomId: string, body: string): Promise<ChatMessage> {
+    return request<ChatMessage>(`/classrooms/${classroomId}/chat/messages`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    });
+  },
+
+  async setChatEnabled(classroomId: string, enabled: boolean): Promise<{ chat_enabled: boolean }> {
+    return request<{ chat_enabled: boolean }>(`/classrooms/${classroomId}/chat`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    });
+  },
+
+  async getChatSummary(
+    classroomId: string,
+    signal?: AbortSignal
+  ): Promise<ChatSummaryResponse> {
+    return request<ChatSummaryResponse>(`/classrooms/${classroomId}/chat/summary`, {
+      method: "GET",
+      signal,
+    });
+  },
+
+  async markChatRead(classroomId: string, lastReadAt?: string): Promise<{ last_read_at: string }> {
+    return request<{ last_read_at: string }>(`/classrooms/${classroomId}/chat/read`, {
+      method: "POST",
+      body: JSON.stringify(lastReadAt ? { last_read_at: lastReadAt } : {}),
     });
   },
 

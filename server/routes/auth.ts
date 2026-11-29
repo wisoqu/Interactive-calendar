@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import express from "express";
 import type Database from "better-sqlite3";
 import {
@@ -10,6 +12,13 @@ import {
   verifyResetCodeHash,
 } from "../crypto.ts";
 import { isSmtpConfigured, sendResetEmail } from "../mailer.ts";
+import { avatarUrlFor } from "../db.ts";
+import { detectAvatarImage, isAcceptableAvatarDimensions } from "../avatar.ts";
+import { rejectUnknownFields } from "../validation.ts";
+import {
+  getRegistrationStatus,
+  isRegistrationInviteCodeValid,
+} from "../registration.ts";
 import {
   bodyFieldKey,
   createAuthenticateUser,
@@ -30,13 +39,24 @@ interface AuthRouterDeps {
   db: Database.Database;
   enableRateLimit: boolean;
   rateLimits: RateLimitConfig;
+  avatarDir: string;
   onResetCodeGenerated?: (email: string, code: string) => void;
+}
+
+function formatUser(user: UserRecord) {
+  return {
+    id: user.id,
+    username: user.username,
+    email: user.email || undefined,
+    avatar_url: avatarUrlFor(user.id, user.avatar_version),
+  };
 }
 
 export function createAuthRouter({
   db,
   enableRateLimit,
   rateLimits,
+  avatarDir,
   onResetCodeGenerated,
 }: AuthRouterDeps) {
   const router = express.Router();
@@ -66,13 +86,42 @@ export function createAuthRouter({
   );
 
   router.get("/config", (_req, res) => {
+    const registration = getRegistrationStatus();
     res.json({
       smtp_configured: isSmtpConfigured() || Boolean(onResetCodeGenerated),
+      registration_mode: registration.mode,
+      registration_requires_invite: registration.requires_invite,
+      registration_available: registration.available,
     });
   });
 
   router.post("/register", registerLimiter, async (req, res, next) => {
     try {
+      if (!rejectUnknownFields(req, res, ["username", "password", "email", "invite_code"])) {
+        return;
+      }
+      const registration = getRegistrationStatus();
+      if (!registration.available) {
+        res.status(403).json({
+          code: "REGISTRATION_CLOSED",
+          detail:
+            registration.mode === "invite"
+              ? "Регистрация по приглашению не настроена на этом сервере."
+              : "Регистрация новых пользователей закрыта.",
+        });
+        return;
+      }
+      if (
+        registration.requires_invite &&
+        !isRegistrationInviteCodeValid((req.body as Record<string, unknown> | undefined)?.invite_code)
+      ) {
+        res.status(400).json({
+          code: "INVALID_INVITE_CODE",
+          detail: "Неверный или отсутствующий код приглашения.",
+        });
+        return;
+      }
+
       const { username, password, email } = req.body || {};
       const cleanUsername = typeof username === "string" ? username.trim() : "";
       const cleanEmail = typeof email === "string" && email.trim() ? email.trim() : null;
@@ -165,6 +214,7 @@ export function createAuthRouter({
         id: userId,
         username: cleanUsername,
         email: cleanEmail || undefined,
+        avatar_url: null,
       });
     } catch (err) {
       next(err);
@@ -173,6 +223,7 @@ export function createAuthRouter({
 
   router.post("/login", loginLimiter, async (req, res, next) => {
     try {
+      if (!rejectUnknownFields(req, res, ["username", "password"])) return;
       const { username, password } = req.body || {};
       const cleanUsername = typeof username === "string" ? username.trim() : "";
 
@@ -212,11 +263,7 @@ export function createAuthRouter({
 
       res.cookie(SESSION_COOKIE_NAME, sessionId, getCookieOptions(req, true));
 
-      res.json({
-        id: user.id,
-        username: user.username,
-        email: user.email || undefined,
-      });
+      res.json(formatUser(user));
     } catch (err) {
       next(err);
     }
@@ -228,8 +275,278 @@ export function createAuthRouter({
       id: req.user!.id,
       username: req.user!.username,
       email: req.user!.email,
+      avatar_url: req.user!.avatar_url || null,
     });
   });
+
+  const changePasswordLimiter = createRateLimiter(
+    { windowMs: 15 * 60 * 1000, max: 10 },
+    enableRateLimit,
+    (req) => (req as AppRequest).user?.id || "anonymous"
+  );
+  const profileLimiter = createRateLimiter(
+    { windowMs: 15 * 60 * 1000, max: 20 },
+    enableRateLimit,
+    (req) => (req as AppRequest).user?.id || "anonymous"
+  );
+  const avatarLimiter = createRateLimiter(
+    { windowMs: 60 * 60 * 1000, max: 20 },
+    enableRateLimit,
+    (req) => (req as AppRequest).user?.id || "anonymous"
+  );
+
+  /**
+   * Avatar upload is intentionally a small JSON data URL rather than multipart:
+   * the client centre-crops and resizes to 256x256 JPEG before sending, so the
+   * request stays small, and the server validates the decoded bytes itself.
+   */
+  router.post("/me/avatar", authenticateUser, avatarLimiter, (rawReq, res, next) => {
+    try {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["image"])) return;
+
+      const rawImage = req.body?.image;
+      if (typeof rawImage !== "string" || rawImage.length > 500_000) {
+        res.status(400).json({
+          code: "INVALID_IMAGE",
+          detail: "Загрузите изображение PNG или JPEG размером до 300 КБ.",
+        });
+        return;
+      }
+
+      const match = rawImage.match(/^data:image\/(?:jpeg|png);base64,([A-Za-z0-9+/=\s]+)$/);
+      if (!match) {
+        res.status(400).json({
+          code: "INVALID_IMAGE",
+          detail: "Поддерживаются только изображения PNG или JPEG.",
+        });
+        return;
+      }
+
+      const buffer = Buffer.from(match[1].replace(/\s/g, ""), "base64");
+      if (buffer.length < 32 || buffer.length > 300 * 1024) {
+        res.status(400).json({
+          code: "INVALID_IMAGE",
+          detail: "Размер изображения должен быть не больше 300 КБ.",
+        });
+        return;
+      }
+
+      const detected = detectAvatarImage(buffer);
+      if (!detected || !isAcceptableAvatarDimensions(detected.width, detected.height)) {
+        res.status(400).json({
+          code: "INVALID_IMAGE",
+          detail: "Файл повреждён или разрешение изображения больше 1024×1024.",
+        });
+        return;
+      }
+
+      const current = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user!.id) as
+        | UserRecord
+        | undefined;
+      if (!current) {
+        res.status(401).json({ code: "UNAUTHORIZED", detail: "Пользователь не найден." });
+        return;
+      }
+
+      const nextVersion = Number(current.avatar_version || 0) + 1;
+      const filename = `${current.id}-${nextVersion}.${detected.extension}`;
+
+      fs.mkdirSync(avatarDir, { recursive: true });
+      const target = path.join(avatarDir, filename);
+      const temp = path.join(avatarDir, `.${filename}.tmp`);
+      fs.writeFileSync(temp, buffer, { mode: 0o600 });
+      fs.renameSync(temp, target);
+
+      db.prepare("UPDATE users SET avatar_version = ? WHERE id = ?").run(nextVersion, current.id);
+
+      // Best-effort cleanup of the previous avatar file. The DB version is the
+      // source of truth, so an orphaned file can never be served.
+      try {
+        for (const entry of fs.readdirSync(avatarDir)) {
+          if (entry.startsWith(`${current.id}-`) && entry !== filename) {
+            fs.rmSync(path.join(avatarDir, entry), { force: true });
+          }
+        }
+      } catch {
+        // Ignore cleanup errors: the new avatar is already stored.
+      }
+
+      res.json({ avatar_url: avatarUrlFor(current.id, nextVersion) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/avatar/:user_id", authenticateUser, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    const userId = String(req.params.user_id || "");
+    const user = db
+      .prepare("SELECT id, avatar_version FROM users WHERE id = ?")
+      .get(userId) as { id: string; avatar_version: number } | undefined;
+
+    if (!user || Number(user.avatar_version || 0) <= 0) {
+      res.status(404).json({ code: "AVATAR_NOT_FOUND", detail: "Аватар не найден." });
+      return;
+    }
+
+    const version = Number(user.avatar_version || 0);
+    const base = `${user.id}-${version}`;
+    const candidates = [`${base}.jpg`, `${base}.png`];
+    const filename = candidates.find((entry) => fs.existsSync(path.join(avatarDir, entry)));
+
+    if (!filename) {
+      res.status(404).json({ code: "AVATAR_NOT_FOUND", detail: "Аватар не найден." });
+      return;
+    }
+
+    const extension = filename.endsWith(".png") ? "png" : "jpeg";
+    res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+    res.type(extension);
+    res.send(fs.readFileSync(path.join(avatarDir, filename)));
+  });
+
+  router.patch("/me", authenticateUser, profileLimiter, async (rawReq, res, next) => {
+    try {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["username", "current_password"])) return;
+
+      const { username, current_password } = req.body || {};
+      const cleanUsername = typeof username === "string" ? username.trim() : "";
+
+      if (
+        cleanUsername.length < 3 ||
+        cleanUsername.length > 50 ||
+        CONTROL_CHARS_REGEX.test(cleanUsername) ||
+        /\s{2,}/.test(cleanUsername)
+      ) {
+        res.status(400).json({
+          code: "INVALID_USERNAME",
+          detail: "Имя пользователя должно содержать от 3 до 50 допустимых символов.",
+        });
+        return;
+      }
+
+      const current = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user!.id) as
+        | UserRecord
+        | undefined;
+      if (!current) {
+        res.status(401).json({ code: "UNAUTHORIZED", detail: "Пользователь не найден." });
+        return;
+      }
+
+      if (
+        typeof current_password !== "string" ||
+        !(await verifyPassword(current_password, current.password_hash))
+      ) {
+        res.status(400).json({
+          code: "INVALID_CURRENT_PASSWORD",
+          detail: "Неверный текущий пароль.",
+        });
+        return;
+      }
+
+      const existing = db
+        .prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id <> ?")
+        .get(cleanUsername, current.id) as { id: string } | undefined;
+      if (existing) {
+        res.status(400).json({
+          code: "USERNAME_TAKEN",
+          detail: "Это имя пользователя уже занято.",
+        });
+        return;
+      }
+
+      try {
+        db.prepare("UPDATE users SET username = ? WHERE id = ?").run(cleanUsername, current.id);
+      } catch (err: any) {
+        if (err?.code === "SQLITE_CONSTRAINT_UNIQUE") {
+          res.status(400).json({
+            code: "USERNAME_TAKEN",
+            detail: "Это имя пользователя уже занято.",
+          });
+          return;
+        }
+        throw err;
+      }
+
+      const fresh = db.prepare("SELECT * FROM users WHERE id = ?").get(current.id) as UserRecord;
+      res.json(formatUser(fresh));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post(
+    "/change-password",
+    authenticateUser,
+    changePasswordLimiter,
+    async (rawReq, res, next) => {
+      try {
+        const req = rawReq as AppRequest;
+        if (!rejectUnknownFields(req, res, ["current_password", "new_password"])) return;
+
+        const { current_password, new_password } = req.body || {};
+        if (
+          typeof current_password !== "string" ||
+          typeof new_password !== "string" ||
+          new_password.length < MIN_PASSWORD_LENGTH ||
+          new_password.length > MAX_PASSWORD_LENGTH
+        ) {
+          res.status(400).json({
+            code: "INVALID_PASSWORD",
+            detail: `Пароль должен содержать от ${MIN_PASSWORD_LENGTH} до ${MAX_PASSWORD_LENGTH} символов.`,
+          });
+          return;
+        }
+
+        const current = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user!.id) as
+          | UserRecord
+          | undefined;
+        if (!current) {
+          res.status(401).json({ code: "UNAUTHORIZED", detail: "Пользователь не найден." });
+          return;
+        }
+
+        if (!(await verifyPassword(current_password, current.password_hash))) {
+          res.status(400).json({
+            code: "INVALID_CURRENT_PASSWORD",
+            detail: "Неверный текущий пароль.",
+          });
+          return;
+        }
+
+        if (new_password === current_password) {
+          res.status(400).json({
+            code: "SAME_PASSWORD",
+            detail: "Новый пароль должен отличаться от текущего.",
+          });
+          return;
+        }
+
+        const newHash = await hashPassword(new_password);
+        const nowIso = new Date().toISOString();
+        const currentSession = req.sessionId || "";
+
+        db.transaction(() => {
+          db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(newHash, current.id);
+          db.prepare(
+            "UPDATE reset_codes SET used_at = ? WHERE user_id = ? AND used_at IS NULL"
+          ).run(nowIso, current.id);
+          db.prepare(
+            "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND session_id <> ? AND revoked_at IS NULL"
+          ).run(nowIso, current.id, currentSession);
+        })();
+
+        res.json({
+          success: true,
+          message: "Пароль обновлён. Остальные сессии завершены.",
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
 
   router.post("/logout", (rawReq, res) => {
     const req = rawReq as AppRequest;
@@ -248,74 +565,76 @@ export function createAuthRouter({
     resetRequestIpLimiter,
     resetRequestLimiter,
     (req, res) => {
+      if (!rejectUnknownFields(req, res, ["email", "lang"])) return;
       const { email, lang } = req.body || {};
-    const cleanEmail = typeof email === "string" ? email.trim() : "";
-    const emailLang: "ru" | "en" = lang === "en" ? "en" : "ru";
+      const cleanEmail = typeof email === "string" ? email.trim() : "";
+      const emailLang: "ru" | "en" = lang === "en" ? "en" : "ru";
 
-    if (!cleanEmail || cleanEmail.length > 254 || !EMAIL_REGEX.test(cleanEmail)) {
-      res.status(400).json({
-        code: "INVALID_EMAIL",
-        detail: "Укажите корректный адрес электронной почты.",
-      });
-      return;
-    }
-
-    if (!isSmtpConfigured() && !onResetCodeGenerated && process.env.NODE_ENV === "production") {
-      res.status(503).json({
-        code: "SMTP_NOT_CONFIGURED",
-        detail: "Отправка писем (SMTP) не настроена на этом сервере. Обратитесь к администратору.",
-      });
-      return;
-    }
-
-    const user = db
-      .prepare("SELECT * FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER(?)")
-      .get(cleanEmail) as UserRecord | undefined;
-
-    if (user) {
-      const code = crypto.randomInt(100000, 1000000).toString();
-      const codeHash = hashResetCode(code);
-      const resetId = "rst_" + crypto.randomBytes(8).toString("hex");
-      const nowIso = new Date().toISOString();
-      const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS).toISOString();
-
-      db.transaction(() => {
-        // Invalidate previous unused codes for this user
-        db.prepare("UPDATE reset_codes SET used_at = ? WHERE user_id = ? AND used_at IS NULL").run(
-          nowIso,
-          user.id
-        );
-        db.prepare(
-          "INSERT INTO reset_codes (id, user_id, code_hash, expires_at, used_at, attempts, created_at) VALUES (?, ?, ?, ?, NULL, 0, ?)"
-        ).run(resetId, user.id, codeHash, expiresAt, nowIso);
-      })();
-
-      onResetCodeGenerated?.(cleanEmail, code);
-
-      sendResetEmail(cleanEmail, user.username, code, emailLang)
-        .then((sent) => {
-          if (!sent && process.env.NODE_ENV !== "production") {
-            console.log(`[DEV OTP] Пользователь: ${user.username} (${cleanEmail}) | Код: ${code}`);
-          } else if (!sent) {
-            console.warn(
-              `[SMTP NOT CONFIGURED] Запрошен сброс пароля для ${cleanEmail}, но отправка не удалась.`
-            );
-          }
-        })
-        .catch((err) => {
-          console.error("[SMTP ERROR] Ошибка отправки кода восстановления:", err);
+      if (!cleanEmail || cleanEmail.length > 254 || !EMAIL_REGEX.test(cleanEmail)) {
+        res.status(400).json({
+          code: "INVALID_EMAIL",
+          detail: "Укажите корректный адрес электронной почты.",
         });
-    }
+        return;
+      }
 
-    res.json({
-      success: true,
-      message:
-        "Если указанный адрес зарегистрирован, на него отправлен 6-значный код восстановления.",
-    });
+      if (!isSmtpConfigured() && !onResetCodeGenerated && process.env.NODE_ENV === "production") {
+        res.status(503).json({
+          code: "SMTP_NOT_CONFIGURED",
+          detail: "Отправка писем (SMTP) не настроена на этом сервере. Обратитесь к администратору.",
+        });
+        return;
+      }
+
+      const user = db
+        .prepare("SELECT * FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER(?)")
+        .get(cleanEmail) as UserRecord | undefined;
+
+      if (user) {
+        const code = crypto.randomInt(100000, 1000000).toString();
+        const codeHash = hashResetCode(code);
+        const resetId = "rst_" + crypto.randomBytes(8).toString("hex");
+        const nowIso = new Date().toISOString();
+        const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS).toISOString();
+
+        db.transaction(() => {
+          // Invalidate previous unused codes for this user
+          db.prepare("UPDATE reset_codes SET used_at = ? WHERE user_id = ? AND used_at IS NULL").run(
+            nowIso,
+            user.id
+          );
+          db.prepare(
+            "INSERT INTO reset_codes (id, user_id, code_hash, expires_at, used_at, attempts, created_at) VALUES (?, ?, ?, ?, NULL, 0, ?)"
+          ).run(resetId, user.id, codeHash, expiresAt, nowIso);
+        })();
+
+        onResetCodeGenerated?.(cleanEmail, code);
+
+        sendResetEmail(cleanEmail, user.username, code, emailLang)
+          .then((sent) => {
+            if (!sent && process.env.NODE_ENV !== "production") {
+              console.log(`[DEV OTP] Пользователь: ${user.username} (${cleanEmail}) | Код: ${code}`);
+            } else if (!sent) {
+              console.warn(
+                `[SMTP NOT CONFIGURED] Запрошен сброс пароля для ${cleanEmail}, но отправка не удалась.`
+              );
+            }
+          })
+          .catch((err) => {
+            console.error("[SMTP ERROR] Ошибка отправки кода восстановления:", err);
+          });
+      }
+
+      res.json({
+        success: true,
+        message:
+          "Если указанный адрес зарегистрирован, на него отправлен 6-значный код восстановления.",
+      });
   });
 
   router.post("/password-reset/confirm", resetConfirmLimiter, async (req, res, next) => {
     try {
+      if (!rejectUnknownFields(req, res, ["email", "code", "new_password"])) return;
       const { email, code, new_password } = req.body || {};
       const cleanEmail = typeof email === "string" ? email.trim() : "";
       const cleanCode = typeof code === "string" ? code.trim() : "";
