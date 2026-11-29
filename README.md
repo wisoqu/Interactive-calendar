@@ -343,6 +343,7 @@ bash /opt/interactive-calendar/install.sh --domain calendar.example.ru --email a
 | `https://домен` не открывается | A-запись домена → IP сервера; порты 80/443 открыты в панели хостинга и в `ufw`/`firewalld`; `sudo nginx -t`; `sudo systemctl status nginx` |
 | Certbot не выпускает сертификат | DNS ещё не обновился (повторите `sudo certbot --nginx -d домен`), порт 80 занят другим сервером, домен закрыт прокси-сервисом без поддержки HTTP-01 |
 | `429 RATE_LIMITED` | Слишком много попыток для этого аккаунта/email (или общий анти-спам с одного IP). Подождите 15 минут или увеличьте `RATE_LIMIT_*_MAX` в `.env` и выполните `docker compose up -d` |
+| CPU около 100%, но в `top`/`ps` сверху `apt-check`, `apt.systemd.daily` или `unattended-upgrade`, а не `node` | Это системное обновление Ubuntu/Debian, а не приложение. Проверьте `ps -eo pid,pcpu,pmem,etime,args --sort=-pcpu | head -20` и `systemctl status apt-daily.service apt-daily-upgrade.service unattended-upgrades`; не убивайте `apt`/`dpkg` вручную, дождитесь завершения или перезагрузите сервер. `update.sh` сам apt не запускает |
 | Письма с кодом не приходят | В `.env` заполнены `SMTP_HOST/USER/PASS`, используется «пароль приложения», а не обычный пароль; проверьте `docker compose logs` на `[SMTP ERROR]` |
 | Контейнер не стартует | `cd /opt/interactive-calendar && docker compose logs --tail=200`; проверьте свободное место `df -h` и права на `./data` |
 | Забыт пароль, а почта не настроена | Восстановление по email недоступно. Настройте SMTP или создайте нового пользователя; прямого сброса без почты нет |

@@ -203,5 +203,6 @@ Docker image in CI (`.github/workflows/ci.yml`): builds the production image, ru
 | `502 Bad Gateway` from Nginx | `docker compose ps`; app port vs `proxy_pass` in `/etc/nginx/sites-available/interactive-calendar`; `TRUST_PROXY=1` |
 | Certificate not issued | DNS A record; ports 80/443; no other web server on port 80; `sudo certbot --nginx -d calendar.example.ru` |
 | `429 RATE_LIMITED` for a whole class | Raise `RATE_LIMIT_*_MAX` in `.env`, then `docker compose up -d` |
+| CPU ~100% with `apt-check`, `apt.systemd.daily` or `unattended-upgrade` on top | Host package maintenance, not the app: `ps -eo pid,pcpu,pmem,etime,args --sort=-pcpu | head -20`, `systemctl status apt-daily.service apt-daily-upgrade.service unattended-upgrades`. Do not kill `apt`/`dpkg`; wait or reboot. `update.sh` does not invoke apt |
 | Password reset emails missing | SMTP credentials (app password), `[SMTP ERROR]` in logs, spam folder |
 | `Secure` cookie missing | HTTPS profile must have `TRUST_PROXY=1` and Nginx must send `X-Forwarded-Proto: https` |

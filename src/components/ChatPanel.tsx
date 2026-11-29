@@ -199,6 +199,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
     let active = true;
 
     const loadSummary = async () => {
+      // Hidden tabs do not need unread polling; the next visible tick refreshes it.
+      if (document.visibilityState !== "visible") return;
       try {
         const summary = await apiClient.getChatSummary(classroomId);
         if (active) {

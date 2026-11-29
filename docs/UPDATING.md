@@ -128,6 +128,38 @@ docker compose up -d
 
 Внимание: не используйте `docker compose down -v`, `git clean -fdx` и не распаковывайте старый архив поверх более новой базы без необходимости — это может удалить `data/`.
 
+## Если сервер тормозит и CPU около 100%
+
+Сначала посмотрите, кто именно ест CPU:
+
+```bash
+ps -eo pid,ppid,pcpu,pmem,etime,comm,args --sort=-pcpu | head -20
+systemctl status apt-daily.service apt-daily-upgrade.service unattended-upgrades
+docker stats --no-stream
+curl -fsS http://127.0.0.1:3000/api/health/db
+```
+
+Если сверху `apt-check`, `apt.systemd.daily install` или `unattended-upgrade`, а `node`/`docker` почти не нагружены — это **системное обновление Ubuntu/Debian**, а не приложение. Оно может занимать единственное ядро VPS десятки минут, особенно сразу после установки или перезагрузки.
+
+Что делать:
+
+1. Не убивайте `apt`, `dpkg` и `unattended-upgrade` через `kill -9`: можно оставить пакеты в сломанном состоянии.
+2. Дождитесь завершения и проверьте:
+   ```bash
+   pgrep -af 'apt|dpkg|unattended'
+   ```
+3. Если процесс завис и сервер не отвечает, перезагрузите VPS. После загрузки при необходимости:
+   ```bash
+   sudo dpkg --configure -a
+   sudo apt-get -f install
+   ```
+4. Убедитесь, что приложение тут ни при чём:
+   ```bash
+   docker stats --no-stream
+   docker compose logs --tail=100
+   ```
+   `update.sh` не вызывает `apt-get` и не запускает обновление пакетов; он только делает бэкап, `git pull`, Docker rebuild и healthcheck.
+
 ## Что делать со старой установкой
 
 Ничего вручную запускать не нужно. При первом старте новой версии:

@@ -50,6 +50,18 @@ fi
 APP_PORT="$(sed -n 's/^PORT=\([0-9][0-9]*\)$/\1/p' .env | tail -n 1)"
 APP_PORT="${APP_PORT:-3000}"
 
+# A previous installation may still be finishing Ubuntu's daily apt job. That
+# job is not started by the application and it is not safe to kill dpkg, but the
+# operator should know why the server is slow before a rebuild starts.
+if command -v pgrep >/dev/null 2>&1; then
+  HOST_APT_PROCESSES="$(pgrep -af 'apt-check|apt-get|apt\.systemd\.daily|unattended-upgrade|dpkg' | head -n 5 || true)"
+  if [ -n "$HOST_APT_PROCESSES" ]; then
+    warn "На хосте работает системное обновление пакетов (это не приложение):"
+    printf '%s\n' "$HOST_APT_PROCESSES" | sed 's/^/    /'
+    warn "Оно может временно занимать CPU. update.sh сам apt не запускает; можно подождать."
+  fi
+fi
+
 PREVIOUS_COMMIT="$(git rev-parse HEAD)"
 log "Текущая версия: ${PREVIOUS_COMMIT:0:10}"
 log "Создаю резервную копию перед обновлением..."
