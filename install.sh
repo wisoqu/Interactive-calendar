@@ -1048,7 +1048,7 @@ echo ""
 echo "  Полезные команды:"
 echo -e "    • Просмотр логов:   ${YELLOW}cd ${INSTALL_DIR} && ${COMPOSE[*]} logs -f${NC}"
 echo -e "    • Перезапуск:       ${YELLOW}cd ${INSTALL_DIR} && ${COMPOSE[*]} restart${NC}"
-echo -e "    • Обновление:       ${YELLOW}bash ${INSTALL_DIR}/install.sh --yes${NC}"
+echo -e "    • Обновление:       ${YELLOW}bash ${INSTALL_DIR}/update.sh${NC}"
 echo -e "    • Настройки почты:  ${YELLOW}nano ${INSTALL_DIR}/.env && cd ${INSTALL_DIR} && ${COMPOSE[*]} up -d${NC}"
 echo -e "    • Резервная копия:  ${YELLOW}bash ${INSTALL_DIR}/backup.sh${NC}"
 if [ -n "$DOMAIN_NAME" ] && [ "$SKIP_SSL" != "1" ]; then
