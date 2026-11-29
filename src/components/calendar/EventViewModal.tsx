@@ -3,6 +3,7 @@ import { Clock, X } from "lucide-react";
 import type { CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
+import { eventColorOption } from "../../utils/eventColors.ts";
 
 interface EventViewModalProps {
   event: CalendarEvent | null;
@@ -26,6 +27,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
   if (!event) return null;
 
   const locale = localeFor(lang);
+  const colorStyle = eventColorOption(event.color);
 
   return (
     <div
@@ -48,7 +50,10 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
           <X className="h-5 w-5" />
         </button>
 
-        <h3 className="text-lg font-extrabold tracking-tight pr-6">{event.title}</h3>
+        <div className="flex items-center gap-2 pr-6">
+          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${colorStyle.dot}`} />
+          <h3 className="text-lg font-extrabold tracking-tight">{event.title}</h3>
+        </div>
 
         <div className="space-y-1.5 rounded-2xl border border-zinc-200/80 bg-white/60 px-3 py-3 text-xs text-zinc-600 dark:border-zinc-700/70 dark:bg-zinc-800/40 dark:text-zinc-300">
           <div className="flex items-center gap-2 font-mono tabular-nums font-semibold">

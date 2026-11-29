@@ -52,3 +52,16 @@ export function hourFrom12(hour12: number, period: "AM" | "PM"): number {
 export function formatClockTime(hour: number, minute: number): string {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
+
+/**
+ * 24-hour dial helpers used for locales that do not show AM/PM (Russian).
+ * The full circle is 24 hours, so one hour equals 15 degrees.
+ */
+export function angleToHour24(angle: number): number {
+  const normalized = ((angle % 360) + 360) % 360;
+  return Math.round(normalized / 15) % 24;
+}
+
+export function hourToAngle24(hour: number, minute = 0): number {
+  return (((hour % 24) * 15 + minute * 0.25) % 360 + 360) % 360;
+}

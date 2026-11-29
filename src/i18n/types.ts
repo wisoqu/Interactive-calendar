@@ -276,6 +276,13 @@ export interface Translations {
   conflict_warning: string;
   member_limit_short: string;
   people_short: string;
+  event_color_label: string;
+  color_zinc: string;
+  color_blue: string;
+  color_emerald: string;
+  color_amber: string;
+  color_rose: string;
+  color_violet: string;
 }
 
 export type TranslationDict = Record<Language, Translations>;

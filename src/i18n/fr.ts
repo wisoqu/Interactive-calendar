@@ -274,4 +274,11 @@ export const fr: Translations = {
   conflict_warning: "Chevauchement avec l’événement « {title} » ({start} – {end})",
   member_limit_short: "Limite",
   people_short: "membres",
+  event_color_label: "Couleur de l’événement",
+  color_zinc: "Graphite",
+  color_blue: "Bleu",
+  color_emerald: "Vert",
+  color_amber: "Ambre",
+  color_rose: "Rose",
+  color_violet: "Violet",
 };

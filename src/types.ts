@@ -66,6 +66,8 @@ export interface DirectConversation {
   blocked_by_peer?: boolean;
 }
 
+export type EventColor = "zinc" | "blue" | "emerald" | "amber" | "rose" | "violet";
+
 export interface CalendarEvent {
   id: string;
   classroom_id: string;
@@ -75,6 +77,7 @@ export interface CalendarEvent {
   description?: string;
   starts_at: string; // ISO string
   ends_at: string;   // ISO string
+  color?: EventColor;
   created_at: string;
   updated_at: string;
 }

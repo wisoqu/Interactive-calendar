@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useThemeLanguage } from "../../store/ThemeLanguageContext.tsx";
 import {
   angleToHour12,
+  angleToHour24,
   angleToMinute,
   formatClockTime,
   hour12ForHour,
   hourToAngle,
+  hourToAngle24,
   minuteToAngle,
   periodForHour,
   pointToClockAngle,
@@ -35,7 +37,8 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
   onChange,
   idPrefix = "clock",
 }) => {
-  const { t } = useThemeLanguage();
+  const { t, lang } = useThemeLanguage();
+  const use24Hour = lang === "ru";
   const faceRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
   const [mode, setMode] = useState<"hour" | "minute">("hour");
@@ -43,7 +46,9 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
 
   const period = periodForHour(hour);
   const hour12 = hour12ForHour(hour);
-  const hourAngle = hourToAngle(hour, minute);
+  const hour24 = ((hour % 24) + 24) % 24;
+  const displayTime = formatClockTime(use24Hour ? hour : hour12, minute);
+  const hourAngle = use24Hour ? hourToAngle24(hour, minute) : hourToAngle(hour, minute);
   const minuteAngle = minuteToAngle(minute);
 
   const setHourPart = useCallback(
@@ -53,6 +58,13 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
       onChange(next, minute);
     },
     [minute, onChange, period]
+  );
+
+  const setHour24 = useCallback(
+    (nextHour: number) => {
+      onChange(((nextHour % 24) + 24) % 24, minute);
+    },
+    [minute, onChange]
   );
 
   const valueFromPoint = useCallback(
@@ -66,12 +78,13 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
       );
 
       if (mode === "hour") {
-        setHourPart(angleToHour12(angle));
+        if (use24Hour) setHour24(angleToHour24(angle));
+        else setHourPart(angleToHour12(angle));
       } else {
         onChange(hour, angleToMinute(angle));
       }
     },
-    [hour, mode, onChange, setHourPart]
+    [hour, mode, onChange, setHour24, setHourPart, use24Hour]
   );
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -116,9 +129,17 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
     let handled = true;
 
     if (mode === "hour") {
-      if (event.key === "ArrowUp" || event.key === "ArrowRight") setHourPart(clampNumber(hour12 + 1, 1, 12));
-      else if (event.key === "ArrowDown" || event.key === "ArrowLeft") setHourPart(clampNumber(hour12 - 1, 1, 12));
-      else if (event.key === "Home") setHourPart(12);
+      if (use24Hour) {
+        if (event.key === "ArrowUp" || event.key === "ArrowRight") setHour24((hour24 + 1) % 24);
+        else if (event.key === "ArrowDown" || event.key === "ArrowLeft") setHour24((hour24 + 23) % 24);
+        else if (event.key === "Home") setHour24(0);
+        else if (event.key === "End") setHour24(12);
+        else handled = false;
+      } else if (event.key === "ArrowUp" || event.key === "ArrowRight") {
+        setHourPart(clampNumber(hour12 + 1, 1, 12));
+      } else if (event.key === "ArrowDown" || event.key === "ArrowLeft") {
+        setHourPart(clampNumber(hour12 - 1, 1, 12));
+      } else if (event.key === "Home") setHourPart(12);
       else if (event.key === "End") setHourPart(6);
       else handled = false;
     } else {
@@ -134,8 +155,11 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
     if (handled) event.preventDefault();
   };
 
-  const hourNumbers = Array.from({ length: 12 }, (_, index) => index + 1);
+  const hourNumbers = use24Hour
+    ? Array.from({ length: 24 }, (_, index) => (index === 0 ? 24 : index))
+    : Array.from({ length: 12 }, (_, index) => index + 1);
   const minuteNumbers = Array.from({ length: 12 }, (_, index) => index * 5);
+  const selectedHour = use24Hour ? (hour24 === 0 ? 24 : hour24) : hour12;
 
   return (
     <div className="flex flex-col items-center gap-4">
@@ -173,29 +197,31 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
           id={`${idPrefix}-digital`}
           className="font-mono text-3xl font-extrabold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-50"
         >
-          {formatClockTime(hour, minute)}
+          {displayTime}
         </span>
-        <div className="flex flex-col overflow-hidden rounded-lg border border-zinc-200 text-[10px] font-extrabold dark:border-zinc-700">
-          {(["AM", "PM"] as const).map((item) => (
-            <button
-              key={item}
-              type="button"
-              id={`${idPrefix}-period-${item.toLowerCase()}`}
-              onClick={() => {
-                const nextHour12 = hour % 12 === 0 ? 12 : hour % 12;
-                setHourPart(nextHour12, item);
-              }}
-              aria-pressed={period === item}
-              className={`px-1.5 py-0.5 transition ${
-                period === item
-                  ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                  : "bg-white text-zinc-500 hover:text-zinc-900 dark:bg-zinc-800 dark:text-zinc-400"
-              }`}
-            >
-              {item}
-            </button>
-          ))}
-        </div>
+        {!use24Hour && (
+          <div className="flex flex-col overflow-hidden rounded-lg border border-zinc-200 text-[10px] font-extrabold dark:border-zinc-700">
+            {(["AM", "PM"] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                id={`${idPrefix}-period-${item.toLowerCase()}`}
+                onClick={() => {
+                  const nextHour12 = hour % 12 === 0 ? 12 : hour % 12;
+                  setHourPart(nextHour12, item);
+                }}
+                aria-pressed={period === item}
+                className={`px-1.5 py-0.5 transition ${
+                  period === item
+                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                    : "bg-white text-zinc-500 hover:text-zinc-900 dark:bg-zinc-800 dark:text-zinc-400"
+                }`}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div
@@ -204,10 +230,10 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
         role="slider"
         tabIndex={0}
         aria-label={mode === "hour" ? t.clock_hours : t.clock_minutes}
-        aria-valuemin={mode === "hour" ? 1 : 0}
-        aria-valuemax={mode === "hour" ? 12 : 59}
-        aria-valuenow={mode === "hour" ? hour12 : minute}
-        aria-valuetext={formatClockTime(hour, minute)}
+        aria-valuemin={mode === "hour" ? (use24Hour ? 0 : 1) : 0}
+        aria-valuemax={mode === "hour" ? (use24Hour ? 23 : 12) : 59}
+        aria-valuenow={mode === "hour" ? (use24Hour ? hour24 : hour12) : minute}
+        aria-valuetext={use24Hour ? displayTime : `${displayTime} ${period}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishDrag}
@@ -235,10 +261,10 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
         ))}
 
         {(mode === "hour" ? hourNumbers : minuteNumbers).map((value, index) => {
-          const angle = (index * 30 * Math.PI) / 180;
+          const angle = (index * (mode === "hour" && use24Hour ? 15 : 30) * Math.PI) / 180;
           const x = Math.sin(angle) * NUMBER_RADIUS;
           const y = -Math.cos(angle) * NUMBER_RADIUS;
-          const selected = mode === "hour" ? value === hour12 : value === minute;
+          const selected = mode === "hour" ? value === selectedHour : value === minute;
           return (
             <button
               key={value}
@@ -247,10 +273,14 @@ export const AnalogClockPicker: React.FC<AnalogClockPickerProps> = ({
               aria-hidden="true"
               onClick={(event) => {
                 event.stopPropagation();
-                if (mode === "hour") setHourPart(value);
-                else onChange(hour, value);
+                if (mode === "hour") {
+                  if (use24Hour) setHour24(value === 24 ? 0 : value);
+                  else setHourPart(value);
+                } else onChange(hour, value);
               }}
-              className={`pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full font-mono text-[12px] font-extrabold tabular-nums transition ${
+              className={`pointer-events-auto absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full font-mono font-extrabold tabular-nums transition ${
+                use24Hour ? "h-6 w-6 text-[9px]" : "h-7 w-7 text-[12px]"
+              } ${
                 selected
                   ? "bg-zinc-900 text-white shadow-md dark:bg-zinc-100 dark:text-zinc-900"
                   : "text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10"

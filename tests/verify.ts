@@ -42,6 +42,7 @@ import {
   periodForHour,
   pointToClockAngle,
 } from "../src/utils/clock.ts";
+import { angleToHour24, hourToAngle24 } from "../src/utils/clock.ts";
 import { ApiError } from "../src/api/client.ts";
 import type { CalendarEvent } from "../src/types.ts";
 
@@ -394,7 +395,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 273);
+      assert.equal(referenceKeys.length, 280);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -478,6 +479,13 @@ async function runAllTests() {
       assert.equal(hourToAngle(3, 30), 105);
       assert.equal(minuteToAngle(30), 180);
       assert.equal(formatClockTime(7, 5), "07:05");
+
+      assert.equal(angleToHour24(0), 0);
+      assert.equal(angleToHour24(15), 1);
+      assert.equal(angleToHour24(90), 6);
+      assert.equal(angleToHour24(359), 0);
+      assert.equal(hourToAngle24(18, 30), 277.5);
+      assert.equal(hourToAngle24(0, 0), 0);
     });
 
     console.log("\n2. Health, Security Headers, JSON 404 & Auth Config");
@@ -1003,6 +1011,18 @@ async function runAllTests() {
       assert.equal(badEv.status, 400);
       assert.equal(badEv.data.code, "INVALID_EVENT_RANGE");
 
+      const badColor = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: {
+          title: "Bad color",
+          starts_at: "2026-12-10T12:00:00.000Z",
+          ends_at: "2026-12-10T13:00:00.000Z",
+          color: "neon",
+        },
+      });
+      assert.equal(badColor.status, 400);
+      assert.equal(badColor.data.code, "INVALID_EVENT_COLOR");
+
       // Create LATER event first, EARLIER event second
       const laterRes = await apiRequest(
         srv.baseUrl,
@@ -1032,10 +1052,13 @@ async function runAllTests() {
             description: "Кабинет 105",
             starts_at: "2026-11-28T08:00:00.000Z",
             ends_at: "2026-11-28T10:00:00.000Z",
+            color: "blue",
           },
         }
       );
       assert.equal(earlierRes.status, 201);
+      assert.equal(laterRes.data.color, "zinc");
+      assert.equal(earlierRes.data.color, "blue");
       ev1Id = earlierRes.data.id;
 
       // Verify ascending chronological sort
@@ -1075,12 +1098,13 @@ async function runAllTests() {
         `/api/classrooms/${classroomId}/events/${ev1Id}`,
         {
           jar: adminJar,
-          body: { title: "Ноябрьская олимпиада (обновлено)" },
+          body: { title: "Ноябрьская олимпиада (обновлено)", color: "rose" },
         }
       );
       assert.equal(patchEv.status, 200);
       assert.equal(patchEv.data.title, "Ноябрьская олимпиада (обновлено)");
       assert.equal(patchEv.data.description, "Кабинет 105");
+      assert.equal(patchEv.data.color, "rose");
 
       // Non-existent event -> 404
       const delMissing = await apiRequest(
@@ -2446,7 +2470,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 5);
+        assert.equal(version, 6);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -2457,6 +2481,14 @@ async function runAllTests() {
         assert.ok(classroomColumns.includes("chat_enabled"));
         assert.ok(classroomColumns.includes("is_closed"));
         assert.ok(classroomColumns.includes("max_members"));
+        const eventColumns = (
+          oldSrv.db.prepare("PRAGMA table_info(events)").all() as Array<{ name: string }>
+        ).map((column) => column.name);
+        assert.ok(eventColumns.includes("color"));
+        assert.equal(
+           (oldSrv.db.prepare("SELECT color FROM events WHERE id = ?").get("ev_old") as { color: string }).color,
+          "zinc"
+        );
         assert.equal(
            (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM messages").get() as { count: number }).count,
           0
@@ -2490,7 +2522,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          5
+          6
         );
       } finally {
         await oldSrvAgain.close();

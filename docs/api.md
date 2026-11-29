@@ -330,10 +330,12 @@ Private one-to-one messages between people who share at least one group. Sending
     "title": "Планирование спринта",
     "description": "Повторить параграфы 4–7",
     "starts_at": "2026-10-15T03:00:00.000Z",
-    "ends_at": "2026-10-15T04:00:00.000Z"
+    "ends_at": "2026-10-15T04:00:00.000Z",
+    "color": "blue"
   }
   ```
 * **Response (201 Created)**: Created event object (`400` if `ends_at <= starts_at` or title `< 2` chars).
+* **Color**: optional `color` is one of `zinc`, `blue`, `emerald`, `amber`, `rose`, `violet`; omitted or `null` means `zinc`. Invalid values return `400 INVALID_EVENT_COLOR`. The same field is accepted by `PATCH` and returned by every event endpoint.
 
 ### Get Event Details
 * **Path**: `GET /api/classrooms/:classroom_id/events/:event_id`
@@ -349,7 +351,7 @@ Private one-to-one messages between people who share at least one group. Sending
 ## 7. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }`
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 5 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 6 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`:
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }

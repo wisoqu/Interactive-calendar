@@ -9,6 +9,7 @@ import {
   isTodayDate,
 } from "../../utils/calendarDate.ts";
 import { localeFor } from "../../i18n/languages.ts";
+import { eventColorOption } from "../../utils/eventColors.ts";
 
 interface MonthGridViewProps {
   currentDate: Date;
@@ -95,6 +96,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
 
                 <div className="flex-1 overflow-y-auto max-h-[84px] pt-1 space-y-1">
                   {dayEvents.map((ev) => {
+                    const colorStyle = eventColorOption(ev.color);
                     const startsOnThisDay = isSameLocalDay(new Date(ev.starts_at), cell.date);
                     const timeLabel = startsOnThisDay
                       ? new Date(ev.starts_at).toLocaleTimeString([], {
@@ -111,7 +113,8 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                           e.stopPropagation();
                           onSelectEvent(ev);
                         }}
-                        className="w-full truncate rounded-md border border-zinc-300 bg-zinc-100 px-1.5 py-0.5 text-left text-[11px] font-semibold text-zinc-900 transition-colors hover:border-zinc-400 hover:bg-zinc-200 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
+                        className={`w-full truncate rounded-md border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-0.5 text-left text-[11px] font-semibold text-zinc-900 transition-colors hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
+                        style={{ borderLeftColor: colorStyle.hex }}
                         title={`${ev.title} (${new Date(ev.starts_at).toLocaleString(
                           locale
                         )} — ${new Date(ev.ends_at).toLocaleString(locale)})`}

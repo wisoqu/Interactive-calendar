@@ -89,6 +89,7 @@ A scheduled event occurring within a specific group.
 * `description`: optional event details/notes (up to 4000 characters).
 * `starts_at`: UTC ISO-8601 timestamp of event start.
 * `ends_at`: UTC ISO-8601 timestamp of event end.
+* `color`: one of `zinc` (default), `blue`, `emerald`, `amber`, `rose`, `violet`; a presentation hint chosen by the event editor, never used for access control.
 * `created_at`: UTC ISO-8601 timestamp of event creation.
 * `updated_at`: UTC ISO-8601 timestamp of last edit.
 

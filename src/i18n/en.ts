@@ -274,4 +274,11 @@ export const en: Translations = {
   conflict_warning: "Overlaps with existing event \"{title}\" ({start} – {end})",
   member_limit_short: "Limit",
   people_short: "members",
+  event_color_label: "Event color",
+  color_zinc: "Graphite",
+  color_blue: "Blue",
+  color_emerald: "Green",
+  color_amber: "Amber",
+  color_rose: "Rose",
+  color_violet: "Violet",
 };

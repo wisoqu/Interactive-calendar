@@ -274,4 +274,11 @@ export const ar: Translations = {
   conflict_warning: "يتعارض الوقت مع الحدث «{title}» ({start} – {end}).",
   member_limit_short: "الحد",
   people_short: "أعضاء",
+  event_color_label: "لون الحدث",
+  color_zinc: "رمادي داكن",
+  color_blue: "أزرق",
+  color_emerald: "أخضر",
+  color_amber: "كهرماني",
+  color_rose: "وردي",
+  color_violet: "بنفسجي",
 };

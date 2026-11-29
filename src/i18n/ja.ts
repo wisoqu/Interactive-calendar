@@ -274,4 +274,11 @@ export const ja: Translations = {
   conflict_warning: "「{title}」の予定と時間が重複しています（{start} – {end}）。",
   member_limit_short: "上限",
   people_short: "人",
+  event_color_label: "イベントの色",
+  color_zinc: "グラファイト",
+  color_blue: "ブルー",
+  color_emerald: "グリーン",
+  color_amber: "アンバー",
+  color_rose: "ローズ",
+  color_violet: "バイオレット",
 };

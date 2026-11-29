@@ -60,7 +60,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ---
 
 ## ADR-9: Seven Client-Side Dictionaries Instead of Runtime Translation Services
-* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 273 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
+* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 280 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
 * **Context**: The application must work on an isolated VPS without third-party APIs, and switching languages must be instant and work offline. A translation service or server-side rendering would add network dependencies and complicate caching.
 * **Consequence**: No runtime translation cost and no external availability risk. The trade-off is an explicit key checklist: every new UI string must be added to all seven dictionaries, which is enforced by the dictionary audit test. Email templates and raw API `detail` strings remain RU/EN; other locales fall back to English by design.
 
@@ -74,7 +74,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ---
 
 ## ADR-11: Custom SVG Analog Clock with a Numeric Fallback
-* **Decision**: Implement the event-time picker as a small React/SVG component (`AnalogClockPicker.tsx` + pure geometry in `src/utils/clock.ts`) with pointer events for mouse and touch, hour/minute hand modes, AM/PM and direct numeric input.
+* **Decision**: Implement the event-time picker as a small React/SVG component (`AnalogClockPicker.tsx` + pure geometry in `src/utils/clock.ts`) with pointer events for mouse and touch, hour/minute hand modes and direct numeric input. Russian renders a 24-hour dial (15° per hour, no AM/PM); the other six languages keep the 12-hour dial with an AM/PM switch.
 * **Context**: Existing date-picker libraries either ship a large dependency, look out of place in the zinc/Tailwind design system, or do not support dragging both hands on touch devices.
 * **Consequence**: The picker matches the product design, works without a new dependency, and its angle-to-time math is unit-tested. The numeric input keeps the form usable with a keyboard and screen readers, where dragging is impractical.
 
@@ -83,4 +83,4 @@ This document records the key engineering decisions behind the Interactive Calen
 ## ADR-12: Transactional Schema Migrations and a Single Update Command
 * **Decision**: Track schema changes in `server/migrations.ts` with a `schema_migrations` journal, apply each migration in a transaction at startup, expose the current version at `GET /api/health/db`, and make `update.sh` the documented upgrade path (backup → `git pull --ff-only` → rebuild → healthcheck → rollback hints).
 * **Context**: Earlier releases used `CREATE TABLE IF NOT EXISTS` plus ad-hoc `ALTER TABLE` in `try/catch`. That worked for additive changes but left no record of what had been applied, and updates relied on rerunning the installer without an automatic backup.
-* **Consequence**: Upgrades are idempotent and observable, schema version 5 is verifiable from a single curl, and a failed update leaves both the previous commit and a consistent archive available for rollback. `install.sh --yes` remains only for non-git installations and infrastructure changes.
+* **Consequence**: Upgrades are idempotent and observable, schema version 6 is verifiable from a single curl, and a failed update leaves both the previous commit and a consistent archive available for rollback. `install.sh --yes` remains only for non-git installations and infrastructure changes.

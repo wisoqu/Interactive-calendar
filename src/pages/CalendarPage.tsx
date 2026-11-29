@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
-import type { CalendarEvent } from "../types.ts";
+import type { CalendarEvent, EventColor } from "../types.ts";
 import { ApiError, apiClient } from "../api/client.ts";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { formatLocalInput, getMonthName, getWeekDays } from "../utils/calendarDate.ts";
@@ -28,6 +28,7 @@ interface EditorDraft {
   desc: string;
   startsAt: string;
   endsAt: string;
+  color: EventColor;
 }
 
 export const CalendarPage: React.FC = () => {
@@ -94,6 +95,7 @@ export const CalendarPage: React.FC = () => {
       desc: "",
       startsAt: formatLocalInput(now.toISOString()),
       endsAt: formatLocalInput(future.toISOString()),
+      color: "zinc",
     });
   };
 
@@ -106,6 +108,7 @@ export const CalendarPage: React.FC = () => {
       desc: "",
       startsAt: formatLocalInput(target.toISOString()),
       endsAt: formatLocalInput(future.toISOString()),
+      color: "zinc",
     });
   };
 
@@ -116,6 +119,7 @@ export const CalendarPage: React.FC = () => {
       desc: ev.description || "",
       startsAt: formatLocalInput(ev.starts_at),
       endsAt: formatLocalInput(ev.ends_at),
+      color: ev.color ?? "zinc",
     });
   };
 
@@ -132,6 +136,7 @@ export const CalendarPage: React.FC = () => {
     description: string;
     startsAtIso: string;
     endsAtIso: string;
+    color: EventColor;
   }) => {
     if (!currentClassroom) return;
     try {
@@ -141,6 +146,7 @@ export const CalendarPage: React.FC = () => {
           description: payload.description,
           starts_at: payload.startsAtIso,
           ends_at: payload.endsAtIso,
+          color: payload.color,
         });
       } else {
         await apiClient.createEvent(
@@ -148,7 +154,8 @@ export const CalendarPage: React.FC = () => {
           payload.title,
           payload.description,
           payload.startsAtIso,
-          payload.endsAtIso
+          payload.endsAtIso,
+          payload.color
         );
       }
 
@@ -407,6 +414,7 @@ export const CalendarPage: React.FC = () => {
         initialDesc={editorDraft?.desc ?? ""}
         initialStartsAt={editorDraft?.startsAt ?? ""}
         initialEndsAt={editorDraft?.endsAt ?? ""}
+        initialColor={editorDraft?.color ?? "zinc"}
         existingEvents={events}
         lang={lang}
         t={t}

@@ -446,11 +446,12 @@ export const apiClient = {
     title: string,
     description: string,
     startsAt: string,
-    endsAt: string
+    endsAt: string,
+    color: string = "zinc"
   ): Promise<CalendarEvent> {
     return request<CalendarEvent>(`/classrooms/${classroomId}/events`, {
       method: "POST",
-      body: JSON.stringify({ title, description, starts_at: startsAt, ends_at: endsAt }),
+      body: JSON.stringify({ title, description, starts_at: startsAt, ends_at: endsAt, color }),
     });
   },
 
@@ -462,6 +463,7 @@ export const apiClient = {
       description?: string;
       starts_at?: string;
       ends_at?: string;
+      color?: string;
     }
   ): Promise<CalendarEvent> {
     return request<CalendarEvent>(`/classrooms/${classroomId}/events/${eventId}`, {
