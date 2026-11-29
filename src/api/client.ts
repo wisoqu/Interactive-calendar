@@ -44,6 +44,7 @@ export interface DirectMessagesResponse {
   peer: {
     user_id: string;
     username: string;
+    display_name?: string;
     avatar_url?: string | null;
     muted?: boolean;
     blocked?: boolean;
@@ -188,10 +189,14 @@ export const apiClient = {
     return request<User>("/auth/me", { method: "GET" }, true);
   },
 
-  async updateProfile(username: string, currentPassword: string): Promise<User> {
+  async updateProfile(profile: {
+    username?: string;
+    display_name?: string;
+    current_password?: string;
+  }): Promise<User> {
     return request<User>("/auth/me", {
       method: "PATCH",
-      body: JSON.stringify({ username, current_password: currentPassword }),
+      body: JSON.stringify(profile),
     });
   },
 

@@ -24,6 +24,7 @@ import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage, type Language } from "../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../i18n/languages.ts";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
+import { displayNameOf } from "../utils/displayName.ts";
 import { Avatar } from "./Avatar.tsx";
 
 interface ChatPanelProps {
@@ -344,8 +345,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       } finally {
         if (classPollControllerRef.current === controller) {
           classPollControllerRef.current = null;
+          classPollBusyRef.current = false;
         }
-        classPollBusyRef.current = false;
       }
     }, 4000);
 
@@ -431,6 +432,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
             ? {
                 ...prev,
                 username: data.peer.username,
+                display_name: data.peer.display_name,
                 avatar_url: data.peer.avatar_url,
               }
             : prev
@@ -486,8 +488,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       } finally {
         if (dmPollControllerRef.current === controller) {
           dmPollControllerRef.current = null;
+          dmPollBusyRef.current = false;
         }
-        dmPollBusyRef.current = false;
       }
     }, 4000);
 
@@ -705,6 +707,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       existing || {
         user_id: member.user_id,
         username: member.username,
+        display_name: member.display_name,
         avatar_url: member.avatar_url,
         last_message: null,
         unread_count: 0,
@@ -830,7 +833,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
               </h2>
               <p className="mt-1 truncate text-[11px] font-semibold text-zinc-300">
                 {activePeer && tab === "direct"
-                  ? `${activePeer.username} · ${t.chat_tab_direct.toLowerCase()}`
+                  ? `${displayNameOf(activePeer)} · ${t.chat_tab_direct.toLowerCase()}`
                   : `${currentClassroom.name} · ${t.chat_subtitle}`}
               </p>
             </div>
@@ -948,18 +951,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                   className="group flex w-[74px] shrink-0 flex-col items-center gap-1.5 rounded-2xl px-1 py-1 transition hover:bg-zinc-900/5 disabled:cursor-default disabled:opacity-60 dark:hover:bg-white/5"
                   title={
                     member.user_id === user?.id
-                      ? `${member.username} · ${t.chat_you}`
-                      : `${member.username} · ${t.chat_direct_start}`
+                      ? `${displayNameOf(member)} · ${t.chat_you}`
+                      : `${displayNameOf(member)} · ${t.chat_direct_start}`
                   }
                 >
                   <Avatar
-                    username={member.username}
+                    username={displayNameOf(member)}
                     url={member.avatar_url}
                     size="sm"
                     className="rounded-full ring-2 ring-white/80 transition group-hover:ring-zinc-900/10 dark:ring-zinc-800"
                   />
                   <span className="w-full truncate text-center text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
-                    {member.username}
+                    {displayNameOf(member)}
                   </span>
                 </button>
               ))}
@@ -999,13 +1002,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                       className="flex items-center gap-2 rounded-xl px-1.5 py-1.5 transition hover:bg-white dark:hover:bg-zinc-800/70"
                     >
                       <Avatar
-                        username={member.username}
+                        username={displayNameOf(member)}
                         url={member.avatar_url}
                         size="xs"
                         className="rounded-full"
                       />
                       <span className="min-w-0 flex-1 truncate text-[11px] font-bold text-zinc-800 dark:text-zinc-100">
-                        {member.username}
+                        {displayNameOf(member)}
                       </span>
                       <button
                         type="button"
@@ -1054,14 +1057,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
               <ArrowLeft className="h-4 w-4" />
             </button>
             <Avatar
-              username={activePeer.username}
+              username={displayNameOf(activePeer)}
               url={activePeer.avatar_url}
               size="xs"
               className="rounded-full"
             />
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
-                <span className="truncate">{activePeer.username}</span>
+                <span className="truncate">{displayNameOf(activePeer)}</span>
                 {activePeer.muted && <VolumeX className="h-3 w-3 shrink-0 text-amber-600" />}
                 {activePeer.blocked && <Ban className="h-3 w-3 shrink-0 text-red-600" />}
               </p>
@@ -1197,7 +1200,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                           <div className={`mb-1.5 flex gap-2 ${mine ? "justify-end" : "justify-start"}`}>
                             {!mine && (
                               <Avatar
-                                username={message.sender_username}
+                                username={displayNameOf({
+                                  username: message.sender_username,
+                                  display_name: message.sender_display_name,
+                                })}
                                 url={message.sender_avatar_url}
                                 size="xs"
                                 className="mt-0.5 rounded-full"
@@ -1208,7 +1214,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                             >
                               {!mine && (
                                 <span className="mb-1 pl-1 text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
-                                  {message.sender_username}
+                                  {displayNameOf({
+                                    username: message.sender_username,
+                                    display_name: message.sender_display_name,
+                                  })}
                                 </span>
                               )}
                               <div
@@ -1253,7 +1262,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                     className="flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition hover:bg-white/80 dark:hover:bg-zinc-800/70"
                   >
                     <Avatar
-                      username={conversation.username}
+                      username={displayNameOf(conversation)}
                       url={conversation.avatar_url}
                       size="md"
                       className="rounded-full"
@@ -1261,7 +1270,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1 truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
-                          <span className="truncate">{conversation.username}</span>
+                          <span className="truncate">{displayNameOf(conversation)}</span>
                           {conversation.muted && (
                             <VolumeX className="h-3 w-3 shrink-0 text-amber-600" aria-label={t.chat_muted} />
                           )}
@@ -1332,7 +1341,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                         <div className={`mb-1.5 flex gap-2 ${mine ? "justify-end" : "justify-start"}`}>
                           {!mine && (
                             <Avatar
-                              username={message.sender_username}
+                              username={displayNameOf({
+                                username: message.sender_username,
+                                display_name: message.sender_display_name,
+                              })}
                               url={message.sender_avatar_url}
                               size="xs"
                               className="mt-0.5 rounded-full"
@@ -1343,7 +1355,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                           >
                             {!mine && (
                               <span className="mb-1 pl-1 text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
-                                {message.sender_username}
+                                {displayNameOf({
+                                  username: message.sender_username,
+                                  display_name: message.sender_display_name,
+                                })}
                               </span>
                             )}
                             <div

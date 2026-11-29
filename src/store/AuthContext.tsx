@@ -18,6 +18,17 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/** Keep only the fields the UI uses; avoids retaining unrelated API payloads. */
+function toUser(data: User): User {
+  return {
+    id: data.id,
+    username: data.username,
+    display_name: data.display_name,
+    email: data.email,
+    avatar_url: data.avatar_url,
+  };
+}
+
 function getClassroomIdFromHash(): string | null {
   try {
     const match = window.location.hash.match(/^#\/classroom\/([^/]+)/);
@@ -49,7 +60,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshUser = useCallback(async (throwOnError = false) => {
     try {
       const data = await apiClient.me();
-      setUser({ id: data.id, username: data.username, email: data.email, avatar_url: data.avatar_url });
+      setUser(toUser(data));
     } catch (e) {
       // Only clear user state on genuine 401 authentication failure, never on transient network errors
       if (e instanceof ApiError && e.status === 401) {
@@ -139,7 +150,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const data = await apiClient.me();
         if (active) {
-          setUser({ id: data.id, username: data.username, email: data.email, avatar_url: data.avatar_url });
+          setUser(toUser(data));
         }
       } catch {
         if (active) {
@@ -181,7 +192,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         apiClient
           .me()
           .then((data) => {
-            setUser({ id: data.id, username: data.username, email: data.email, avatar_url: data.avatar_url });
+            setUser(toUser(data));
             return refreshClassrooms();
           })
           .catch((err) => {

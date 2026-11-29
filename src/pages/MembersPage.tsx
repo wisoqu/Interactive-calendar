@@ -9,6 +9,7 @@ import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { localeFor } from "../i18n/languages.ts";
 import { ArrowRight, ShieldAlert, UserPlus, Users, X } from "lucide-react";
 import { Avatar } from "../components/Avatar.tsx";
+import { displayNameOf } from "../utils/displayName.ts";
 
 export const MembersPage: React.FC = () => {
   const { currentClassroom, user, selectClassroom, refreshClassrooms } = useAuth();
@@ -251,11 +252,11 @@ export const MembersPage: React.FC = () => {
                     className="flex items-center justify-between gap-4 p-4 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors"
                   >
                     <div className="flex min-w-0 items-center gap-3">
-                      <Avatar username={m.username} url={m.avatar_url} size="md" />
+                      <Avatar username={displayNameOf(m)} url={m.avatar_url} size="md" />
                       <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-bold text-zinc-900 dark:text-zinc-50 truncate">
-                          {m.username}
+                          {displayNameOf(m)}
                         </span>
                         {isTargetSelf && (
                           <span className="text-xs text-zinc-500 dark:text-zinc-400">({t.you})</span>
@@ -268,6 +269,8 @@ export const MembersPage: React.FC = () => {
                         </span>
                       </div>
                       <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5 tabular-nums">
+                        <span className="font-semibold">@{m.username}</span>
+                        {" · "}
                         {t.joined_on}{" "}
                         {new Intl.DateTimeFormat(localeFor(lang), {
                           dateStyle: "medium",
@@ -297,7 +300,7 @@ export const MembersPage: React.FC = () => {
                           id={`evict-member-btn-${m.id}`}
                           type="button"
                           disabled={submitting}
-                          onClick={() => handleRemoveMember(m.id, m.username)}
+                          onClick={() => handleRemoveMember(m.id, displayNameOf(m))}
                           className={`h-8 px-2.5 inline-flex items-center justify-center gap-1 border text-xs font-bold transition-colors cursor-pointer focus:outline-none whitespace-nowrap disabled:opacity-50 ${
                             isTargetSelf
                               ? "border-amber-500 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200"

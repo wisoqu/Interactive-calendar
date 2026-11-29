@@ -31,10 +31,17 @@ export function initDatabase(dbFilePath: string, allowLegacyJsonMigration = fals
         db.transaction(() => {
           if (Array.isArray(jsonDb.users)) {
             const stmt = db.prepare(
-              "INSERT OR IGNORE INTO users (id, username, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)"
+              "INSERT OR IGNORE INTO users (id, username, display_name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)"
             );
             for (const u of jsonDb.users) {
-              stmt.run(u.id, u.username, u.email || null, u.password_hash, u.created_at);
+              stmt.run(
+                u.id,
+                u.username,
+                u.display_name || u.username,
+                u.email || null,
+                u.password_hash,
+                u.created_at
+              );
             }
           }
           if (Array.isArray(jsonDb.classrooms)) {
@@ -147,6 +154,7 @@ export function getClassroomWithMeta(
   return db
     .prepare(
       `SELECT c.*, u.username as owner_username,
+              COALESCE(NULLIF(u.display_name, ''), u.username) as owner_display_name,
               (SELECT COUNT(*) FROM members m2 WHERE m2.classroom_id = c.id) as member_count
        FROM classrooms c
        LEFT JOIN users u ON u.id = c.owner_id
@@ -192,7 +200,11 @@ export function avatarUrlFor(userId: string, avatarVersion: number | null | unde
 }
 
 export function formatClassroomResponse(
-  row: ClassroomRecord & { owner_username?: string | null; member_count?: number },
+  row: ClassroomRecord & {
+    owner_username?: string | null;
+    owner_display_name?: string | null;
+    member_count?: number;
+  },
   userRole: MemberRole
 ) {
   return {
@@ -201,6 +213,7 @@ export function formatClassroomResponse(
     description: row.description || undefined,
     owner_id: row.owner_id,
     owner_username: row.owner_username || "unknown",
+    owner_display_name: row.owner_display_name || row.owner_username || "unknown",
     invite_code: row.invite_code,
     user_role: userRole,
     is_closed: Number(row.is_closed) === 1,

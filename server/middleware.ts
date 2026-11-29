@@ -296,6 +296,7 @@ export function createAuthenticateUser(db: Database.Database): RequestHandler {
     req.user = {
       id: user.id,
       username: user.username,
+      display_name: user.display_name || user.username,
       email: user.email || undefined,
       avatar_url: avatarUrlFor(user.id, user.avatar_version),
     };

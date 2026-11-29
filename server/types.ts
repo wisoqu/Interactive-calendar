@@ -5,6 +5,7 @@ export type MemberRole = "owner" | "admin" | "member";
 export interface UserRecord {
   id: string;
   username: string;
+  display_name: string;
   email: string | null;
   password_hash: string;
   avatar_version: number;
@@ -26,6 +27,7 @@ export interface ClassroomRecord {
 
 export interface ClassroomWithMeta extends ClassroomRecord {
   owner_username: string | null;
+  owner_display_name: string | null;
   member_count: number;
 }
 
@@ -72,6 +74,7 @@ export interface ResetCodeRecord {
 export interface AuthenticatedUser {
   id: string;
   username: string;
+  display_name: string;
   email?: string;
   avatar_url?: string | null;
 }

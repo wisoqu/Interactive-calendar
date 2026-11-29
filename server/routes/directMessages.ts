@@ -11,6 +11,7 @@ export const MAX_DIRECT_MESSAGE_LENGTH = 2000;
 interface PeerRow {
   id: string;
   username: string;
+  display_name: string;
   avatar_version: number | null;
 }
 
@@ -21,12 +22,14 @@ interface DirectMessageRow {
   body: string;
   created_at: string;
   sender_username: string;
+  sender_display_name: string;
   avatar_version: number | null;
 }
 
 interface ConversationRow {
   user_id: string;
   username: string;
+  display_name: string;
   avatar_version: number | null;
   last_message_at: string | null;
   last_message_body: string | null;
@@ -54,6 +57,7 @@ function formatMessage(row: DirectMessageRow) {
     sender_id: row.sender_id,
     recipient_id: row.recipient_id,
     sender_username: row.sender_username,
+    sender_display_name: row.sender_display_name || row.sender_username,
     sender_avatar_url: avatarUrlFor(row.sender_id, row.avatar_version),
     body: row.body,
     created_at: row.created_at,
@@ -64,6 +68,7 @@ function formatConversation(row: ConversationRow, viewerId: string) {
   return {
     user_id: row.user_id,
     username: row.username,
+    display_name: row.display_name || row.username,
     avatar_url: avatarUrlFor(row.user_id, row.avatar_version),
     last_message: row.last_message_at
       ? {
@@ -92,7 +97,9 @@ export function createDirectMessageRouter({
     (req) => (req as AppRequest).user?.id || ""
   );
 
-  const getPeer = db.prepare("SELECT id, username, avatar_version FROM users WHERE id = ?");
+  const getPeer = db.prepare(
+    "SELECT id, username, COALESCE(NULLIF(display_name, ''), username) AS display_name, avatar_version FROM users WHERE id = ?"
+  );
   const shareClassroomStmt = db.prepare(`
     SELECT 1 AS shared
     FROM members mine
@@ -215,7 +222,9 @@ export function createDirectMessageRouter({
             ), '')
           GROUP BY sender_id
         )
-        SELECT u.id AS user_id, u.username, u.avatar_version,
+        SELECT u.id AS user_id, u.username,
+               COALESCE(NULLIF(u.display_name, ''), u.username) AS display_name,
+               u.avatar_version,
                l.created_at AS last_message_at,
                l.body AS last_message_body,
                l.sender_id AS last_message_sender,
@@ -317,7 +326,9 @@ export function createDirectMessageRouter({
 
     const select = `
       SELECT dm.id, dm.sender_id, dm.recipient_id, dm.body, dm.created_at,
-             COALESCE(u.username, 'unknown') AS sender_username, u.avatar_version
+             COALESCE(u.username, 'unknown') AS sender_username,
+             COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') AS sender_display_name,
+             u.avatar_version
       FROM direct_messages dm
       LEFT JOIN users u ON u.id = dm.sender_id
       WHERE dm.deleted_at IS NULL
@@ -382,6 +393,7 @@ export function createDirectMessageRouter({
       peer: {
         user_id: peer.id,
         username: peer.username,
+        display_name: peer.display_name || peer.username,
         avatar_url: avatarUrlFor(peer.id, peer.avatar_version),
         muted: mine.muted === 1,
         blocked: mine.blocked === 1,
@@ -455,7 +467,9 @@ export function createDirectMessageRouter({
     const row = db
       .prepare(
         `SELECT dm.id, dm.sender_id, dm.recipient_id, dm.body, dm.created_at,
-                COALESCE(u.username, 'unknown') AS sender_username, u.avatar_version
+                COALESCE(u.username, 'unknown') AS sender_username,
+                COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') AS sender_display_name,
+                u.avatar_version
          FROM direct_messages dm LEFT JOIN users u ON u.id = dm.sender_id
          WHERE dm.id = ?`
       )

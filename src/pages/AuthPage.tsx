@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { apiClient } from "../api/client.ts";
+import { ApiError, apiClient } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { LanguagePickerButton } from "../components/LanguagePicker.tsx";
 import {
+  AlertCircle,
   AlertTriangle,
   Calendar,
   Eye,
@@ -33,6 +34,10 @@ export const AuthPage: React.FC = () => {
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [registerErrors, setRegisterErrors] = useState<{
+    username?: string;
+    password?: string;
+  }>({});
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
   const [registration, setRegistration] = useState({
     mode: "open" as "open" | "invite" | "closed",
@@ -78,6 +83,7 @@ export const AuthPage: React.FC = () => {
     setError(null);
     setMessage(null);
     setShowPassword(false);
+    setRegisterErrors({});
     setTab(nextTab);
   };
 
@@ -107,8 +113,25 @@ export const AuthPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     setMessage(null);
-    setLoading(true);
 
+    const cleanUsername = username.trim();
+    const nextErrors: { username?: string; password?: string } = {};
+    if (cleanUsername.length < 3) {
+      nextErrors.username = t.username_too_short;
+    } else if (cleanUsername.length > 50) {
+      nextErrors.username = t.username_too_long;
+    } else if (/\s{2,}/.test(cleanUsername)) {
+      nextErrors.username = t.username_invalid_format;
+    }
+    if (password.length < 6) {
+      nextErrors.password = t.new_password_hint;
+    }
+    setRegisterErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      return;
+    }
+
+    setLoading(true);
     try {
       await apiClient.register(
         username,
@@ -121,14 +144,18 @@ export const AuthPage: React.FC = () => {
       setTab("login");
       setPassword("");
       setInviteCode("");
+      setRegisterErrors({});
     } catch (err) {
-      setError(
-        getLocalizedApiError(
-          err,
-          lang,
-          t.error_generic
-        )
-      );
+      if (
+        err instanceof ApiError &&
+        (err.code === "INVALID_USERNAME" || err.code === "USERNAME_TAKEN")
+      ) {
+        setRegisterErrors({ username: getLocalizedApiError(err, lang, t.error_generic) });
+      } else if (err instanceof ApiError && err.code === "INVALID_PASSWORD") {
+        setRegisterErrors({ password: getLocalizedApiError(err, lang, t.error_generic) });
+      } else {
+        setError(getLocalizedApiError(err, lang, t.error_generic));
+      }
     } finally {
       setLoading(false);
     }
@@ -375,7 +402,7 @@ export const AuthPage: React.FC = () => {
           </div>
         )}
         {tab === "register" && registration.available && (
-          <form id="register-form" className="space-y-5" onSubmit={handleRegister}>
+          <form id="register-form" noValidate className="space-y-5" onSubmit={handleRegister}>
             <div className="space-y-4">
               <div>
                 <label
@@ -392,15 +419,33 @@ export const AuthPage: React.FC = () => {
                     id="register-username"
                     type="text"
                     required
-                    minLength={3}
                     maxLength={50}
                     autoComplete="username"
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
+                    aria-invalid={Boolean(registerErrors.username)}
+                    aria-describedby={registerErrors.username ? "register-username-error" : undefined}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      setRegisterErrors((current) => ({ ...current, username: undefined }));
+                    }}
+                    className={`block w-full rounded-xl border bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:outline-none focus:ring-2 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 ${
+                      registerErrors.username
+                        ? "border-red-500 focus:border-red-600 focus:ring-red-500/15 dark:border-red-500"
+                        : "border-zinc-200 focus:border-zinc-900 focus:ring-zinc-900/10 dark:border-zinc-700 dark:focus:border-zinc-300"
+                    }`}
                     placeholder={t.at_least_3_chars}
                   />
                 </div>
+                {registerErrors.username && (
+                  <p
+                    id="register-username-error"
+                    role="alert"
+                    className="mt-1.5 flex items-start gap-1.5 text-[11px] font-semibold text-red-700 dark:text-red-400"
+                  >
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{registerErrors.username}</span>
+                  </p>
+                )}
               </div>
 
               <div>
@@ -469,12 +514,20 @@ export const AuthPage: React.FC = () => {
                     id="register-password"
                     type={showPassword ? "text" : "password"}
                     required
-                    minLength={6}
                     maxLength={128}
                     autoComplete="new-password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-10 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
+                    aria-invalid={Boolean(registerErrors.password)}
+                    aria-describedby={registerErrors.password ? "register-password-error" : undefined}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setRegisterErrors((current) => ({ ...current, password: undefined }));
+                    }}
+                    className={`block w-full rounded-xl border bg-zinc-50 py-2.5 pl-10 pr-10 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:outline-none focus:ring-2 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 ${
+                      registerErrors.password
+                        ? "border-red-500 focus:border-red-600 focus:ring-red-500/15 dark:border-red-500"
+                        : "border-zinc-200 focus:border-zinc-900 focus:ring-zinc-900/10 dark:border-zinc-700 dark:focus:border-zinc-300"
+                    }`}
                     placeholder={t.new_password_hint}
                   />
                   <button
@@ -486,6 +539,16 @@ export const AuthPage: React.FC = () => {
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+                {registerErrors.password && (
+                  <p
+                    id="register-password-error"
+                    role="alert"
+                    className="mt-1.5 flex items-start gap-1.5 text-[11px] font-semibold text-red-700 dark:text-red-400"
+                  >
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{registerErrors.password}</span>
+                  </p>
+                )}
               </div>
             </div>
 

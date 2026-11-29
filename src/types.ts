@@ -1,6 +1,7 @@
 export interface User {
   id: string;
   username: string;
+  display_name?: string;
   email?: string;
   avatar_url?: string | null;
 }
@@ -13,6 +14,7 @@ export interface Classroom {
   description?: string;
   owner_id: string;
   owner_username: string;
+  owner_display_name?: string;
   invite_code: string;
   user_role: ClassMemberRole;
   is_closed?: boolean;
@@ -26,6 +28,7 @@ export interface ClassMember {
   id: string;
   user_id: string;
   username: string;
+  display_name?: string;
   avatar_url?: string | null;
   role: ClassMemberRole;
   created_at: string;
@@ -36,6 +39,7 @@ export interface ChatMessage {
   classroom_id: string;
   sender_id: string;
   sender_username: string;
+  sender_display_name?: string;
   sender_avatar_url?: string | null;
   body: string;
   created_at: string;
@@ -46,6 +50,7 @@ export interface DirectMessage {
   sender_id: string;
   recipient_id: string;
   sender_username: string;
+  sender_display_name?: string;
   sender_avatar_url?: string | null;
   body: string;
   created_at: string;
@@ -54,6 +59,7 @@ export interface DirectMessage {
 export interface DirectConversation {
   user_id: string;
   username: string;
+  display_name?: string;
   avatar_url?: string | null;
   last_message: {
     body: string;
@@ -73,6 +79,7 @@ export interface CalendarEvent {
   classroom_id: string;
   creator_id: string;
   creator_username: string;
+  creator_display_name?: string;
   title: string;
   description?: string;
   starts_at: string; // ISO string
