@@ -378,6 +378,31 @@ async function runAllTests() {
         }
       }
 
+      // A real site icon must be linked and shipped, otherwise browsers fall
+      // back to the generic globe/document placeholder.
+      const indexHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");
+      for (const iconHref of [
+        "favicon.svg",
+        "favicon-32x32.png",
+        "favicon.ico",
+        "apple-touch-icon.png",
+      ]) {
+        assert.ok(indexHtml.includes(iconHref), `index.html must link ${iconHref}`);
+        const iconPath = path.join(root, "public", iconHref);
+        assert.ok(fs.existsSync(iconPath), `public/${iconHref} must exist`);
+        assert.ok(fs.statSync(iconPath).size > 100, `public/${iconHref} must not be empty`);
+      }
+      const faviconSvg = fs.readFileSync(path.join(root, "public", "favicon.svg"), "utf8");
+      assert.ok(faviconSvg.includes("<svg") && faviconSvg.includes("#18181b"));
+      assert.equal(
+        fs.readFileSync(path.join(root, "public", "favicon-32x32.png")).subarray(1, 4).toString(),
+        "PNG"
+      );
+      assert.deepEqual(
+        [...fs.readFileSync(path.join(root, "public", "favicon.ico")).subarray(0, 4)],
+        [0, 0, 1, 0]
+      );
+
       assert.equal(translationDict.ru.app_title, "Рабочее пространство");
       assert.equal(translationDict.en.app_title, "Workspace");
       for (const lang of ["ru", "en"] as const) {
