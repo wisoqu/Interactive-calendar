@@ -39,24 +39,24 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       role="dialog"
       aria-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-950/45 p-4 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-zinc-900 border-2 border-zinc-900 dark:border-zinc-700 p-6 w-full max-w-md shadow-xl"
+        className="w-full max-w-md rounded-[28px] border border-white/70 bg-white/85 p-6 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/85"
       >
-        <h3 className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 mb-2">
+        <h3 className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">
           {state.title}
         </h3>
-        <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed mb-6">
+        <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
           {state.message}
         </p>
-        <div className="flex gap-3">
+        <div className="mt-6 flex gap-2">
           <button
             id="modal-cancel-btn"
             type="button"
             onClick={onClose}
-            className="flex-1 bg-white dark:bg-zinc-800 border-2 border-zinc-300 dark:border-zinc-700 py-2.5 px-4 text-xs font-bold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
+            className="flex-1 rounded-2xl bg-white/70 px-4 py-2.5 text-xs font-bold text-zinc-700 ring-1 ring-zinc-200 transition hover:bg-white dark:bg-zinc-800/70 dark:text-zinc-200 dark:ring-zinc-700 dark:hover:bg-zinc-800"
           >
             {cancelLabel}
           </button>
@@ -68,7 +68,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               onClose();
               await cb();
             }}
-            className="flex-1 bg-red-600 text-white py-2.5 px-4 text-xs font-bold hover:bg-red-700 cursor-pointer"
+            className="flex-1 rounded-2xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-red-600/20 transition hover:bg-red-700"
           >
             {state.confirmLabel}
           </button>

@@ -41,6 +41,28 @@ export interface ChatMessage {
   created_at: string;
 }
 
+export interface DirectMessage {
+  id: string;
+  sender_id: string;
+  recipient_id: string;
+  sender_username: string;
+  sender_avatar_url?: string | null;
+  body: string;
+  created_at: string;
+}
+
+export interface DirectConversation {
+  user_id: string;
+  username: string;
+  avatar_url?: string | null;
+  last_message: {
+    body: string;
+    created_at: string;
+    mine: boolean;
+  } | null;
+  unread_count: number;
+}
+
 export interface CalendarEvent {
   id: string;
   classroom_id: string;

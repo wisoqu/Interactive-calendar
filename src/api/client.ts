@@ -1,4 +1,13 @@
-import type { CalendarEvent, ChatMessage, ClassMember, ClassMemberRole, Classroom, User } from "../types.ts";
+import type {
+  CalendarEvent,
+  ChatMessage,
+  ClassMember,
+  ClassMemberRole,
+  Classroom,
+  DirectConversation,
+  DirectMessage,
+  User,
+} from "../types.ts";
 
 const BASE_URL = "/api";
 
@@ -28,6 +37,23 @@ export interface ChatSummaryResponse {
   chat_enabled: boolean;
   unread_count: number;
   last_read_at: string | null;
+}
+
+export interface DirectMessagesResponse {
+  peer: {
+    user_id: string;
+    username: string;
+    avatar_url?: string | null;
+  };
+  messages: DirectMessage[];
+  has_more: boolean;
+  next_after: string | null;
+  next_before: string | null;
+}
+
+export interface DirectConversationsResponse {
+  conversations: DirectConversation[];
+  unread_count: number;
 }
 
 export interface ClassroomPatchPayload {
@@ -326,6 +352,47 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify(lastReadAt ? { last_read_at: lastReadAt } : {}),
     });
+  },
+
+  // Direct message endpoints
+  async listDirectConversations(signal?: AbortSignal): Promise<DirectConversationsResponse> {
+    return request<DirectConversationsResponse>("/dm/conversations", {
+      method: "GET",
+      signal,
+    });
+  },
+
+  async listDirectMessages(
+    peerId: string,
+    options?: { before?: string; after?: string; limit?: number; signal?: AbortSignal }
+  ): Promise<DirectMessagesResponse> {
+    const params = new URLSearchParams();
+    if (options?.before) params.set("before", options.before);
+    if (options?.after) params.set("after", options.after);
+    if (options?.limit) params.set("limit", String(options.limit));
+    const qs = params.toString();
+    return request<DirectMessagesResponse>(
+      `/dm/${encodeURIComponent(peerId)}/messages${qs ? `?${qs}` : ""}`,
+      { method: "GET", signal: options?.signal }
+    );
+  },
+
+  async sendDirectMessage(peerId: string, body: string): Promise<DirectMessage> {
+    return request<DirectMessage>(`/dm/${encodeURIComponent(peerId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    });
+  },
+
+  async markDirectRead(peerId: string, lastReadAt?: string): Promise<{ last_read_at: string }> {
+    return request<{ last_read_at: string }>(`/dm/${encodeURIComponent(peerId)}/read`, {
+      method: "POST",
+      body: JSON.stringify(lastReadAt ? { last_read_at: lastReadAt } : {}),
+    });
+  },
+
+  async getDirectSummary(signal?: AbortSignal): Promise<{ unread_count: number }> {
+    return request<{ unread_count: number }>("/dm/summary", { method: "GET", signal });
   },
 
   // Event endpoints

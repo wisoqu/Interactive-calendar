@@ -47,7 +47,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ## ADR-7: NAT-Aware Rate Limiting Keyed by Account and User
 * **Decision**: Key login attempts by `IP + username`, password-reset requests/confirmations by `IP + email` (with a broad `100/IP/15 min` anti-abuse cap on requests), and invite-code joins by `IP + authenticated user`. Provide `RATE_LIMIT_*_MAX` environment overrides.
 * **Context**: A school class typically shares one public NAT address; a naive per-IP limit of 20 logins per 15 minutes would lock out the class during the first lesson.
-* **Consequence**: Individual accounts stay protected against brute force and reset-code spam, while 30 students behind one NAT can authenticate and join independently.
+* **Consequence**: Individual accounts stay protected against brute force and reset-code spam, while 30 users behind one NAT can authenticate and join independently.
 
 ---
 

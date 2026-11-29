@@ -42,7 +42,7 @@ export async function sendResetEmail(
   const secure = process.env.SMTP_SECURE === "true" || port === 465;
 
   // Avoid SMTP 553 sender-mismatch rejections on Gmail/Yandex/Mail.ru if SMTP_FROM is left as placeholder
-  const defaultBrand = lang === "en" ? "School Calendar" : "Школьный календарь";
+  const defaultBrand = lang === "en" ? "Workspace" : "Рабочее пространство";
   const from =
     rawFrom && !rawFrom.includes("@example.com")
       ? rawFrom
@@ -52,8 +52,8 @@ export async function sendResetEmail(
   const isEn = lang === "en";
 
   const subject = isEn
-    ? "Password reset code — Interactive School Calendar"
-    : "Код восстановления пароля — Интерактивный школьный календарь";
+    ? "Password reset code — Workspace"
+    : "Код восстановления пароля — Рабочее пространство";
 
   const text = isEn
     ? `Hello, ${username}!\n\nYour 6-digit password reset code is: ${code}\nThis code is valid for 15 minutes.\n\nIf you did not request a password reset, you can safely ignore this email.`
@@ -65,7 +65,7 @@ export async function sendResetEmail(
         <div style="max-width: 480px; margin: 0 auto; background: #ffffff; border: 2px solid #18181b; padding: 28px;">
           <h2 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 800; color: #18181b;">Password reset</h2>
           <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5;">Hello, <strong>${safeUsername}</strong>!</p>
-          <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.5;">Use this 6-digit verification code to set a new password in Interactive School Calendar:</p>
+          <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.5;">Use this 6-digit verification code to set a new password in Workspace:</p>
           <div style="background-color: #18181b; color: #ffffff; padding: 16px; text-align: center; font-family: monospace; font-size: 28px; font-weight: 700; letter-spacing: 6px; margin: 20px 0;">
             ${code}
           </div>
@@ -78,7 +78,7 @@ export async function sendResetEmail(
         <div style="max-width: 480px; margin: 0 auto; background: #ffffff; border: 2px solid #18181b; padding: 28px;">
           <h2 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 800; color: #18181b;">Восстановление пароля</h2>
           <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5;">Здравствуйте, <strong>${safeUsername}</strong>!</p>
-          <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.5;">Используйте этот 6-значный код для установки нового пароля в приложении «Интерактивный школьный календарь»:</p>
+          <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.5;">Используйте этот 6-значный код для установки нового пароля в приложении «Рабочее пространство»:</p>
           <div style="background-color: #18181b; color: #ffffff; padding: 16px; text-align: center; font-family: monospace; font-size: 28px; font-weight: 700; letter-spacing: 6px; margin: 20px 0;">
             ${code}
           </div>

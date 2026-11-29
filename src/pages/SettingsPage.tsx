@@ -76,7 +76,7 @@ export const SettingsPage: React.FC = () => {
 
   if (!currentClassroom) {
     return (
-      <div className="border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-12 text-center">
+      <div className="rounded-[28px] border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
         <Settings className="mx-auto h-10 w-10 text-zinc-400 dark:text-zinc-500" />
         <h3 className="mt-4 text-sm font-bold text-zinc-900 dark:text-zinc-100">
           {t.no_classroom_selected}
@@ -90,7 +90,7 @@ export const SettingsPage: React.FC = () => {
 
   if (!isOwner) {
     return (
-      <div className="border-2 border-zinc-900 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-8 text-center max-w-xl mx-auto space-y-3 mt-8">
+      <div className="mx-auto mt-8 max-w-xl space-y-3 rounded-[28px] border border-zinc-200 bg-white p-8 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
         <ShieldAlert className="h-10 w-10 text-zinc-900 dark:text-zinc-100 mx-auto" />
         <h3 className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">
           {t.settings_restricted}
@@ -117,8 +117,8 @@ export const SettingsPage: React.FC = () => {
         title: lang === "ru" ? "Скопируйте код вручную" : "Copy code manually",
         message:
           lang === "ru"
-            ? `Браузер ограничил доступ к буферу обмена. Код класса: ${currentClassroom.invite_code}`
-            : `Browser blocked clipboard access. Classroom invite code: ${currentClassroom.invite_code}`,
+            ? `Браузер ограничил доступ к буферу обмена. Код группы: ${currentClassroom.invite_code}`
+            : `Browser blocked clipboard access. Group invite code: ${currentClassroom.invite_code}`,
       });
     }
   };
@@ -149,8 +149,8 @@ export const SettingsPage: React.FC = () => {
           err,
           lang,
           lang === "ru"
-            ? "Произошла ошибка при сохранении параметров класса."
-            : "Could not update classroom settings."
+            ? "Произошла ошибка при сохранении параметров группы."
+            : "Could not update group settings."
         ),
       });
     } finally {
@@ -163,11 +163,11 @@ export const SettingsPage: React.FC = () => {
     setIsClosed(checked);
     const statusText = checked
       ? lang === "ru"
-        ? "Класс закрыт: вступление новых участников по коду отключено."
-        : "Classroom closed: invite code joining is now disabled."
+        ? "Группа закрыта: вступление новых участников по коду отключено."
+        : "Group closed: invite code joining is now disabled."
       : lang === "ru"
-      ? "Класс открыт: участники могут присоединяться по коду приглашения."
-      : "Classroom opened: students can now join via invite code.";
+      ? "Группа открыта: участники могут присоединяться по коду приглашения."
+      : "Group opened: members can now join via invite code.";
 
     // Partial PATCH: updates only is_closed without silently saving unrelated unsaved form edits
     await applyPatch({ is_closed: checked }, statusText, () => setIsClosed(previous));
@@ -190,11 +190,11 @@ export const SettingsPage: React.FC = () => {
     if (cleanName.length < 2 || cleanName.length > 100) {
       setNotice({
         variant: "warning",
-        title: lang === "ru" ? "Проверьте название класса" : "Invalid classroom name",
+        title: lang === "ru" ? "Проверьте название группы" : "Invalid group name",
         message:
           lang === "ru"
-            ? "Название класса должно содержать от 2 до 100 символов."
-            : "Classroom name must be between 2 and 100 characters long.",
+            ? "Название группы должно содержать от 2 до 100 символов."
+            : "Group name must be between 2 and 100 characters long.",
       });
       return;
     }
@@ -206,18 +206,18 @@ export const SettingsPage: React.FC = () => {
         is_closed: isClosed,
         max_members: parsedMaxMembers,
       },
-      lang === "ru" ? "Настройки класса сохранены в базе данных." : "Classroom settings saved."
+      lang === "ru" ? "Настройки группы сохранены." : "Group settings saved."
     );
   };
 
   const handleDelete = () => {
     const confirmMsg =
       lang === "ru"
-        ? `Вы действительно хотите удалить класс «${currentClassroom.name}»? Все события и список участников будут удалены без возможности восстановления.`
+        ? `Вы действительно хотите удалить группу «${currentClassroom.name}»? Все события и список участников будут удалены без возможности восстановления.`
         : `Are you sure you want to delete "${currentClassroom.name}"? All events and member records will be permanently deleted.`;
 
     setConfirmState({
-      title: lang === "ru" ? "Удаление класса" : "Delete classroom",
+      title: lang === "ru" ? "Удаление группы" : "Delete group",
       message: confirmMsg,
       confirmLabel: lang === "ru" ? "Удалить" : "Delete",
       onConfirm: async () => {
@@ -234,7 +234,7 @@ export const SettingsPage: React.FC = () => {
             message: getLocalizedApiError(
               err,
               lang,
-              lang === "ru" ? "Не удалось удалить класс." : "Failed to delete classroom."
+              lang === "ru" ? "Не удалось удалить группу." : "Failed to delete group."
             ),
           });
         } finally {
@@ -258,7 +258,7 @@ export const SettingsPage: React.FC = () => {
       {message && (
         <div
           id="settings-success-panel"
-          className="border-2 border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 p-4 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+          className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
         >
           {message}
         </div>
@@ -266,7 +266,7 @@ export const SettingsPage: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
         {/* General & Privacy Settings Form */}
-        <div className="md:col-span-2 border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6">
+        <div className="rounded-[28px] border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 md:col-span-2">
           <h2 className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 mb-4">
             {t.group_configs}
           </h2>
@@ -287,7 +287,7 @@ export const SettingsPage: React.FC = () => {
                 maxLength={100}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 px-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm font-medium text-zinc-900 transition-colors focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-zinc-300"
               />
             </div>
 
@@ -304,12 +304,12 @@ export const SettingsPage: React.FC = () => {
                 maxLength={2000}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="block w-full border-2 border-zinc-200 dark:border-zinc-700 py-2.5 px-3 text-sm focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium"
+                className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm font-medium text-zinc-900 transition-colors focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-zinc-300"
               />
             </div>
 
             {/* Privacy & Student Capacity */}
-            <div className="border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60 p-4 space-y-4">
+            <div className="space-y-4 rounded-2xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-700 dark:bg-zinc-800/60">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-700 pb-3">
                 <h3 className="text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
                   {lang === "ru"
@@ -360,8 +360,8 @@ export const SettingsPage: React.FC = () => {
                   </span>
                   <span className="text-xs text-zinc-500 dark:text-zinc-400 block mt-0.5 leading-snug">
                     {lang === "ru"
-                      ? "Переключатель применяется сразу. Пока класс закрыт, новые пользователи не могут войти по коду приглашения."
-                      : "Takes effect immediately. New students cannot join via invite code while closed."}
+                      ? "Переключатель применяется сразу. Пока группа закрыта, новые участники не могут войти по коду приглашения."
+                      : "Takes effect immediately. New members cannot join via invite code while closed."}
                   </span>
                 </div>
               </label>
@@ -384,11 +384,11 @@ export const SettingsPage: React.FC = () => {
                     value={maxMembersInput}
                     onChange={(e) => setMaxMembersInput(e.target.value)}
                     onBlur={() => setMaxMembersInput(String(parsedMaxMembers))}
-                    className="block w-28 border-2 border-zinc-200 dark:border-zinc-700 py-2 px-3 text-sm font-mono tabular-nums font-bold focus:border-zinc-900 dark:focus:border-zinc-300 focus:outline-none transition-colors bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100"
+                    className="block w-28 rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-sm font-bold tabular-nums text-zinc-900 transition-colors focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-zinc-300"
                   />
                   <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
                     {lang === "ru"
-                      ? `Сейчас в классе: ${currentMemberCount} чел. · ${
+                      ? `Сейчас в группе: ${currentMemberCount} чел. · ${
                           parsedMaxMembers > 0
                             ? `Лимит: ${parsedMaxMembers} чел.`
                             : "Без ограничений"
@@ -400,18 +400,18 @@ export const SettingsPage: React.FC = () => {
                 </div>
 
                 {isLimitBlockingJoin && (
-                  <div className="mt-3 border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="mt-3 flex flex-col gap-3 rounded-2xl border border-amber-400/70 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
                     <div className="leading-relaxed">
                       {lang === "ru"
-                        ? `В классе уже ${currentMemberCount} чел. (включая владельца), поэтому при лимите ${parsedMaxMembers} новые участники не смогут присоединиться даже при открытом входе.`
-                        : `There are already ${currentMemberCount} member(s) (including the owner), so a limit of ${parsedMaxMembers} blocks any new students from joining.`}
+                        ? `В группе уже ${currentMemberCount} чел. (включая владельца), поэтому при лимите ${parsedMaxMembers} новые участники не смогут присоединиться даже при открытом входе.`
+                        : `There are already ${currentMemberCount} member(s) (including the owner), so a limit of ${parsedMaxMembers} blocks any new members from joining.`}
                     </div>
                     <button
                       id="clear-member-limit-btn"
                       type="button"
                       disabled={loading}
                       onClick={handleClearMemberLimit}
-                      className="shrink-0 bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 py-1.5 px-3 text-xs font-bold hover:bg-zinc-800 dark:hover:bg-zinc-200 cursor-pointer whitespace-nowrap"
+                      className="shrink-0 rounded-full bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer whitespace-nowrap"
                     >
                       {lang === "ru" ? "Снять лимит (0)" : "Remove limit (0)"}
                     </button>
@@ -424,7 +424,7 @@ export const SettingsPage: React.FC = () => {
               id="save-settings-btn"
               type="submit"
               disabled={loading || !name.trim()}
-              className="inline-flex items-center justify-center gap-2 bg-zinc-900 dark:bg-zinc-100 py-2.5 px-5 text-xs font-bold text-white dark:text-zinc-900 hover:bg-zinc-800 dark:hover:bg-zinc-200 focus:outline-none disabled:opacity-40 cursor-pointer transition-colors"
+              className="inline-flex items-center justify-center gap-2 rounded-full bg-zinc-900 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer focus:outline-none"
             >
               <Save className="h-4 w-4" />
               <span>{t.save_configs}</span>
@@ -434,8 +434,8 @@ export const SettingsPage: React.FC = () => {
 
         {/* Invite Code & Delete Classroom */}
         <div className="space-y-6">
-          <div className="border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 text-center space-y-3">
-            <div className="flex h-10 w-10 items-center justify-center border-2 border-zinc-900 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 mx-auto">
+          <div className="space-y-3 rounded-[28px] border border-zinc-200 bg-white p-6 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
               <Key className="h-4 w-4" />
             </div>
             <div>
@@ -444,13 +444,13 @@ export const SettingsPage: React.FC = () => {
               </h3>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{t.distribute_desc}</p>
             </div>
-            <div className="py-3 border-2 border-zinc-900 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 font-mono tabular-nums text-2xl font-extrabold text-zinc-900 dark:text-zinc-100 tracking-widest">
+            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 py-3 font-mono text-2xl font-extrabold tracking-widest text-zinc-900 tabular-nums dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100">
               {currentClassroom.invite_code}
             </div>
             <button
               type="button"
               onClick={handleCopyCode}
-              className="inline-flex items-center justify-center gap-1.5 w-full py-2 px-3 border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer transition-colors"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 cursor-pointer"
             >
               {copied ? (
                 <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -472,7 +472,7 @@ export const SettingsPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="border-2 border-red-500/80 bg-red-50/40 dark:bg-red-950/20 p-6 space-y-3">
+          <div className="space-y-3 rounded-[28px] border border-red-200 bg-red-50/60 p-6 dark:border-red-900/60 dark:bg-red-950/20">
             <div className="flex items-center gap-2 text-xs font-extrabold text-red-700 dark:text-red-400">
               <Trash2 className="h-4 w-4 shrink-0" />
               <span>{t.danger_zone}</span>
@@ -485,7 +485,7 @@ export const SettingsPage: React.FC = () => {
               type="button"
               onClick={handleDelete}
               disabled={loading}
-              className="w-full bg-red-600 py-2.5 px-4 text-xs font-bold text-white hover:bg-red-700 focus:outline-none disabled:opacity-40 cursor-pointer transition-colors"
+              className="w-full rounded-full bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-red-600/20 transition-colors hover:bg-red-700 disabled:opacity-40 cursor-pointer focus:outline-none"
             >
               {t.terminate_btn}
             </button>

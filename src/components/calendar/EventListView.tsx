@@ -67,10 +67,10 @@ export const EventListView: React.FC<EventListViewProps> = ({
               key={key}
               type="button"
               onClick={() => setFilter(key)}
-              className={`px-3 py-1.5 text-xs font-bold border-2 transition-colors cursor-pointer ${
+              className={`rounded-full border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                 filter === key
-                  ? "border-zinc-900 dark:border-zinc-100 bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
-                  : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:border-zinc-900 dark:hover:border-zinc-500"
+                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-zinc-500"
               }`}
             >
               {label}
@@ -80,7 +80,7 @@ export const EventListView: React.FC<EventListViewProps> = ({
       )}
 
       {filtered.length === 0 ? (
-        <div className="border-2 border-dashed border-zinc-300 dark:border-zinc-700 p-16 text-center bg-white dark:bg-zinc-900">
+        <div className="rounded-[28px] border border-dashed border-zinc-300 bg-white/70 p-16 text-center backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/70">
           <CalendarIcon className="mx-auto h-10 w-10 text-zinc-400 dark:text-zinc-500" />
           <h3 className="mt-4 text-sm font-bold text-zinc-900 dark:text-zinc-100">
             {sorted.length === 0
@@ -113,12 +113,12 @@ export const EventListView: React.FC<EventListViewProps> = ({
               <div
                 key={ev.id}
                 id={`event-row-${ev.id}`}
-                className={`group flex flex-col sm:flex-row justify-between gap-4 border-2 border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 hover:border-zinc-900 dark:hover:border-zinc-600 transition-colors ${
+                className={`group flex flex-col justify-between gap-4 rounded-[24px] border border-zinc-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-600 sm:flex-row ${
                   isPast ? "opacity-75" : ""
                 }`}
               >
                 <div className="flex gap-4">
-                  <div className="flex flex-col items-center justify-center border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 p-2.5 text-center h-16 w-16 text-zinc-900 dark:text-zinc-100 shrink-0 tabular-nums">
+                  <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-zinc-50 p-2.5 text-center text-zinc-900 tabular-nums dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100">
                     <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
                       {dateStarts.toLocaleDateString(locale, { month: "short" })}
                     </span>

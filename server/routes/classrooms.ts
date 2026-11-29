@@ -159,7 +159,7 @@ export function createClassroomRouter({
     if (cleanName.length < 2 || cleanName.length > 100) {
       res.status(400).json({
         code: "INVALID_NAME",
-        detail: "Название класса обязательно (от 2 до 100 символов).",
+        detail: "Название группы обязательно (от 2 до 100 символов).",
       });
       return;
     }
@@ -285,7 +285,7 @@ export function createClassroomRouter({
             code: "CLASSROOM_CLOSED",
             classroom_name: classroom.name,
             detail:
-              "Этот класс закрыт владельцем. Вступление новых участников по коду приглашения временно отключено.",
+              "Эта группа закрыта владельцем. Вступление новых участников по коду приглашения временно отключено.",
           },
         };
       }
@@ -345,7 +345,7 @@ export function createClassroomRouter({
     "/:classroom_id",
     authenticateUser,
     loadClassroomMember,
-    requireClassroomRole(["owner"], "Изменять настройки класса может только его владелец."),
+    requireClassroomRole(["owner"], "Изменять настройки группы может только её владелец."),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
       if (!rejectUnknownFields(req, res, ["name", "description", "is_closed", "max_members"])) return;
@@ -358,7 +358,7 @@ export function createClassroomRouter({
         if (trimmedName.length < 2 || trimmedName.length > 100) {
           res.status(400).json({
             code: "INVALID_NAME",
-            detail: "Название класса обязательно (от 2 до 100 символов).",
+            detail: "Название группы обязательно (от 2 до 100 символов).",
           });
           return;
         }
@@ -405,7 +405,7 @@ export function createClassroomRouter({
     "/:classroom_id",
     authenticateUser,
     loadClassroomMember,
-    requireClassroomRole(["owner"], "Удалить класс может только его владелец."),
+    requireClassroomRole(["owner"], "Удалить группу может только её владелец."),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
       const classroomId = req.classroom!.id;
@@ -487,7 +487,7 @@ export function createClassroomRouter({
       if (role === "admin" && callerRole !== "owner") {
         res.status(403).json({
           code: "FORBIDDEN_OWNER_ONLY",
-          detail: "Назначать администраторов может только владелец класса.",
+          detail: "Назначать администраторов может только владелец группы.",
         });
         return;
       }
@@ -537,7 +537,7 @@ export function createClassroomRouter({
             status: 400,
             body: {
               code: "ALREADY_MEMBER",
-              detail: "Пользователь уже состоит в этом классе.",
+              detail: "Пользователь уже состоит в этой группе.",
             },
           };
         }
@@ -593,7 +593,7 @@ export function createClassroomRouter({
     "/:classroom_id/members/:member_id",
     authenticateUser,
     loadClassroomMember,
-    requireClassroomRole(["owner"], "Изменять роли участников может только владелец класса."),
+    requireClassroomRole(["owner"], "Изменять роли участников может только владелец группы."),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
       if (!rejectUnknownFields(req, res, ["role"])) return;
@@ -608,7 +608,7 @@ export function createClassroomRouter({
       if (!targetMember) {
         res.status(404).json({
           code: "MEMBER_NOT_FOUND",
-          detail: "Участник не найден в этом классе.",
+          detail: "Участник не найден в этой группе.",
         });
         return;
       }
@@ -616,7 +616,7 @@ export function createClassroomRouter({
       if (targetMember.role === "owner" || targetMember.user_id === classroom.owner_id) {
         res.status(400).json({
           code: "OWNER_IMMUTABLE",
-          detail: "Роль владельца класса не может быть изменена.",
+          detail: "Роль владельца группы не может быть изменена.",
         });
         return;
       }
@@ -663,7 +663,7 @@ export function createClassroomRouter({
       if (!targetMember) {
         res.status(404).json({
           code: "MEMBER_NOT_FOUND",
-          detail: "Участник не найден в этом классе.",
+          detail: "Участник не найден в этой группе.",
         });
         return;
       }
@@ -671,7 +671,7 @@ export function createClassroomRouter({
       if (targetMember.role === "owner" || targetMember.user_id === classroom.owner_id) {
         res.status(400).json({
           code: "OWNER_IMMUTABLE",
-          detail: "Владелец не может покинуть класс или быть исключен.",
+          detail: "Владелец не может покинуть группу или быть исключен.",
         });
         return;
       }
@@ -691,7 +691,7 @@ export function createClassroomRouter({
       }
 
       db.prepare("DELETE FROM members WHERE id = ?").run(member_id);
-      res.json({ success: true, message: "Участник удален из класса." });
+      res.json({ success: true, message: "Участник удален из группы." });
     }
   );
 
@@ -715,7 +715,7 @@ export function createClassroomRouter({
       if (Number(classroom.chat_enabled) === 0) {
         res.status(403).json({
           code: "CHAT_DISABLED",
-          detail: "Чат этого класса отключён владельцем или администратором.",
+          detail: "Общий чат этой группы отключён владельцем или администратором.",
         });
         return;
       }
@@ -815,7 +815,7 @@ export function createClassroomRouter({
       if (Number(classroom.chat_enabled) === 0) {
         res.status(403).json({
           code: "CHAT_DISABLED",
-          detail: "Чат этого класса отключён владельцем или администратором.",
+          detail: "Общий чат этой группы отключён владельцем или администратором.",
         });
         return;
       }
@@ -857,7 +857,7 @@ export function createClassroomRouter({
     "/:classroom_id/chat",
     authenticateUser,
     loadClassroomMember,
-    requireClassroomRole(["owner", "admin"], "Включать и отключать чат могут владелец и администраторы класса."),
+    requireClassroomRole(["owner", "admin"], "Включать и отключать чат могут владелец и администраторы группы."),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
       if (!rejectUnknownFields(req, res, ["enabled"])) return;
@@ -1003,7 +1003,7 @@ export function createClassroomRouter({
     loadClassroomMember,
     requireClassroomRole(
       ["owner", "admin"],
-      "Создавать события могут только владелец и администраторы класса."
+      "Создавать события могут только владелец и администраторы группы."
     ),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
@@ -1124,7 +1124,7 @@ export function createClassroomRouter({
     loadClassroomMember,
     requireClassroomRole(
       ["owner", "admin"],
-      "Редактировать события могут только владелец и администраторы класса."
+      "Редактировать события могут только владелец и администраторы группы."
     ),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
@@ -1226,7 +1226,7 @@ export function createClassroomRouter({
     loadClassroomMember,
     requireClassroomRole(
       ["owner", "admin"],
-      "Удалять события могут только владелец и администраторы класса."
+      "Удалять события могут только владелец и администраторы группы."
     ),
     (rawReq, res) => {
       const req = rawReq as AppRequest;

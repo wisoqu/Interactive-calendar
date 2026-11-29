@@ -1,4 +1,4 @@
-# Multi-stage Dockerfile for Interactive School Calendar (Express + React + SQLite)
+# Multi-stage Dockerfile for Workspace (Express + React + SQLite)
 FROM node:24-alpine AS builder
 
 WORKDIR /app

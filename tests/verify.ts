@@ -17,6 +17,13 @@ import {
   getWeekHourSlots,
 } from "../src/utils/calendarDate.ts";
 import { getLocalizedApiError } from "../src/utils/errorMessages.ts";
+import {
+  clampCropOffset,
+  clampZoom,
+  getCropLayout,
+  getCropTransform,
+} from "../src/utils/avatarCrop.ts";
+import { translationDict } from "../src/store/ThemeLanguageContext.tsx";
 import { ApiError } from "../src/api/client.ts";
 import type { CalendarEvent } from "../src/types.ts";
 
@@ -270,6 +277,103 @@ async function runAllTests() {
   });
 
   try {
+    await runStep("Avatar crop math covers zoom, pan limits and output scaling", () => {
+      const viewport = { width: 320, height: 320 };
+      const layout = getCropLayout(800, 400, viewport, 1);
+      assert.equal(layout.scale, 0.8);
+      assert.equal(layout.drawWidth, 640);
+      assert.equal(layout.drawHeight, 320);
+      assert.equal(layout.maxOffsetX, 160);
+      assert.equal(layout.maxOffsetY, 0);
+
+      assert.deepEqual(clampCropOffset(layout, { x: 999, y: 999 }), { x: 160, y: 0 });
+      assert.deepEqual(clampCropOffset(layout, { x: -999, y: -999 }), { x: -160, y: 0 });
+
+      const zoomed = getCropLayout(800, 400, viewport, 2);
+      assert.equal(zoomed.scale, 1.6);
+      assert.equal(zoomed.maxOffsetX, 480);
+      assert.equal(zoomed.maxOffsetY, 160);
+
+      assert.equal(clampZoom(-3), 1);
+      assert.equal(clampZoom(99), 4);
+      assert.equal(clampZoom(Number.NaN), 1);
+      assert.deepEqual(getCropLayout(0, 0, viewport, 1), {
+        scale: 0,
+        drawWidth: 0,
+        drawHeight: 0,
+        maxOffsetX: 0,
+        maxOffsetY: 0,
+      });
+
+      const transform = getCropTransform(800, 400, viewport, 2, { x: 999, y: 999 }, 256);
+      assert.equal(transform.outputSize, 256);
+      assert.ok(Math.abs(transform.scale - 1.28) < 1e-9);
+      assert.equal(transform.offsetX, 384);
+      assert.equal(transform.offsetY, 128);
+    });
+
+    await runStep("Repository has no AI-studio traces and uses the Workspace brand", () => {
+      const root = path.resolve(import.meta.dirname, "..");
+      const skipped = new Set(["node_modules", ".git", "dist", "data", "coverage"]);
+      const banned = [
+        ["ge", "mini"].join(""),
+        ["google", "ai", "studio"].join(" "),
+      ];
+      const extensions = new Set([
+        ".ts",
+        ".tsx",
+        ".js",
+        ".json",
+        ".md",
+        ".html",
+        ".css",
+        ".sh",
+        ".example",
+        ".yml",
+        ".yaml",
+        "",
+      ]);
+
+      const walk = (dir: string): string[] => {
+        const found: string[] = [];
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (skipped.has(entry.name)) continue;
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            found.push(...walk(fullPath));
+          } else if (extensions.has(path.extname(entry.name)) || entry.name === ".env.example") {
+            found.push(fullPath);
+          }
+        }
+        return found;
+      };
+
+      for (const file of walk(root)) {
+        const content = fs.readFileSync(file, "utf8").toLowerCase();
+        for (const needle of banned) {
+          assert.equal(
+            content.includes(needle),
+            false,
+            `${path.relative(root, file)} still contains an AI-studio trace`
+          );
+        }
+      }
+
+      assert.equal(translationDict.ru.app_title, "Рабочее пространство");
+      assert.equal(translationDict.en.app_title, "Workspace");
+      for (const lang of ["ru", "en"] as const) {
+        assert.equal(translationDict[lang].footer_text.includes("Школьный календарь"), false);
+        const copy = Object.values(translationDict[lang]).join(" ").toLowerCase();
+        for (const schoolWord of ["школ", "ученик", "учебн", "контрольн", "олимпиад", "school", "student", "classroom"]) {
+          assert.equal(
+            copy.includes(schoolWord),
+            false,
+            `${lang} UI copy still contains school-specific wording: ${schoolWord}`
+          );
+        }
+      }
+    });
+
     console.log("\n2. Health, Security Headers, JSON 404 & Auth Config");
 
     await runStep("Health endpoints & security headers", async () => {
@@ -1608,6 +1712,258 @@ async function runAllTests() {
       );
     });
 
+    await runStep("Direct messages require a shared class, paginate and keep history private", async () => {
+      const aliceJar = new CookieJar();
+      const bobJar = new CookieJar();
+      const carolJar = new CookieJar();
+
+      for (const [name, jar] of [
+        ["dm_alice", aliceJar],
+        ["dm_bob", bobJar],
+        ["dm_carol", carolJar],
+      ] as Array<[string, CookieJar]>) {
+        const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+          body: { username: name, password: "Password123!" },
+        });
+        assert.equal(registered.status, 201);
+        const loggedIn = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+          jar,
+          body: { username: name, password: "Password123!" },
+        });
+        assert.equal(loggedIn.status, 200);
+      }
+
+      const alice = (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
+        jar: aliceJar,
+      })).data;
+      const bob = (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: bobJar })).data;
+      const carol = (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
+        jar: carolJar,
+      })).data;
+
+      const created = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: aliceJar,
+        body: { name: "DM Shared Class" },
+      });
+      assert.equal(created.status, 201);
+      const dmClassId = created.data.id;
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+            jar: bobJar,
+            body: { invite_code: created.data.invite_code },
+          })
+        ).status,
+        200
+      );
+
+      const aliceContacts = await apiRequest(srv.baseUrl, "GET", "/api/dm/conversations", {
+        jar: aliceJar,
+      });
+      assert.equal(aliceContacts.status, 200);
+      assert.equal(aliceContacts.data.conversations.length, 1);
+      assert.equal(aliceContacts.data.conversations[0].user_id, bob.id);
+      assert.equal(aliceContacts.data.conversations[0].last_message, null);
+      assert.equal(aliceContacts.data.unread_count, 0);
+
+      const selfMessage = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/dm/${alice.id}/messages`,
+        { jar: aliceJar, body: { body: "note to self" } }
+      );
+      assert.equal(selfMessage.status, 400);
+      assert.equal(selfMessage.data.code, "SELF_MESSAGE");
+
+      const strangerMessage = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/dm/${bob.id}/messages`,
+        { jar: carolJar, body: { body: "hi stranger" } }
+      );
+      assert.equal(strangerMessage.status, 403);
+      assert.equal(strangerMessage.data.code, "DM_FORBIDDEN");
+
+      const strangerRead = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/dm/${alice.id}/messages`,
+        { jar: carolJar }
+      );
+      assert.equal(strangerRead.status, 403);
+      assert.equal(strangerRead.data.code, "DM_FORBIDDEN");
+
+      const missingPeer = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        "/api/dm/usr_does_not_exist/messages",
+        { jar: aliceJar, body: { body: "hello?" } }
+      );
+      assert.equal(missingPeer.status, 404);
+      assert.equal(missingPeer.data.code, "PEER_NOT_FOUND");
+
+      const tooLong = await apiRequest(srv.baseUrl, "POST", `/api/dm/${bob.id}/messages`, {
+        jar: aliceJar,
+        body: { body: "x".repeat(2001) },
+      });
+      assert.equal(tooLong.status, 400);
+      assert.equal(tooLong.data.code, "INVALID_MESSAGE");
+
+      const unknownField = await apiRequest(srv.baseUrl, "POST", `/api/dm/${bob.id}/messages`, {
+        jar: aliceJar,
+        body: { body: "hello", role: "admin" },
+      });
+      assert.equal(unknownField.status, 400);
+      assert.equal(unknownField.data.code, "UNKNOWN_FIELD");
+
+      const firstMessage = await apiRequest(srv.baseUrl, "POST", `/api/dm/${bob.id}/messages`, {
+        jar: aliceJar,
+        body: { body: "Привет, Боб <b>безопасно</b>" },
+      });
+      assert.equal(firstMessage.status, 201);
+      assert.equal(firstMessage.data.sender_id, alice.id);
+      assert.equal(firstMessage.data.recipient_id, bob.id);
+      assert.equal(firstMessage.data.body, "Привет, Боб <b>безопасно</b>");
+
+      const bobSummary = await apiRequest(srv.baseUrl, "GET", "/api/dm/summary", {
+        jar: bobJar,
+      });
+      assert.equal(bobSummary.status, 200);
+      assert.equal(bobSummary.data.unread_count, 1);
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/dm/summary", { jar: aliceJar })).data
+          .unread_count,
+        0
+      );
+
+      const bobContacts = await apiRequest(srv.baseUrl, "GET", "/api/dm/conversations", {
+        jar: bobJar,
+      });
+      const aliceConversation = bobContacts.data.conversations.find(
+        (conversation: any) => conversation.user_id === alice.id
+      );
+      assert.ok(aliceConversation);
+      assert.equal(aliceConversation.unread_count, 1);
+      assert.equal(aliceConversation.last_message.body, "Привет, Боб <b>безопасно</b>");
+      assert.equal(aliceConversation.last_message.mine, false);
+
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", `/api/dm/${alice.id}/read`, {
+            jar: bobJar,
+            body: {},
+          })
+        ).status,
+        200
+      );
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/dm/summary", { jar: bobJar })).data
+          .unread_count,
+        0
+      );
+
+      for (const text of ["second", "third", "fourth"]) {
+        assert.equal(
+          (
+            await apiRequest(srv.baseUrl, "POST", `/api/dm/${bob.id}/messages`, {
+              jar: aliceJar,
+              body: { body: text },
+            })
+          ).status,
+          201
+        );
+      }
+
+      const bobThread = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/dm/${alice.id}/messages?limit=2`,
+        { jar: bobJar }
+      );
+      assert.equal(bobThread.status, 200);
+      assert.equal(bobThread.data.peer.user_id, alice.id);
+      assert.equal(bobThread.data.messages.length, 2);
+      assert.equal(bobThread.data.has_more, true);
+
+      const older = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/dm/${alice.id}/messages?limit=2&before=${encodeURIComponent(bobThread.data.next_before)}`,
+        { jar: bobJar }
+      );
+      assert.equal(older.status, 200);
+      assert.ok(older.data.messages.length >= 2);
+      assert.ok(
+        older.data.messages.every((message: any) => message.id !== bobThread.data.next_before)
+      );
+
+      const newer = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/dm/${alice.id}/messages?after=${encodeURIComponent(older.data.next_after)}`,
+        { jar: bobJar }
+      );
+      assert.equal(newer.status, 200);
+      assert.ok(newer.data.messages.length >= 1);
+      assert.ok(newer.data.messages.every((message: any) => message.id !== older.data.next_after));
+
+      // Carol cannot read the Alice↔Bob thread even by guessing Bob's id.
+      const carolBobThread = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/dm/${bob.id}/messages`,
+        { jar: carolJar }
+      );
+      assert.equal(carolBobThread.status, 403);
+
+      // The schema itself rejects a self-addressed row.
+      assert.throws(
+        () =>
+          srv.db
+            .prepare(
+              "INSERT INTO direct_messages (id, sender_id, recipient_id, body, created_at) VALUES (?, ?, ?, ?, ?)"
+            )
+            .run("dm_self_check", alice.id, alice.id, "self", new Date().toISOString()),
+        /CHECK constraint failed/i
+      );
+
+      // A member who leaves the class can still read history but cannot be messaged.
+      const roster = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${dmClassId}/members`,
+        { jar: aliceJar }
+      );
+      const bobMembership = roster.data.find((member: any) => member.user_id === bob.id);
+      assert.ok(bobMembership);
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "DELETE",
+            `/api/classrooms/${dmClassId}/members/${bobMembership.id}`,
+            { jar: bobJar }
+          )
+        ).status,
+        200
+      );
+
+      const afterLeaving = await apiRequest(srv.baseUrl, "POST", `/api/dm/${bob.id}/messages`, {
+        jar: aliceJar,
+        body: { body: "still there?" },
+      });
+      assert.equal(afterLeaving.status, 403);
+      assert.equal(afterLeaving.data.code, "DM_FORBIDDEN");
+      const historyAfterLeaving = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/dm/${alice.id}/messages`,
+        { jar: bobJar }
+      );
+      assert.equal(historyAfterLeaving.status, 200);
+      assert.ok(historyAfterLeaving.data.messages.length >= 4);
+    });
+
     await runStep("Old databases upgrade to the latest schema idempotently", async () => {
       const oldDbPath = path.join(tmpDir, "old_schema.sqlite");
       const oldDb = new Database(oldDbPath);
@@ -1683,7 +2039,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 3);
+        assert.equal(version, 4);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -1696,6 +2052,14 @@ async function runAllTests() {
         assert.ok(classroomColumns.includes("max_members"));
         assert.equal(
            (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM messages").get() as { count: number }).count,
+          0
+        );
+        assert.equal(
+          (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM direct_messages").get() as { count: number }).count,
+          0
+        );
+        assert.equal(
+          (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM direct_message_read_state").get() as { count: number }).count,
           0
         );
       } finally {
@@ -1711,7 +2075,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          3
+          4
         );
       } finally {
         await oldSrvAgain.close();

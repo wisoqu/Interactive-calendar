@@ -39,8 +39,8 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     en: "Email delivery (SMTP) is not configured on this server. Please contact the administrator.",
   },
   REGISTRATION_CLOSED: {
-    ru: "Регистрация новых пользователей закрыта. Обратитесь к администратору школы.",
-    en: "Registration of new users is closed. Please contact the school administrator.",
+    ru: "Регистрация новых пользователей закрыта. Обратитесь к администратору сервера.",
+    en: "Registration of new users is closed. Please contact the server administrator.",
   },
   INVALID_INVITE_CODE: {
     ru: "Неверный или отсутствующий код приглашения.",
@@ -71,8 +71,8 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     en: "Request rejected by security policy. Please reload the page and try again.",
   },
   INVALID_NAME: {
-    ru: "Название класса должно содержать от 2 до 100 символов.",
-    en: "Classroom name must be between 2 and 100 characters.",
+    ru: "Название группы должно содержать от 2 до 100 символов.",
+    en: "Group name must be between 2 and 100 characters.",
   },
   DESCRIPTION_TOO_LONG: {
     ru: "Описание превышает допустимую длину.",
@@ -83,44 +83,44 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     en: "Please enter an invite code.",
   },
   CLASSROOM_NOT_FOUND: {
-    ru: "Класс не найден.",
-    en: "Classroom not found.",
+    ru: "Группа не найдена.",
+    en: "Group not found.",
   },
   CLASSROOM_CLOSED: {
-    ru: "Вступление в этот класс по коду приглашения закрыто владельцем.",
-    en: "Joining this classroom via invite code is currently closed by the owner.",
+    ru: "Вступление в эту группу по коду приглашения закрыто владельцем.",
+    en: "Joining this group via invite code is currently closed by the owner.",
   },
   CLASSROOM_FULL: {
-    ru: "Достигнут максимальный лимит участников класса.",
-    en: "This classroom has reached its maximum member capacity.",
+    ru: "Достигнут максимальный лимит участников группы.",
+    en: "This group has reached its maximum member capacity.",
   },
   NOT_A_MEMBER: {
-    ru: "Вы не состоите в этом классе.",
-    en: "You are not a member of this classroom.",
+    ru: "Вы не состоите в этой группе.",
+    en: "You are not a member of this group.",
   },
   FORBIDDEN: {
     ru: "Недостаточно прав для выполнения этого действия.",
     en: "You do not have permission to perform this action.",
   },
   FORBIDDEN_OWNER_ONLY: {
-    ru: "Это действие доступно только владельцу класса.",
-    en: "Only the classroom owner can perform this action.",
+    ru: "Это действие доступно только владельцу группы.",
+    en: "Only the group owner can perform this action.",
   },
   USER_NOT_FOUND: {
     ru: "Пользователь с таким логином не найден.",
     en: "User with this username was not found.",
   },
   ALREADY_MEMBER: {
-    ru: "Этот пользователь уже состоит в классе.",
-    en: "This user is already a member of the classroom.",
+    ru: "Этот пользователь уже состоит в группе.",
+    en: "This user is already a member of the group.",
   },
   MEMBER_NOT_FOUND: {
-    ru: "Участник не найден в этом классе.",
-    en: "Member was not found in this classroom.",
+    ru: "Участник не найден в этой группе.",
+    en: "Member was not found in this group.",
   },
   OWNER_IMMUTABLE: {
-    ru: "Владельца класса нельзя исключить или изменить его роль.",
-    en: "The classroom owner cannot be removed or demoted.",
+    ru: "Владельца группы нельзя исключить или изменить его роль.",
+    en: "The group owner cannot be removed or demoted.",
   },
   INVALID_ROLE: {
     ru: "Некорректная роль участника.",
@@ -171,8 +171,8 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     en: "Could not upload the photo. Use a PNG or JPEG up to 300 KB.",
   },
   CHAT_DISABLED: {
-    ru: "Чат этого класса отключён.",
-    en: "Chat is disabled for this classroom.",
+    ru: "Общий чат этой группы отключён.",
+    en: "Chat is disabled for this group.",
   },
   INVALID_MESSAGE: {
     ru: "Сообщение пустое или слишком длинное.",
@@ -200,8 +200,8 @@ export function getLocalizedApiError(err: unknown, lang: Language, fallback?: st
   if (err instanceof ApiError) {
     if (err.code === "CLASSROOM_FULL" && typeof err.meta?.max_members === "number") {
       return lang === "ru"
-        ? `Достигнут максимальный лимит участников класса (${err.meta.max_members}).`
-        : `This classroom has reached its maximum member capacity (${err.meta.max_members}).`;
+        ? `Достигнут максимальный лимит участников группы (${err.meta.max_members}).`
+        : `This group has reached its maximum member capacity (${err.meta.max_members}).`;
     }
     if (err.code && CODE_MESSAGES[err.code]) {
       return CODE_MESSAGES[err.code][lang];

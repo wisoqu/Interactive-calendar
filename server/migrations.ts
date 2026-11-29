@@ -206,6 +206,45 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    name: "direct_messages",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS direct_messages (
+          id TEXT PRIMARY KEY,
+          sender_id TEXT NOT NULL,
+          recipient_id TEXT NOT NULL,
+          body TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          deleted_at TEXT,
+          deleted_by TEXT,
+          CHECK (sender_id <> recipient_id),
+          FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (recipient_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (deleted_by) REFERENCES users(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS direct_message_read_state (
+          user_id TEXT NOT NULL,
+          peer_id TEXT NOT NULL,
+          last_read_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, peer_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (peer_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_direct_messages_pair_forward
+          ON direct_messages(sender_id, recipient_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_direct_messages_pair_reverse
+          ON direct_messages(recipient_id, sender_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_direct_messages_recipient_created
+          ON direct_messages(recipient_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_direct_message_read_state_peer
+          ON direct_message_read_state(peer_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Установщик «Интерактивный школьный календарь» (Production).
+# Установщик «Рабочее пространство» (Production).
 #
 # Одна команда на чистом Ubuntu/Debian:
 #   bash <(curl -Ls https://raw.githubusercontent.com/wisoqu/Interactive-calendar/main/install.sh)
@@ -383,7 +383,7 @@ ensure_env_key() {
 # ------------------------------------------------------------------------------
 echo
 log_info "================================================================="
-log_info "${BOLD}   Установщик «Интерактивный школьный календарь» (Production)   ${NC}"
+log_info "${BOLD}   Установщик «Рабочее пространство» (Production)   ${NC}"
 log_info "================================================================="
 echo "  Журнал установки: ${INSTALL_LOG_FILE}"
 echo ""
@@ -671,7 +671,7 @@ if [ "$CONFIGURE_ENV" = "Y" ]; then
     done
     SMTP_PASS_VALUE="$smtp_pass"
 
-    default_from="Школьный календарь <${smtp_user}>"
+    default_from="Рабочее пространство <${smtp_user}>"
     smtp_from="$SMTP_FROM_IN"
     if [ -z "$smtp_from" ]; then
       prompt_input "  Отправитель письма [Enter = ${default_from}]: " smtp_from "$default_from"
@@ -686,7 +686,7 @@ if [ "$CONFIGURE_ENV" = "Y" ]; then
     fi
     log_ok "Параметры почты сохранены."
   else
-    SMTP_FROM_VALUE="Школьный календарь <no-reply@example.com>"
+    SMTP_FROM_VALUE="Рабочее пространство <no-reply@example.com>"
     echo "  Почта не настроена — сброс пароля по email будет недоступен."
   fi
 
@@ -1043,7 +1043,7 @@ echo -e "  База данных SQLite: ${BOLD}${INSTALL_DIR}/data/calendar_db.
 echo -e "  Журнал установки:   ${BOLD}${INSTALL_LOG_FILE}${NC}"
 echo ""
 echo "  Первые шаги: откройте адрес выше и зарегистрируйте аккаунт (например, учителя),"
-echo "  затем создайте класс и передайте ученикам 6-символьный код приглашения."
+echo "  затем создайте группу и передайте участникам 6-символьный код приглашения."
 echo ""
 echo "  Полезные команды:"
 echo -e "    • Просмотр логов:   ${YELLOW}cd ${INSTALL_DIR} && ${COMPOSE[*]} logs -f${NC}"

@@ -48,6 +48,7 @@ export interface Translations {
   chat_subtitle: string;
   chat_members: string;
   chat_empty: string;
+  chat_empty_desc: string;
   chat_placeholder: string;
   chat_send: string;
   chat_disabled_title: string;
@@ -61,6 +62,25 @@ export interface Translations {
   chat_you: string;
   chat_error: string;
   chat_open: string;
+  chat_tab_class: string;
+  chat_tab_direct: string;
+  chat_direct_title: string;
+  chat_direct_desc: string;
+  chat_direct_empty_title: string;
+  chat_direct_empty_desc: string;
+  chat_direct_start: string;
+  chat_direct_back: string;
+  chat_direct_you: string;
+  chat_direct_error: string;
+  chat_direct_no_messages: string;
+  chat_contact_hint: string;
+
+  // Avatar cropper
+  crop_title: string;
+  crop_hint: string;
+  crop_zoom: string;
+  crop_reset: string;
+  crop_apply: string;
 
   // AuthPage
   login_title: string;
@@ -172,15 +192,15 @@ export interface Translations {
 
 export const translationDict: Record<Language, Translations> = {
   ru: {
-    app_title: "Школьный календарь",
-    group: "Класс",
-    choose_group: "Выберите класс",
+    app_title: "Рабочее пространство",
+    group: "Группа",
+    choose_group: "Выберите группу",
     overview: "Обзор",
     calendar_app: "Календарь",
     members_roster: "Участники",
     settings_config: "Настройки",
     logout: "Выйти",
-    footer_text: "Интерактивный школьный календарь класса",
+    footer_text: "Совместное планирование в одном пространстве",
     syncing_session: "Загрузка...",
     you: "вы",
     cancel: "Отмена",
@@ -193,9 +213,9 @@ export const translationDict: Record<Language, Translations> = {
     account_desc: "Фото профиля, имя пользователя и пароль.",
     profile_photo: "Фото профиля",
     change_photo: "Изменить фото",
-    avatar_hint: "PNG или JPEG. Фото обрежется до квадрата 256×256.",
+    avatar_hint: "PNG или JPEG до 5 МБ. После выбора кадр можно обрезать.",
     username_label: "Имя пользователя",
-    username_help: "Это имя видят участники классов. Оно должно быть уникальным.",
+    username_help: "Это имя видят участники ваших групп. Оно должно быть уникальным.",
     current_password: "Текущий пароль",
     confirm_new_password: "Повторите новый пароль",
     change_username: "Сохранить имя",
@@ -212,14 +232,15 @@ export const translationDict: Record<Language, Translations> = {
     close: "Закрыть",
 
     // Classroom chat
-    chat_title: "Чат класса",
-    chat_subtitle: "Общий чат участников",
+    chat_title: "Сообщения",
+    chat_subtitle: "Общий чат и личные сообщения",
     chat_members: "Участники",
     chat_empty: "Сообщений пока нет. Начните разговор первым.",
+    chat_empty_desc: "Напишите первое сообщение — его увидят все участники группы.",
     chat_placeholder: "Написать сообщение...",
     chat_send: "Отправить",
     chat_disabled_title: "Чат отключён",
-    chat_disabled_desc: "Владелец или администратор класса отключил общий чат. История сохранится, если чат снова включат.",
+    chat_disabled_desc: "Владелец или администратор группы отключил общий чат. История сохранится, если чат снова включат.",
     chat_enable: "Включить чат",
     chat_disable: "Отключить чат",
     chat_enabled_label: "Чат включён",
@@ -228,10 +249,29 @@ export const translationDict: Record<Language, Translations> = {
     chat_load_earlier: "Загрузить более ранние",
     chat_you: "Вы",
     chat_error: "Не удалось загрузить чат.",
-    chat_open: "Открыть чат класса",
+    chat_open: "Открыть сообщения",
+    chat_tab_class: "Группа",
+    chat_tab_direct: "Личные",
+    chat_direct_title: "Личные сообщения",
+    chat_direct_desc: "Выберите участника группы, чтобы написать лично.",
+    chat_direct_empty_title: "Пока нет личных сообщений",
+    chat_direct_empty_desc: "Начните диалог с участником вашей группы.",
+    chat_direct_start: "Написать",
+    chat_direct_back: "К списку чатов",
+    chat_direct_you: "Вы",
+    chat_direct_error: "Не удалось загрузить личные сообщения.",
+    chat_direct_no_messages: "Личных сообщений пока нет. Напишите первым.",
+    chat_contact_hint: "Нажмите на участника, чтобы написать лично.",
+
+    // Avatar cropper
+    crop_title: "Фото профиля",
+    crop_hint: "Перетащите фото, чтобы выбрать кадр, и настройте масштаб.",
+    crop_zoom: "Масштаб",
+    crop_reset: "Сбросить",
+    crop_apply: "Применить",
 
     // AuthPage
-    login_title: "Войдите в аккаунт для работы с расписанием класса",
+    login_title: "Войдите, чтобы открыть календарь и сообщения команды",
     register_title: "Регистрация нового пользователя",
     forgot_title: "Восстановление пароля по электронной почте",
     confirm_title: "Введите код из письма и задайте новый пароль",
@@ -248,9 +288,9 @@ export const translationDict: Record<Language, Translations> = {
     dont_have_account: "Нет аккаунта?",
     sign_up: "Зарегистрироваться",
     registration_closed_notice: "Регистрация новых пользователей закрыта.",
-    registration_closed_help: "Попросите администратора школы создать аккаунт или включить регистрацию на сервере.",
+    registration_closed_help: "Попросите администратора сервера создать аккаунт или включить регистрацию.",
     invite_code: "Код приглашения",
-    invite_code_help: "Общий код выдаёт администратор школы.",
+    invite_code_help: "Общий код выдаёт администратор сервера.",
     already_registered: "Уже есть аккаунт?",
     creating_account: "Регистрация...",
     note_recovery: "Укажите адрес электронной почты, привязанный к вашему аккаунту. Мы отправим на него одноразовый 6-значный код подтверждения.",
@@ -266,22 +306,22 @@ export const translationDict: Record<Language, Translations> = {
     confirm_reset: "Сменить пароль",
 
     // HomePage
-    welcome_title: "Учебные классы и школьные группы",
-    welcome_desc: "Планируйте контрольные работы, классные часы, олимпиады, собрания и экскурсии в едином календаре класса. Приглашайте учеников по коду и распределяйте права доступа.",
-    registered_classrooms: "Мои классы и группы",
-    no_classrooms: "Вы пока не состоите ни в одном классе",
-    no_classrooms_desc: "Присоединитесь к существующему классу по коду приглашения или создайте новую учебную группу.",
+    welcome_title: "Общие календари и рабочие группы",
+    welcome_desc: "Собирайте встречи, сроки и события в общем календаре, обсуждайте детали в чате и приглашайте участников по коду.",
+    registered_classrooms: "Мои группы",
+    no_classrooms: "Вы пока не состоите ни в одной группе",
+    no_classrooms_desc: "Присоединитесь к существующей группе по коду приглашения или создайте новую.",
     code: "Код",
     no_desc: "Описание не указано.",
     owner: "Владелец",
     open: "Открыть",
     join_by_code: "Вступить по коду",
     enroll_btn: "Присоединиться",
-    create_classroom: "Новый класс",
-    classroom_name: "Название класса или группы *",
+    create_classroom: "Новая группа",
+    classroom_name: "Название группы *",
     classroom_desc_label: "Описание (необязательно)",
-    classroom_desc_placeholder: "Например: 10 «А» класс, расписание контрольных и мероприятий",
-    establish_btn: "Создать класс",
+    classroom_desc_placeholder: "Например: Проектная команда — встречи и сроки",
+    establish_btn: "Создать группу",
 
     // CalendarPage
     classroom_events: "Календарь событий",
@@ -290,7 +330,7 @@ export const translationDict: Record<Language, Translations> = {
     edit_event_title: "Редактирование события",
     create_event_title: "Новое событие",
     event_title_label: "Название события *",
-    event_title_placeholder: "Например: Контрольная работа по алгебре",
+    event_title_placeholder: "Например: Планирование спринта",
     event_desc_label: "Описание и детали",
     event_desc_placeholder: "Кабинет, список тем для подготовки, комментарии...",
     starts_at: "Начало *",
@@ -299,54 +339,54 @@ export const translationDict: Record<Language, Translations> = {
     save_changes: "Сохранить изменения",
     querying: "Загрузка расписания...",
     event_logs_empty: "Событий пока нет",
-    no_events_desc: "В этом классе еще не запланировано ни одного мероприятия.",
+    no_events_desc: "В этой группе еще не запланировано ни одного события.",
     by: "Добавил",
     edit_event_tooltip: "Редактировать событие",
     delete_event_tooltip: "Удалить событие",
 
     // MembersPage
-    members_roster_title: "Участники класса",
-    manage_roles_desc: "Состав учебной группы и роли:",
+    members_roster_title: "Участники группы",
+    manage_roles_desc: "Состав группы и роли:",
     enrolled_participants: "Список участников",
     loading_roster: "Загрузка списка участников...",
     force_add: "Добавить по логину",
     roster_admin_title: "Управление составом",
     existing_username: "Логин зарегистрированного пользователя *",
     enter_username_placeholder: "Введите имя пользователя",
-    assigned_role: "Роль в классе",
+    assigned_role: "Роль в группе",
     member_role: "Участник",
     admin_role: "Администратор",
-    instruct_enrollment: "Добавить в класс",
+    instruct_enrollment: "Добавить в группу",
     roster_control_policies: "Правила разграничения прав",
-    policy_one: "Назначать и снимать администраторов может только владелец класса.",
+    policy_one: "Назначать и снимать администраторов может только владелец группы.",
     policy_two: "Администраторы управляют событиями и могут исключать обычных участников.",
-    policy_three: "Владелец не может покинуть собственный класс — при необходимости класс удаляется в настройках.",
+    policy_three: "Владелец не может покинуть собственную группу — при необходимости группа удаляется в настройках.",
 
     // SettingsPage
-    no_classroom_selected: "Класс не выбран",
-    pick_classroom_desc: "Выберите учебную группу в верхнем меню или на вкладке «Обзор».",
+    no_classroom_selected: "Группа не выбрана",
+    pick_classroom_desc: "Выберите группу в верхнем меню или на вкладке «Обзор».",
     settings_restricted: "Доступ ограничен",
-    only_owner_restricted: "Изменять настройки класса и управлять его удалением может только владелец группы ({owner}).",
-    settings_desc: "Основные параметры учебной группы, код приглашения и правила вступления.",
+    only_owner_restricted: "Изменять настройки группы и удалять её может только владелец ({owner}).",
+    settings_desc: "Основные параметры группы, код приглашения и правила вступления.",
     group_configs: "Основные параметры",
     save_configs: "Сохранить настройки",
     active_share_code: "Код приглашения",
-    distribute_desc: "Сообщите этот код ученикам класса",
+    distribute_desc: "Сообщите этот код участникам группы",
     entering_code_desc: "По этому коду зарегистрированные пользователи могут вступить в группу с ролью «Участник».",
-    danger_zone: "Удаление класса",
-    danger_desc: "При удалении класса все его события и список участников удаляются безвозвратно.",
-    terminate_btn: "Удалить класс"
+    danger_zone: "Удаление группы",
+    danger_desc: "При удалении группы все её события и список участников удаляются безвозвратно.",
+    terminate_btn: "Удалить группу"
   },
   en: {
-    app_title: "School Calendar",
-    group: "Class",
-    choose_group: "Select class",
+    app_title: "Workspace",
+    group: "Group",
+    choose_group: "Select group",
     overview: "Overview",
     calendar_app: "Calendar",
     members_roster: "Members",
     settings_config: "Settings",
     logout: "Log out",
-    footer_text: "Interactive School Classroom Calendar",
+    footer_text: "Collaborative planning in one workspace",
     syncing_session: "Loading...",
     you: "you",
     cancel: "Cancel",
@@ -359,9 +399,9 @@ export const translationDict: Record<Language, Translations> = {
     account_desc: "Profile photo, username, and password.",
     profile_photo: "Profile photo",
     change_photo: "Change photo",
-    avatar_hint: "PNG or JPEG. The image will be cropped to a 256×256 square.",
+    avatar_hint: "PNG or JPEG up to 5 MB. Crop the frame after choosing a photo.",
     username_label: "Username",
-    username_help: "This is the name other classroom members see. It must be unique.",
+    username_help: "This is the name other members of your groups see. It must be unique.",
     current_password: "Current password",
     confirm_new_password: "Repeat new password",
     change_username: "Save username",
@@ -378,14 +418,15 @@ export const translationDict: Record<Language, Translations> = {
     close: "Close",
 
     // Classroom chat
-    chat_title: "Class chat",
-    chat_subtitle: "Members-only group chat",
+    chat_title: "Messages",
+    chat_subtitle: "Group chat and direct messages",
     chat_members: "Members",
     chat_empty: "No messages yet. Start the conversation.",
+    chat_empty_desc: "Write the first message — everyone in the group will see it.",
     chat_placeholder: "Write a message...",
     chat_send: "Send",
     chat_disabled_title: "Chat is disabled",
-    chat_disabled_desc: "The classroom owner or an admin disabled the group chat. History is kept if chat is enabled again.",
+    chat_disabled_desc: "The group owner or an admin disabled the group chat. History is kept if chat is enabled again.",
     chat_enable: "Enable chat",
     chat_disable: "Disable chat",
     chat_enabled_label: "Chat enabled",
@@ -394,10 +435,29 @@ export const translationDict: Record<Language, Translations> = {
     chat_load_earlier: "Load earlier messages",
     chat_you: "You",
     chat_error: "Could not load the chat.",
-    chat_open: "Open class chat",
+    chat_open: "Open messages",
+    chat_tab_class: "Group",
+    chat_tab_direct: "Direct",
+    chat_direct_title: "Direct messages",
+    chat_direct_desc: "Pick a group member to start a private conversation.",
+    chat_direct_empty_title: "No direct messages yet",
+    chat_direct_empty_desc: "Start a conversation with someone from your class.",
+    chat_direct_start: "Message",
+    chat_direct_back: "Back to conversations",
+    chat_direct_you: "You",
+    chat_direct_error: "Could not load direct messages.",
+    chat_direct_no_messages: "No direct messages yet. Say hello first.",
+    chat_contact_hint: "Tap a member to send a direct message.",
+
+    // Avatar cropper
+    crop_title: "Profile photo",
+    crop_hint: "Drag the photo to choose the frame, then adjust the zoom.",
+    crop_zoom: "Zoom",
+    crop_reset: "Reset",
+    crop_apply: "Apply",
 
     // AuthPage
-    login_title: "Sign in to view your classroom schedule and events",
+    login_title: "Sign in to open your calendar and team messages",
     register_title: "Create a new account",
     forgot_title: "Reset your password via email",
     confirm_title: "Enter the verification code and choose a new password",
@@ -414,9 +474,9 @@ export const translationDict: Record<Language, Translations> = {
     dont_have_account: "No account yet?",
     sign_up: "Create account",
     registration_closed_notice: "Registration of new users is closed.",
-    registration_closed_help: "Ask the school administrator to create an account or enable registration on the server.",
+    registration_closed_help: "Ask the server administrator to create an account or enable registration.",
     invite_code: "Invitation code",
-    invite_code_help: "The shared code is issued by the school administrator.",
+    invite_code_help: "The shared code is issued by the server administrator.",
     already_registered: "Already have an account?",
     creating_account: "Creating account...",
     note_recovery: "Enter the email address linked to your account. We will send a one-time 6-digit verification code.",
@@ -432,22 +492,22 @@ export const translationDict: Record<Language, Translations> = {
     confirm_reset: "Update password",
 
     // HomePage
-    welcome_title: "Classrooms & School Groups",
-    welcome_desc: "Organize exams, homerooms, competitions, parent meetings, and field trips in one shared classroom calendar. Invite students with a 6-character code and manage roles.",
-    registered_classrooms: "My Classrooms",
-    no_classrooms: "No classrooms yet",
-    no_classrooms_desc: "Join an existing classroom with an invite code or create a new group.",
+    welcome_title: "Shared Calendars & Working Groups",
+    welcome_desc: "Keep meetings, deadlines, and events in one shared calendar, discuss details in chat, and invite people with a code.",
+    registered_classrooms: "My Groups",
+    no_classrooms: "No groups yet",
+    no_classrooms_desc: "Join an existing group with an invite code or create a new one.",
     code: "Code",
     no_desc: "No description provided.",
     owner: "Owner",
     open: "Open",
     join_by_code: "Join by code",
-    enroll_btn: "Join classroom",
-    create_classroom: "New classroom",
-    classroom_name: "Classroom or group name *",
+    enroll_btn: "Join group",
+    create_classroom: "New group",
+    classroom_name: "Group name *",
     classroom_desc_label: "Description (optional)",
-    classroom_desc_placeholder: "e.g. Grade 10A — tests, school events, and deadlines",
-    establish_btn: "Create classroom",
+    classroom_desc_placeholder: "e.g. Product team — meetings and deadlines",
+    establish_btn: "Create group",
 
     // CalendarPage
     classroom_events: "Event Calendar",
@@ -456,7 +516,7 @@ export const translationDict: Record<Language, Translations> = {
     edit_event_title: "Edit event",
     create_event_title: "New event",
     event_title_label: "Event title *",
-    event_title_placeholder: "e.g. Algebra Chapter Test",
+    event_title_placeholder: "e.g. Sprint planning",
     event_desc_label: "Description & notes",
     event_desc_placeholder: "Room number, preparation topics, notes...",
     starts_at: "Starts at *",
@@ -465,13 +525,13 @@ export const translationDict: Record<Language, Translations> = {
     save_changes: "Save changes",
     querying: "Loading schedule...",
     event_logs_empty: "No events scheduled",
-    no_events_desc: "There are no scheduled events in this classroom yet.",
+    no_events_desc: "There are no scheduled events in this group yet.",
     by: "Added by",
     edit_event_tooltip: "Edit event",
     delete_event_tooltip: "Delete event",
 
     // MembersPage
-    members_roster_title: "Classroom Members",
+    members_roster_title: "Group Members",
     manage_roles_desc: "Participants and roles for",
     enrolled_participants: "Member list",
     loading_roster: "Loading members...",
@@ -479,29 +539,29 @@ export const translationDict: Record<Language, Translations> = {
     roster_admin_title: "Manage members",
     existing_username: "Registered username *",
     enter_username_placeholder: "Enter username",
-    assigned_role: "Role",
+    assigned_role: "Role in group",
     member_role: "Member",
     admin_role: "Admin",
-    instruct_enrollment: "Add to classroom",
+    instruct_enrollment: "Add to group",
     roster_control_policies: "Access rules",
-    policy_one: "Only the classroom Owner can promote or demote Admins.",
+    policy_one: "Only the group Owner can promote or demote Admins.",
     policy_two: "Admins can manage events and remove regular members.",
-    policy_three: "The Owner cannot leave their own classroom; delete the classroom in Settings if needed.",
+    policy_three: "The Owner cannot leave their own group; delete the group in Settings if needed.",
 
     // SettingsPage
-    no_classroom_selected: "No classroom selected",
-    pick_classroom_desc: "Select a classroom from the top switcher or Overview tab.",
+    no_classroom_selected: "No group selected",
+    pick_classroom_desc: "Select a group from the top switcher or Overview tab.",
     settings_restricted: "Owner access only",
-    only_owner_restricted: "Only the classroom Owner ({owner}) can modify classroom settings or delete the group.",
+    only_owner_restricted: "Only the group Owner ({owner}) can modify settings or delete the group.",
     settings_desc: "Configure group details, invite code access, and member limits.",
     group_configs: "General settings",
     save_configs: "Save settings",
     active_share_code: "Invite code",
-    distribute_desc: "Share this code with students",
+    distribute_desc: "Share this code with group members",
     entering_code_desc: "Registered users can enter this code on the Overview page to join as a Member.",
-    danger_zone: "Delete classroom",
-    danger_desc: "Deleting a classroom permanently removes all of its events and member records.",
-    terminate_btn: "Delete classroom"
+    danger_zone: "Delete group",
+    danger_desc: "Deleting a group permanently removes all of its events and member records.",
+    terminate_btn: "Delete group"
   }
 };
 
