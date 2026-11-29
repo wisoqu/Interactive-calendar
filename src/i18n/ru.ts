@@ -274,4 +274,11 @@ export const ru: Translations = {
   conflict_warning: "Пересечение по времени с событием «{title}» ({start} – {end})",
   member_limit_short: "Лимит",
   people_short: "чел.",
+  event_color_label: "Цвет события",
+  color_zinc: "Графит",
+  color_blue: "Синий",
+  color_emerald: "Зелёный",
+  color_amber: "Янтарный",
+  color_rose: "Розовый",
+  color_violet: "Фиолетовый",
 };

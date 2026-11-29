@@ -175,10 +175,10 @@ After any upgrade, verify both liveness and the applied schema version:
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health/db
-# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":5}
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":6}
 ```
 
-A `schema_version` below 5 means the old image is still running; rebuild with
+A `schema_version` below 6 means the old image is still running; rebuild with
 `docker compose up -d --build`. See [UPDATING.md](UPDATING.md) for migrations and rollback.
 
 ## 5. Manual Docker Deployment (without `install.sh`)

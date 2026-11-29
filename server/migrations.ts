@@ -280,6 +280,16 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 6,
+    name: "event_colors",
+    up: (db) => {
+      const columns = db.prepare("PRAGMA table_info(events)").all() as Array<{ name: string }>;
+      if (!columns.some((column) => column.name === "color")) {
+        db.exec("ALTER TABLE events ADD COLUMN color TEXT NOT NULL DEFAULT 'zinc'");
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

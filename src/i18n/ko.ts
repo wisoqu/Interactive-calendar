@@ -274,4 +274,11 @@ export const ko: Translations = {
   conflict_warning: "'{title}' 일정과 시간이 겹칩니다({start} – {end}).",
   member_limit_short: "한도",
   people_short: "명",
+  event_color_label: "이벤트 색상",
+  color_zinc: "그래파이트",
+  color_blue: "파랑",
+  color_emerald: "초록",
+  color_amber: "호박색",
+  color_rose: "장미색",
+  color_violet: "보라",
 };

@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { CalendarEvent } from "../../types.ts";
+import type { CalendarEvent, EventColor } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
 import {
@@ -19,6 +19,7 @@ import {
   getMonthName,
 } from "../../utils/calendarDate.ts";
 import { AnalogClockPicker } from "./AnalogClockPicker.tsx";
+import { EVENT_COLOR_OPTIONS } from "../../utils/eventColors.ts";
 
 interface EventEditorModalProps {
   open: boolean;
@@ -27,6 +28,7 @@ interface EventEditorModalProps {
   initialDesc: string;
   initialStartsAt: string;
   initialEndsAt: string;
+  initialColor: EventColor;
   existingEvents: CalendarEvent[];
   lang: Language;
   t: Translations;
@@ -36,6 +38,7 @@ interface EventEditorModalProps {
     description: string;
     startsAtIso: string;
     endsAtIso: string;
+    color: EventColor;
   }) => Promise<void>;
   onDelete?: (eventId: string) => void;
 }
@@ -86,6 +89,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   initialDesc,
   initialStartsAt,
   initialEndsAt,
+  initialColor,
   existingEvents,
   lang,
   t,
@@ -97,6 +101,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   const [desc, setDesc] = useState(initialDesc);
   const [startsAt, setStartsAt] = useState(initialStartsAt);
   const [endsAt, setEndsAt] = useState(initialEndsAt);
+  const [color, setColor] = useState<EventColor>(initialColor);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -112,13 +117,14 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     setDesc(initialDesc);
     setStartsAt(initialStartsAt);
     setEndsAt(initialEndsAt);
+    setColor(initialColor);
     setFormError(null);
     setSubmitting(false);
     setDateTarget(null);
     setClockTarget(null);
     const base = initialStartsAt ? new Date(initialStartsAt) : new Date();
     setPickerMonth(Number.isNaN(base.getTime()) ? new Date() : base);
-  }, [open, editingEventId, initialTitle, initialDesc, initialStartsAt, initialEndsAt]);
+  }, [open, editingEventId, initialTitle, initialDesc, initialStartsAt, initialEndsAt, initialColor]);
 
   useEffect(() => {
     if (!open) return;
@@ -280,6 +286,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
         description: desc.trim(),
         startsAtIso: s.toISOString(),
         endsAtIso: ex.toISOString(),
+        color,
       });
     } catch (err: any) {
       setFormError(err?.message || t.error_generic);
@@ -427,6 +434,40 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
               onChange={(e) => setDesc(e.target.value)}
               className="block w-full rounded-xl border border-zinc-200/90 bg-white/80 px-3 py-2 text-sm font-medium text-zinc-900 shadow-sm outline-none transition placeholder-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
             />
+          </div>
+
+          <div>
+            <span className="mb-1.5 block text-xs font-bold text-zinc-700 dark:text-zinc-300">
+              {t.event_color_label}
+            </span>
+            <div
+              className="flex flex-wrap gap-1.5"
+              role="group"
+              aria-label={t.event_color_label}
+            >
+              {EVENT_COLOR_OPTIONS.map((option) => {
+                const selected = option.value === color;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    id={`event-color-${option.value}`}
+                    aria-pressed={selected}
+                    aria-label={t[option.labelKey]}
+                    title={t[option.labelKey]}
+                    onClick={() => setColor(option.value)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border py-1 ps-1 pe-2.5 text-[10px] font-bold transition ${
+                      selected
+                        ? "border-zinc-900 bg-zinc-900 text-white shadow-sm dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                        : "border-zinc-200 bg-white/80 text-zinc-600 hover:border-zinc-400 hover:text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    <span className={`h-4 w-4 rounded-full ${option.swatch}`} />
+                    {t[option.labelKey]}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -30,6 +30,15 @@ export const MAX_EVENT_DESC_LENGTH = 4000;
 export const MAX_MEMBERS_CAP = 1000;
 export const MAX_CHAT_MESSAGE_LENGTH = 2000;
 
+export const EVENT_COLORS = ["zinc", "blue", "emerald", "amber", "rose", "violet"] as const;
+type EventColor = (typeof EVENT_COLORS)[number];
+const EVENT_COLOR_SET = new Set<string>(EVENT_COLORS);
+
+function normalizeEventColor(value: unknown): EventColor | null {
+  if (value === undefined || value === null || value === "") return "zinc";
+  return typeof value === "string" && EVENT_COLOR_SET.has(value) ? (value as EventColor) : null;
+}
+
 function parseBooleanFlag(value: unknown, fallback: number): number {
   if (value === true || value === 1 || value === "1" || value === "true") {
     return 1;
@@ -64,6 +73,7 @@ function formatEventResponse(e: EventRecord & { creator_username: string }) {
     description: e.description || undefined,
     starts_at: e.starts_at,
     ends_at: e.ends_at,
+    color: e.color || "zinc",
     created_at: e.created_at,
     updated_at: e.updated_at,
   };
@@ -1080,9 +1090,18 @@ export function createClassroomRouter({
     ),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
-      if (!rejectUnknownFields(req, res, ["title", "description", "starts_at", "ends_at"])) return;
+      if (!rejectUnknownFields(req, res, ["title", "description", "starts_at", "ends_at", "color"]))
+        return;
       const classroomId = req.classroom!.id;
-      const { title, description, starts_at, ends_at } = req.body || {};
+      const { title, description, starts_at, ends_at, color } = req.body || {};
+      const eventColor = normalizeEventColor(color);
+      if (!eventColor) {
+        res.status(400).json({
+          code: "INVALID_EVENT_COLOR",
+          detail: `Недопустимый цвет события. Допустимые значения: ${EVENT_COLORS.join(", ")}.`,
+        });
+        return;
+      }
 
       const cleanTitle = typeof title === "string" ? title.trim() : "";
       if (
@@ -1132,8 +1151,8 @@ export function createClassroomRouter({
       const nowIso = new Date().toISOString();
 
       db.prepare(
-        `INSERT INTO events (id, classroom_id, creator_id, title, description, starts_at, ends_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO events (id, classroom_id, creator_id, title, description, starts_at, ends_at, color, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         eventId,
         classroomId,
@@ -1142,6 +1161,7 @@ export function createClassroomRouter({
         cleanDesc,
         utcStarts,
         utcEnds,
+        eventColor,
         nowIso,
         nowIso
       );
@@ -1155,6 +1175,7 @@ export function createClassroomRouter({
         description: cleanDesc || undefined,
         starts_at: utcStarts,
         ends_at: utcEnds,
+        color: eventColor,
         created_at: nowIso,
         updated_at: nowIso,
       });
@@ -1201,10 +1222,11 @@ export function createClassroomRouter({
     ),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
-      if (!rejectUnknownFields(req, res, ["title", "description", "starts_at", "ends_at"])) return;
+      if (!rejectUnknownFields(req, res, ["title", "description", "starts_at", "ends_at", "color"]))
+        return;
       const classroomId = req.classroom!.id;
       const { event_id } = req.params;
-      const { title, description, starts_at, ends_at } = req.body || {};
+      const { title, description, starts_at, ends_at, color } = req.body || {};
 
       const event = db
         .prepare("SELECT * FROM events WHERE id = ? AND classroom_id = ?")
@@ -1216,6 +1238,19 @@ export function createClassroomRouter({
           detail: "Событие не найдено.",
         });
         return;
+      }
+
+      let nextColor = event.color || "zinc";
+      if (color !== undefined) {
+        const parsedColor = normalizeEventColor(color);
+        if (!parsedColor) {
+          res.status(400).json({
+            code: "INVALID_EVENT_COLOR",
+            detail: `Недопустимый цвет события. Допустимые значения: ${EVENT_COLORS.join(", ")}.`,
+          });
+          return;
+        }
+        nextColor = parsedColor;
       }
 
       let nextTitle = event.title;
@@ -1271,8 +1306,8 @@ export function createClassroomRouter({
       const nowIso = new Date().toISOString();
 
       db.prepare(
-        "UPDATE events SET title = ?, description = ?, starts_at = ?, ends_at = ?, updated_at = ? WHERE id = ?"
-      ).run(nextTitle, nextDesc, utcStarts, utcEnds, nowIso, event.id);
+        "UPDATE events SET title = ?, description = ?, starts_at = ?, ends_at = ?, color = ?, updated_at = ? WHERE id = ?"
+      ).run(nextTitle, nextDesc, utcStarts, utcEnds, nextColor, nowIso, event.id);
 
       const creator = db
         .prepare("SELECT username FROM users WHERE id = ?")
@@ -1287,6 +1322,7 @@ export function createClassroomRouter({
         description: nextDesc || undefined,
         starts_at: utcStarts,
         ends_at: utcEnds,
+        color: nextColor,
         created_at: event.created_at,
         updated_at: nowIso,
       });

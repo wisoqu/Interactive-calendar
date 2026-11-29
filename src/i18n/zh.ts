@@ -274,4 +274,11 @@ export const zh: Translations = {
   conflict_warning: "与活动“{title}”时间重叠（{start} – {end}）。",
   member_limit_short: "上限",
   people_short: "人",
+  event_color_label: "事件颜色",
+  color_zinc: "石墨灰",
+  color_blue: "蓝色",
+  color_emerald: "绿色",
+  color_amber: "琥珀色",
+  color_rose: "玫瑰色",
+  color_violet: "紫色",
 };

@@ -9,6 +9,7 @@ import {
   isTodayDate,
 } from "../../utils/calendarDate.ts";
 import { localeFor } from "../../i18n/languages.ts";
+import { eventColorOption } from "../../utils/eventColors.ts";
 
 interface WeekGridViewProps {
   weekDays: Date[];
@@ -86,6 +87,7 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                     }`}
                   >
                     {slotEvents.map((ev) => {
+                      const colorStyle = eventColorOption(ev.color);
                       const startsOnDay = isSameLocalDay(new Date(ev.starts_at), day);
                       const endsOnDay = isSameLocalDay(new Date(ev.ends_at), day);
                       const timeRange = startsOnDay
@@ -118,7 +120,8 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                             e.stopPropagation();
                             onSelectEvent(ev);
                           }}
-                          className="w-full text-left border border-zinc-900 dark:border-zinc-600 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 p-1 text-[11px] font-semibold cursor-pointer"
+                          className={`w-full cursor-pointer rounded-sm border-y border-r border-l-[3px] border-zinc-300 p-1 text-left text-[11px] font-semibold text-zinc-900 transition hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
+                          style={{ borderLeftColor: colorStyle.hex }}
                           title={`${ev.title} (${timeRange})`}
                         >
                           <div className="truncate">{ev.title}</div>
