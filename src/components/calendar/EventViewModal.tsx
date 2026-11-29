@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 import { Clock, X } from "lucide-react";
 import type { CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
+import { localeFor } from "../../i18n/languages.ts";
 
 interface EventViewModalProps {
   event: CalendarEvent | null;
@@ -24,7 +25,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
 
   if (!event) return null;
 
-  const locale = lang === "ru" ? "ru-RU" : "en-US";
+  const locale = localeFor(lang);
 
   return (
     <div
@@ -42,7 +43,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
           type="button"
           onClick={onClose}
           className="absolute right-4 top-4 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-zinc-100"
-          aria-label="Close"
+          aria-label={t.close}
         >
           <X className="h-5 w-5" />
         </button>
@@ -79,7 +80,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
         </div>
 
         <p className="text-sm text-zinc-700 dark:text-zinc-300 whitespace-pre-wrap leading-relaxed">
-          {event.description || (lang === "ru" ? "Описание отсутствует." : "No description provided.")}
+          {event.description || t.no_description}
         </p>
 
         <div className="flex justify-end pt-2">
@@ -88,7 +89,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({ event, lang, t, 
             onClick={onClose}
             className="cursor-pointer rounded-2xl bg-zinc-900 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
-            {lang === "ru" ? "Закрыть" : "Close"}
+            {t.close}
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { apiClient } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
+import { LanguagePickerButton } from "../components/LanguagePicker.tsx";
 import {
   AlertTriangle,
   Calendar,
@@ -21,7 +22,7 @@ type AuthTab = "login" | "register" | "forgot" | "confirm_reset";
 
 export const AuthPage: React.FC = () => {
   const { refreshUser } = useAuth();
-  const { lang, setLang, theme, setTheme, t } = useThemeLanguage();
+  const { lang, theme, setTheme, t } = useThemeLanguage();
   const [tab, setTab] = useState<AuthTab>("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -94,7 +95,7 @@ export const AuthPage: React.FC = () => {
         getLocalizedApiError(
           err,
           lang,
-          lang === "ru" ? "Неверное имя пользователя или пароль." : "Invalid username or password."
+          t.error_generic
         )
       );
     } finally {
@@ -115,11 +116,7 @@ export const AuthPage: React.FC = () => {
         email || undefined,
         registration.requires_invite ? inviteCode.trim() : undefined
       );
-      setMessage(
-        lang === "ru"
-          ? "Аккаунт создан. Теперь вы можете войти."
-          : "Account created successfully. You can now sign in."
-      );
+      setMessage(t.account_created);
       setShowPassword(false);
       setTab("login");
       setPassword("");
@@ -129,7 +126,7 @@ export const AuthPage: React.FC = () => {
         getLocalizedApiError(
           err,
           lang,
-          lang === "ru" ? "Не удалось создать аккаунт." : "Failed to create account."
+          t.error_generic
         )
       );
     } finally {
@@ -145,11 +142,7 @@ export const AuthPage: React.FC = () => {
 
     try {
       await apiClient.requestPasswordReset(email, lang);
-      setMessage(
-        lang === "ru"
-          ? "Если указанный адрес зарегистрирован, мы отправили на него 6-значный код подтверждения. Проверьте входящие и папку «Спам»."
-          : "If this address is registered, a 6-digit verification code has been sent to your email. Please check your inbox and spam folder."
-      );
+      setMessage(t.reset_code_sent);
       setShowPassword(false);
       setTab("confirm_reset");
     } catch (err) {
@@ -157,9 +150,7 @@ export const AuthPage: React.FC = () => {
         getLocalizedApiError(
           err,
           lang,
-          lang === "ru"
-            ? "Не удалось отправить запрос на сброс пароля."
-            : "Failed to request password reset."
+          t.error_generic
         )
       );
     } finally {
@@ -175,11 +166,7 @@ export const AuthPage: React.FC = () => {
 
     try {
       await apiClient.confirmPasswordReset(email, code, newPassword);
-      setMessage(
-        lang === "ru"
-          ? "Пароль успешно изменен. Войдите с новым паролем."
-          : "Password updated successfully. Please sign in with your new password."
-      );
+      setMessage(t.password_updated);
       setShowPassword(false);
       setTab("login");
       setUsername("");
@@ -192,9 +179,7 @@ export const AuthPage: React.FC = () => {
         getLocalizedApiError(
           err,
           lang,
-          lang === "ru"
-            ? "Не удалось подтвердить код восстановления."
-            : "Failed to confirm verification code."
+          t.error_generic
         )
       );
     } finally {
@@ -220,14 +205,10 @@ export const AuthPage: React.FC = () => {
           {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
         </button>
 
-        <button
+        <LanguagePickerButton
           id="auth-lang-toggle-btn"
-          type="button"
-          onClick={() => setLang(lang === "ru" ? "en" : "ru")}
-          className="inline-flex h-9 items-center justify-center rounded-full border border-zinc-200 bg-white/80 px-3 text-xs font-bold text-zinc-900 shadow-sm backdrop-blur transition-colors hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-        >
-          {lang === "ru" ? "EN" : "RU"}
-        </button>
+          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-white/80 px-3 text-xs font-bold text-zinc-900 shadow-sm backdrop-blur transition-colors hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+        />
       </div>
 
       <div
@@ -331,7 +312,7 @@ export const AuthPage: React.FC = () => {
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     className="absolute inset-y-0 right-0 flex items-center pr-3 text-zinc-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer bg-transparent border-0"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={showPassword ? t.hide_password : t.show_password}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -417,7 +398,7 @@ export const AuthPage: React.FC = () => {
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
-                    placeholder={lang === "ru" ? "Минимум 3 символа" : "At least 3 characters"}
+                    placeholder={t.at_least_3_chars}
                   />
                 </div>
               </div>
@@ -494,13 +475,13 @@ export const AuthPage: React.FC = () => {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-10 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
-                    placeholder={lang === "ru" ? "Не менее 6 символов" : "At least 6 characters"}
+                    placeholder={t.new_password_hint}
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     className="absolute inset-y-0 right-0 flex items-center pr-3 text-zinc-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer bg-transparent border-0"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={showPassword ? t.hide_password : t.show_password}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -538,9 +519,7 @@ export const AuthPage: React.FC = () => {
               <div className="flex items-start gap-2 rounded-2xl border border-amber-400/60 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
                 <span>
-                  {lang === "ru"
-                    ? "Почтовый сервер (SMTP) не настроен на этом сервере. В production-режиме отправка кодов на email недоступна — обратитесь к администратору."
-                    : "SMTP email delivery is not configured on this server. Password reset emails cannot be sent in production — please contact the administrator."}
+                  {t.smtp_not_configured_long}
                 </span>
               </div>
             )}
@@ -597,7 +576,7 @@ export const AuthPage: React.FC = () => {
                 onClick={() => switchTab("confirm_reset")}
                 className="font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:underline cursor-pointer bg-transparent"
               >
-                {lang === "ru" ? "У меня уже есть код подтверждения" : "I already have a verification code"}
+                {t.already_have_code}
               </button>
             </div>
           </form>
@@ -684,7 +663,7 @@ export const AuthPage: React.FC = () => {
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
                     className="absolute inset-y-0 right-0 flex items-center pr-3 text-zinc-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer bg-transparent border-0"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={showPassword ? t.hide_password : t.show_password}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>

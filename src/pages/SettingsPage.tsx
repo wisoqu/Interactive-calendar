@@ -114,11 +114,8 @@ export const SettingsPage: React.FC = () => {
     } else {
       setNotice({
         variant: "warning",
-        title: lang === "ru" ? "Скопируйте код вручную" : "Copy code manually",
-        message:
-          lang === "ru"
-            ? `Браузер ограничил доступ к буферу обмена. Код группы: ${currentClassroom.invite_code}`
-            : `Browser blocked clipboard access. Group invite code: ${currentClassroom.invite_code}`,
+        title: t.copy_code_manual,
+        message: `${t.copy_code_manual_desc} ${currentClassroom.invite_code}`,
       });
     }
   };
@@ -144,14 +141,8 @@ export const SettingsPage: React.FC = () => {
       await refreshClassrooms();
       setNotice({
         variant: "error",
-        title: lang === "ru" ? "Не удалось сохранить настройки" : "Failed to save settings",
-        message: getLocalizedApiError(
-          err,
-          lang,
-          lang === "ru"
-            ? "Произошла ошибка при сохранении параметров группы."
-            : "Could not update group settings."
-        ),
+        title: t.save_settings_failed,
+        message: getLocalizedApiError(err, lang, t.error_generic),
       });
     } finally {
       setLoading(false);
@@ -161,13 +152,7 @@ export const SettingsPage: React.FC = () => {
   const handleToggleClosed = async (checked: boolean) => {
     const previous = isClosed;
     setIsClosed(checked);
-    const statusText = checked
-      ? lang === "ru"
-        ? "Группа закрыта: вступление новых участников по коду отключено."
-        : "Group closed: invite code joining is now disabled."
-      : lang === "ru"
-      ? "Группа открыта: участники могут присоединяться по коду приглашения."
-      : "Group opened: members can now join via invite code.";
+    const statusText = `${checked ? t.closed : t.open_for_joining} — ${t.saved}`;
 
     // Partial PATCH: updates only is_closed without silently saving unrelated unsaved form edits
     await applyPatch({ is_closed: checked }, statusText, () => setIsClosed(previous));
@@ -176,10 +161,7 @@ export const SettingsPage: React.FC = () => {
   const handleClearMemberLimit = async () => {
     const previous = maxMembersInput;
     setMaxMembersInput("0");
-    const statusText =
-      lang === "ru"
-        ? "Ограничение на количество участников снято."
-        : "Member capacity limit removed.";
+    const statusText = `${t.remove_limit} — ${t.saved}`;
 
     await applyPatch({ max_members: 0 }, statusText, () => setMaxMembersInput(previous));
   };
@@ -190,11 +172,8 @@ export const SettingsPage: React.FC = () => {
     if (cleanName.length < 2 || cleanName.length > 100) {
       setNotice({
         variant: "warning",
-        title: lang === "ru" ? "Проверьте название группы" : "Invalid group name",
-        message:
-          lang === "ru"
-            ? "Название группы должно содержать от 2 до 100 символов."
-            : "Group name must be between 2 and 100 characters long.",
+        title: t.group_name_error,
+        message: t.group_name_error,
       });
       return;
     }
@@ -206,20 +185,17 @@ export const SettingsPage: React.FC = () => {
         is_closed: isClosed,
         max_members: parsedMaxMembers,
       },
-      lang === "ru" ? "Настройки группы сохранены." : "Group settings saved."
+      t.settings_saved
     );
   };
 
   const handleDelete = () => {
-    const confirmMsg =
-      lang === "ru"
-        ? `Вы действительно хотите удалить группу «${currentClassroom.name}»? Все события и список участников будут удалены без возможности восстановления.`
-        : `Are you sure you want to delete "${currentClassroom.name}"? All events and member records will be permanently deleted.`;
+    const confirmMsg = `${currentClassroom.name} — ${t.danger_desc}`;
 
     setConfirmState({
-      title: lang === "ru" ? "Удаление группы" : "Delete group",
+      title: t.delete_group_title,
       message: confirmMsg,
-      confirmLabel: lang === "ru" ? "Удалить" : "Delete",
+      confirmLabel: t.delete,
       onConfirm: async () => {
         setNotice(null);
         setLoading(true);
@@ -230,12 +206,8 @@ export const SettingsPage: React.FC = () => {
         } catch (err) {
           setNotice({
             variant: "error",
-            title: lang === "ru" ? "Ошибка удаления" : "Delete failed",
-            message: getLocalizedApiError(
-              err,
-              lang,
-              lang === "ru" ? "Не удалось удалить группу." : "Failed to delete group."
-            ),
+            title: t.delete_failed_title,
+            message: getLocalizedApiError(err, lang, t.error_generic),
           });
         } finally {
           setLoading(false);
@@ -312,9 +284,7 @@ export const SettingsPage: React.FC = () => {
             <div className="space-y-4 rounded-2xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-700 dark:bg-zinc-800/60">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-700 pb-3">
                 <h3 className="text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
-                  {lang === "ru"
-                    ? "Правила вступления и лимит участников"
-                    : "Join access & capacity"}
+                  {t.join_rules}
                 </h3>
 
                 <span
@@ -329,17 +299,17 @@ export const SettingsPage: React.FC = () => {
                   {isClosed ? (
                     <>
                       <Lock className="h-3.5 w-3.5" />
-                      <span>{lang === "ru" ? "Вход закрыт" : "Closed"}</span>
+                      <span>{t.closed}</span>
                     </>
                   ) : isLimitBlockingJoin ? (
                     <>
                       <AlertTriangle className="h-3.5 w-3.5" />
-                      <span>{lang === "ru" ? "Лимит заполнен" : "Limit reached"}</span>
+                      <span>{t.limit_reached}</span>
                     </>
                   ) : (
                     <>
                       <Unlock className="h-3.5 w-3.5" />
-                      <span>{lang === "ru" ? "Вход открыт" : "Open for joining"}</span>
+                      <span>{t.open_for_joining}</span>
                     </>
                   )}
                 </span>
@@ -356,12 +326,10 @@ export const SettingsPage: React.FC = () => {
                 />
                 <div>
                   <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 block">
-                    {lang === "ru" ? "Закрыть вступление по коду" : "Close invite code joining"}
+                    {t.close_invite_joining}
                   </span>
                   <span className="text-xs text-zinc-500 dark:text-zinc-400 block mt-0.5 leading-snug">
-                    {lang === "ru"
-                      ? "Переключатель применяется сразу. Пока группа закрыта, новые участники не могут войти по коду приглашения."
-                      : "Takes effect immediately. New members cannot join via invite code while closed."}
+                    {t.close_invite_help}
                   </span>
                 </div>
               </label>
@@ -371,9 +339,7 @@ export const SettingsPage: React.FC = () => {
                   htmlFor="update-max-members"
                   className="text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1 block"
                 >
-                  {lang === "ru"
-                    ? "Максимальное число участников (0 — без ограничений)"
-                    : "Maximum member count (0 = unlimited)"}
+                  {t.max_members_label}
                 </label>
                 <div className="flex flex-wrap items-center gap-3">
                   <input
@@ -387,24 +353,17 @@ export const SettingsPage: React.FC = () => {
                     className="block w-28 rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-sm font-bold tabular-nums text-zinc-900 transition-colors focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-zinc-300"
                   />
                   <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
-                    {lang === "ru"
-                      ? `Сейчас в группе: ${currentMemberCount} чел. · ${
-                          parsedMaxMembers > 0
-                            ? `Лимит: ${parsedMaxMembers} чел.`
-                            : "Без ограничений"
-                        }`
-                      : `Current members: ${currentMemberCount} · ${
-                          parsedMaxMembers > 0 ? `Max: ${parsedMaxMembers}` : "Unlimited"
-                        }`}
+                    {currentMemberCount} · {t.people_short} ·{" "}
+                    {parsedMaxMembers > 0
+                      ? `${t.member_limit_short}: ${parsedMaxMembers}`
+                      : t.unlimited}
                   </span>
                 </div>
 
                 {isLimitBlockingJoin && (
                   <div className="mt-3 flex flex-col gap-3 rounded-2xl border border-amber-400/70 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
                     <div className="leading-relaxed">
-                      {lang === "ru"
-                        ? `В группе уже ${currentMemberCount} чел. (включая владельца), поэтому при лимите ${parsedMaxMembers} новые участники не смогут присоединиться даже при открытом входе.`
-                        : `There are already ${currentMemberCount} member(s) (including the owner), so a limit of ${parsedMaxMembers} blocks any new members from joining.`}
+                      {currentMemberCount} / {parsedMaxMembers} — {t.limit_reached}
                     </div>
                     <button
                       id="clear-member-limit-btn"
@@ -413,7 +372,7 @@ export const SettingsPage: React.FC = () => {
                       onClick={handleClearMemberLimit}
                       className="shrink-0 rounded-full bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer whitespace-nowrap"
                     >
-                      {lang === "ru" ? "Снять лимит (0)" : "Remove limit (0)"}
+                      {t.remove_limit}
                     </button>
                   </div>
                 )}
@@ -458,13 +417,7 @@ export const SettingsPage: React.FC = () => {
                 <Copy className="h-3.5 w-3.5" />
               )}
               <span>
-                {copied
-                  ? lang === "ru"
-                    ? "Код скопирован"
-                    : "Copied"
-                  : lang === "ru"
-                  ? "Скопировать код"
-                  : "Copy code"}
+                {copied ? t.copied : t.copy_code}
               </span>
             </button>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
@@ -503,7 +456,7 @@ export const SettingsPage: React.FC = () => {
       <NoticeModal
         notice={notice}
         onClose={() => setNotice(null)}
-        defaultActionLabel={lang === "ru" ? "Понятно" : "Got it"}
+        defaultActionLabel={t.got_it}
       />
     </div>
   );

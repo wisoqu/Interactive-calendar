@@ -32,6 +32,14 @@ interface ConversationRow {
   last_message_body: string | null;
   last_message_sender: string | null;
   unread_count: number;
+  muted: number;
+  blocked: number;
+  blocked_by_peer: number;
+}
+
+interface PreferenceRow {
+  muted: number;
+  blocked: number;
 }
 
 interface DirectMessageRouterDeps {
@@ -65,6 +73,9 @@ function formatConversation(row: ConversationRow, viewerId: string) {
         }
       : null,
     unread_count: Number(row.unread_count || 0),
+    muted: Number(row.muted) === 1,
+    blocked: Number(row.blocked) === 1,
+    blocked_by_peer: Number(row.blocked_by_peer) === 1,
   };
 }
 
@@ -96,6 +107,20 @@ export function createDirectMessageRouter({
       AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))
     LIMIT 1
   `);
+  const getPreferenceStmt = db.prepare(
+    "SELECT muted, blocked FROM direct_message_preferences WHERE user_id = ? AND peer_id = ?"
+  );
+  const upsertPreferenceStmt = db.prepare(`
+    INSERT INTO direct_message_preferences (user_id, peer_id, muted, blocked, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, peer_id) DO UPDATE SET
+      muted = excluded.muted,
+      blocked = excluded.blocked,
+      updated_at = excluded.updated_at
+  `);
+  const deletePreferenceStmt = db.prepare(
+    "DELETE FROM direct_message_preferences WHERE user_id = ? AND peer_id = ?"
+  );
 
   function loadPeer(peerId: string): PeerRow | undefined {
     return getPeer.get(peerId) as PeerRow | undefined;
@@ -119,9 +144,18 @@ export function createDirectMessageRouter({
     return sharesClassroom(meId, peerId) || hasConversation(meId, peerId);
   }
 
+  function loadPreference(meId: string, peerId: string): PreferenceRow {
+    const row = getPreferenceStmt.get(meId, peerId) as PreferenceRow | undefined;
+    return { muted: Number(row?.muted || 0), blocked: Number(row?.blocked || 0) };
+  }
+
+  function isBlockedEitherWay(meId: string, peerId: string): boolean {
+    return loadPreference(meId, peerId).blocked === 1 || loadPreference(peerId, meId).blocked === 1;
+  }
+
   function sendPeerError(
     res: express.Response,
-    code: "PEER_NOT_FOUND" | "DM_FORBIDDEN" | "SELF_MESSAGE",
+    code: "PEER_NOT_FOUND" | "DM_FORBIDDEN" | "SELF_MESSAGE" | "DM_BLOCKED",
     detail: string,
     status = 403
   ) {
@@ -163,6 +197,18 @@ export function createDirectMessageRouter({
           SELECT sender_id AS peer_id, COUNT(*) AS count
           FROM direct_messages dm
           WHERE recipient_id = @me AND deleted_at IS NULL
+            AND COALESCE((
+              SELECT p.muted FROM direct_message_preferences p
+              WHERE p.user_id = @me AND p.peer_id = dm.sender_id
+            ), 0) = 0
+            AND COALESCE((
+              SELECT p.blocked FROM direct_message_preferences p
+              WHERE p.user_id = @me AND p.peer_id = dm.sender_id
+            ), 0) = 0
+            AND COALESCE((
+              SELECT p.blocked FROM direct_message_preferences p
+              WHERE p.user_id = dm.sender_id AND p.peer_id = @me
+            ), 0) = 0
             AND dm.created_at > COALESCE((
               SELECT rs.last_read_at FROM direct_message_read_state rs
               WHERE rs.user_id = @me AND rs.peer_id = dm.sender_id
@@ -173,11 +219,18 @@ export function createDirectMessageRouter({
                l.created_at AS last_message_at,
                l.body AS last_message_body,
                l.sender_id AS last_message_sender,
-               COALESCE(un.count, 0) AS unread_count
+               COALESCE(un.count, 0) AS unread_count,
+               COALESCE(mine.muted, 0) AS muted,
+               COALESCE(mine.blocked, 0) AS blocked,
+               COALESCE(theirs.blocked, 0) AS blocked_by_peer
         FROM peers p
         JOIN users u ON u.id = p.peer_id
         LEFT JOIN last l ON l.peer_id = u.id AND l.rn = 1
         LEFT JOIN unread un ON un.peer_id = u.id
+        LEFT JOIN direct_message_preferences mine
+          ON mine.user_id = @me AND mine.peer_id = u.id
+        LEFT JOIN direct_message_preferences theirs
+          ON theirs.user_id = u.id AND theirs.peer_id = @me
         ORDER BY (l.created_at IS NULL) ASC, l.created_at DESC, u.username COLLATE NOCASE ASC
         `
       )
@@ -199,6 +252,18 @@ export function createDirectMessageRouter({
         SELECT COUNT(*) AS count
         FROM direct_messages dm
         WHERE dm.recipient_id = @me AND dm.deleted_at IS NULL
+          AND COALESCE((
+            SELECT p.muted FROM direct_message_preferences p
+            WHERE p.user_id = @me AND p.peer_id = dm.sender_id
+          ), 0) = 0
+          AND COALESCE((
+            SELECT p.blocked FROM direct_message_preferences p
+            WHERE p.user_id = @me AND p.peer_id = dm.sender_id
+          ), 0) = 0
+          AND COALESCE((
+            SELECT p.blocked FROM direct_message_preferences p
+            WHERE p.user_id = dm.sender_id AND p.peer_id = @me
+          ), 0) = 0
           AND dm.created_at > COALESCE((
             SELECT rs.last_read_at FROM direct_message_read_state rs
             WHERE rs.user_id = @me AND rs.peer_id = dm.sender_id
@@ -310,11 +375,17 @@ export function createDirectMessageRouter({
       hasMore = desc.length === limit;
     }
 
+    const mine = loadPreference(me, peerId);
+    const theirs = loadPreference(peerId, me);
+
     res.json({
       peer: {
         user_id: peer.id,
         username: peer.username,
         avatar_url: avatarUrlFor(peer.id, peer.avatar_version),
+        muted: mine.muted === 1,
+        blocked: mine.blocked === 1,
+        blocked_by_peer: theirs.blocked === 1,
       },
       messages: rows.map(formatMessage),
       has_more: hasMore,
@@ -345,6 +416,15 @@ export function createDirectMessageRouter({
         res,
         "DM_FORBIDDEN",
         "Личные сообщения доступны только участникам одной группы.",
+        403
+      );
+      return;
+    }
+    if (isBlockedEitherWay(me, peerId)) {
+      sendPeerError(
+        res,
+        "DM_BLOCKED",
+        "Переписка недоступна: один из участников заблокировал диалог.",
         403
       );
       return;
@@ -382,6 +462,64 @@ export function createDirectMessageRouter({
       .get(id) as DirectMessageRow;
 
     res.status(201).json(formatMessage(row));
+  });
+
+  router.patch("/:peer_id/preferences", authenticateUser, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    if (!rejectUnknownFields(req, res, ["muted", "blocked"])) return;
+
+    const me = req.user!.id;
+    const peerId = req.params.peer_id;
+
+    if (peerId === me) {
+      sendPeerError(res, "SELF_MESSAGE", "Нельзя настроить диалог с самим собой.", 400);
+      return;
+    }
+    if (!loadPeer(peerId)) {
+      sendPeerError(res, "PEER_NOT_FOUND", "Пользователь не найден.", 404);
+      return;
+    }
+    if (!canReadConversation(me, peerId)) {
+      sendPeerError(res, "DM_FORBIDDEN", "Личные сообщения доступны только участникам одной группы.", 403);
+      return;
+    }
+
+    const rawMuted = req.body?.muted;
+    const rawBlocked = req.body?.blocked;
+    if (rawMuted === undefined && rawBlocked === undefined) {
+      res.status(400).json({
+        code: "INVALID_INPUT",
+        detail: "Укажите хотя бы один параметр: muted или blocked.",
+      });
+      return;
+    }
+    if (
+      (rawMuted !== undefined && typeof rawMuted !== "boolean") ||
+      (rawBlocked !== undefined && typeof rawBlocked !== "boolean")
+    ) {
+      res.status(400).json({
+        code: "INVALID_INPUT",
+        detail: "Параметры muted и blocked должны быть логическими.",
+      });
+      return;
+    }
+
+    const current = loadPreference(me, peerId);
+    const nextMuted = rawMuted === undefined ? current.muted === 1 : rawMuted;
+    const nextBlocked = rawBlocked === undefined ? current.blocked === 1 : rawBlocked;
+
+    if (!nextMuted && !nextBlocked) {
+      deletePreferenceStmt.run(me, peerId);
+    } else {
+      upsertPreferenceStmt.run(me, peerId, nextMuted ? 1 : 0, nextBlocked ? 1 : 0, new Date().toISOString());
+    }
+
+    const theirs = loadPreference(peerId, me);
+    res.json({
+      muted: nextMuted,
+      blocked: nextBlocked,
+      blocked_by_peer: theirs.blocked === 1,
+    });
   });
 
   router.post("/:peer_id/read", authenticateUser, (rawReq, res) => {

@@ -568,7 +568,7 @@ export function createAuthRouter({
       if (!rejectUnknownFields(req, res, ["email", "lang"])) return;
       const { email, lang } = req.body || {};
       const cleanEmail = typeof email === "string" ? email.trim() : "";
-      const emailLang: "ru" | "en" = lang === "en" ? "en" : "ru";
+      const emailLang: "ru" | "en" = lang === "ru" ? "ru" : "en";
 
       if (!cleanEmail || cleanEmail.length > 254 || !EMAIL_REGEX.test(cleanEmail)) {
         res.status(400).json({

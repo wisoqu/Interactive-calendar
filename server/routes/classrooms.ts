@@ -887,6 +887,67 @@ export function createClassroomRouter({
   );
 
   router.get(
+    "/:classroom_id/chat/mutes",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const rows = db
+        .prepare("SELECT sender_id FROM class_chat_mutes WHERE user_id = ? AND classroom_id = ?")
+        .all(req.user!.id, req.classroom!.id) as Array<{ sender_id: string }>;
+      res.json({ muted_user_ids: rows.map((row) => row.sender_id) });
+    }
+  );
+
+  router.patch(
+    "/:classroom_id/chat/mutes/:user_id",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["muted"])) return;
+
+      const muted = req.body?.muted;
+      if (typeof muted !== "boolean") {
+        res.status(400).json({
+          code: "INVALID_INPUT",
+          detail: "Поле muted должно быть true или false.",
+        });
+        return;
+      }
+
+      const senderId = req.params.user_id;
+      if (senderId === req.user!.id) {
+        res.status(400).json({
+          code: "INVALID_INPUT",
+          detail: "Нельзя отключить уведомления от самого себя.",
+        });
+        return;
+      }
+
+      const member = db
+        .prepare("SELECT 1 AS found FROM members WHERE classroom_id = ? AND user_id = ?")
+        .get(req.classroom!.id, senderId) as { found: number } | undefined;
+      if (!member) {
+        res.status(404).json({ code: "MEMBER_NOT_FOUND", detail: "Участник не найден." });
+        return;
+      }
+
+      if (muted) {
+        db.prepare(
+          "INSERT OR IGNORE INTO class_chat_mutes (user_id, classroom_id, sender_id, created_at) VALUES (?, ?, ?, ?)"
+        ).run(req.user!.id, req.classroom!.id, senderId, new Date().toISOString());
+      } else {
+        db.prepare(
+          "DELETE FROM class_chat_mutes WHERE user_id = ? AND classroom_id = ? AND sender_id = ?"
+        ).run(req.user!.id, req.classroom!.id, senderId);
+      }
+
+      res.json({ user_id: senderId, muted });
+    }
+  );
+
+  router.get(
     "/:classroom_id/chat/summary",
     authenticateUser,
     loadClassroomMember,
@@ -901,9 +962,21 @@ export function createClassroomRouter({
 
       const unread = db
         .prepare(
-          "SELECT COUNT(*) as count FROM messages WHERE classroom_id = ? AND deleted_at IS NULL AND sender_id <> ? AND created_at > ?"
+          `SELECT COUNT(*) as count FROM messages m
+           WHERE m.classroom_id = ? AND m.deleted_at IS NULL AND m.sender_id <> ?
+             AND m.created_at > ?
+             AND NOT EXISTS (
+               SELECT 1 FROM class_chat_mutes cm
+               WHERE cm.user_id = ? AND cm.classroom_id = m.classroom_id
+                 AND cm.sender_id = m.sender_id
+             )`
         )
-        .get(classroom.id, req.user!.id, read?.last_read_at || "") as { count: number };
+        .get(
+          classroom.id,
+          req.user!.id,
+          read?.last_read_at || "",
+          req.user!.id
+        ) as { count: number };
 
       const chatEnabled = Number(classroom.chat_enabled) !== 0;
       res.json({

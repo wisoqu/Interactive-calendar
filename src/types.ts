@@ -61,6 +61,9 @@ export interface DirectConversation {
     mine: boolean;
   } | null;
   unread_count: number;
+  muted?: boolean;
+  blocked?: boolean;
+  blocked_by_peer?: boolean;
 }
 
 export interface CalendarEvent {

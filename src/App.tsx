@@ -7,6 +7,7 @@ import { CalendarPage } from "./pages/CalendarPage.tsx";
 import { MembersPage } from "./pages/MembersPage.tsx";
 import { SettingsPage } from "./pages/SettingsPage.tsx";
 import { ChatPanel } from "./components/ChatPanel.tsx";
+import { LanguagePickerButton } from "./components/LanguagePicker.tsx";
 import { AccountModal } from "./components/AccountModal.tsx";
 import { Avatar } from "./components/Avatar.tsx";
 import type { Classroom } from "./types.ts";
@@ -45,7 +46,7 @@ function buildHashRoute(tab: ActiveTab, classroomId: string | null): string {
 
 const ClassroomDashboard: React.FC = () => {
   const { user, classrooms, classroomsLoaded, currentClassroom, selectClassroom, logout } = useAuth();
-  const { lang, setLang, theme, setTheme, t } = useThemeLanguage();
+  const { lang, theme, setTheme, t } = useThemeLanguage();
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => parseHashRoute().tab);
   const [classDropdownOpen, setClassDropdownOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -235,15 +236,10 @@ const ClassroomDashboard: React.FC = () => {
                 {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
 
-              <button
+              <LanguagePickerButton
                 id="lang-toggle-btn"
-                type="button"
-                onClick={() => setLang(lang === "ru" ? "en" : "ru")}
-                className="inline-flex h-8 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 px-2 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:px-2.5"
-                title="Сменить язык / Switch language"
-              >
-                {lang === "ru" ? "EN" : "RU"}
-              </button>
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9"
+              />
 
               {currentClassroom && (
                 <button

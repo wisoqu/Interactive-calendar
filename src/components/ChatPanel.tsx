@@ -2,19 +2,27 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
+  Ban,
+  Bell,
+  BellOff,
   Check,
   ChevronRight,
   Loader2,
   Lock,
   MessageSquare,
+  MoreVertical,
   Send,
+  ShieldCheck,
+  SlidersHorizontal,
   Users,
+  VolumeX,
   X,
 } from "lucide-react";
 import type { ChatMessage, ClassMember, DirectConversation, DirectMessage } from "../types.ts";
 import { apiClient, ApiError } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
-import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
+import { useThemeLanguage, type Language } from "../store/ThemeLanguageContext.tsx";
+import { localeFor } from "../i18n/languages.ts";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { Avatar } from "./Avatar.tsx";
 
@@ -26,43 +34,37 @@ interface ChatPanelProps {
 
 type ChatTab = "class" | "direct";
 
-function formatTime(iso: string, lang: "ru" | "en"): string {
+// Bounded in-memory window: polling an open chat for hours must not grow the
+// message array without limit. Older pages remain reachable through `before`.
+const MESSAGE_WINDOW = 400;
+
+function formatTime(iso: string, lang: Language): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString(lang === "ru" ? "ru-RU" : "en-US", {
+  return date.toLocaleTimeString(localeFor(lang), {
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
-function formatDay(iso: string, lang: "ru" | "en"): string {
+function formatDay(iso: string, lang: Language): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString(lang === "ru" ? "ru-RU" : "en-US", {
+  return date.toLocaleDateString(localeFor(lang), {
     day: "numeric",
     month: "long",
   });
 }
 
-function formatConversationTime(iso: string, lang: "ru" | "en"): string {
+function formatConversationTime(iso: string, lang: Language): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const now = new Date();
   if (date.toDateString() === now.toDateString()) return formatTime(iso, lang);
-  return date.toLocaleDateString(lang === "ru" ? "ru-RU" : "en-US", {
+  return date.toLocaleDateString(localeFor(lang), {
     day: "numeric",
     month: "short",
   });
-}
-
-/** Russian needs three plural forms: 1 участник, 2 участника, 5 участников. */
-function pluralMembers(count: number, lang: "ru" | "en"): string {
-  if (lang === "en") return count === 1 ? "member" : "members";
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return "участник";
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "участника";
-  return "участников";
 }
 
 /**
@@ -101,6 +103,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
   const [dmNextBefore, setDmNextBefore] = useState<string | null>(null);
   const [dmDraft, setDmDraft] = useState("");
   const [dmError, setDmError] = useState<string | null>(null);
+  const [peerMenuOpen, setPeerMenuOpen] = useState(false);
+  const [peerPrefBusy, setPeerPrefBusy] = useState(false);
+  const [classMutedIds, setClassMutedIds] = useState<string[]>([]);
+  const [classPrefsOpen, setClassPrefsOpen] = useState(false);
+  const [classMuteBusyId, setClassMuteBusyId] = useState<string | null>(null);
 
   const [toggling, setToggling] = useState(false);
   const [unreadClass, setUnreadClass] = useState(0);
@@ -110,6 +117,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const classPollBusyRef = useRef(false);
   const dmPollBusyRef = useRef(false);
+  const classPollControllerRef = useRef<AbortController | null>(null);
+  const dmPollControllerRef = useRef<AbortController | null>(null);
+  const skipClassTrimRef = useRef(false);
+  const skipDmTrimRef = useRef(false);
   const latestClassIdRef = useRef<string | null>(null);
   const latestDmIdRef = useRef<string | null>(null);
 
@@ -133,6 +144,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       setTab("class");
       setActivePeer(null);
     }
+    setPeerMenuOpen(false);
   }, [open]);
 
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
@@ -181,6 +193,68 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       // Best-effort.
     }
   };
+
+  // Keep both chat buffers bounded. `loadOlder*` explicitly opts out once so a
+  // deliberate history request is never dropped immediately after it loads.
+  useEffect(() => {
+    if (skipClassTrimRef.current) {
+      skipClassTrimRef.current = false;
+      return;
+    }
+    if (classMessages.length <= MESSAGE_WINDOW) return;
+    const kept = classMessages.slice(-MESSAGE_WINDOW);
+    setClassMessages(kept);
+    setClassNextBefore(kept[0]?.id ?? null);
+    setClassHasMore(true);
+  }, [classMessages]);
+
+  useEffect(() => {
+    if (skipDmTrimRef.current) {
+      skipDmTrimRef.current = false;
+      return;
+    }
+    if (dmMessages.length <= MESSAGE_WINDOW) return;
+    const kept = dmMessages.slice(-MESSAGE_WINDOW);
+    setDmMessages(kept);
+    setDmNextBefore(kept[0]?.id ?? null);
+    setDmHasMore(true);
+  }, [dmMessages]);
+
+  // Keep the open DM header in sync with preference changes from the list.
+  useEffect(() => {
+    if (!activePeer) return;
+    const match = conversations.find((item) => item.user_id === activePeer.user_id);
+    if (!match) return;
+    if (
+      match.muted === activePeer.muted &&
+      match.blocked === activePeer.blocked &&
+      match.blocked_by_peer === activePeer.blocked_by_peer
+    ) {
+      return;
+    }
+    setActivePeer({
+      ...activePeer,
+      muted: match.muted,
+      blocked: match.blocked,
+      blocked_by_peer: match.blocked_by_peer,
+    });
+  }, [conversations, activePeer]);
+
+  useEffect(() => {
+    if (!open || !classroomId) return;
+    let active = true;
+    apiClient
+      .getClassChatMutes(classroomId)
+      .then((data) => {
+        if (active) setClassMutedIds(data.muted_user_ids);
+      })
+      .catch(() => {
+        // Mute preferences are best-effort; chat still works without them.
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, classroomId]);
 
   // Load classroom members and the latest page of the group chat.
   useEffect(() => {
@@ -244,10 +318,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
     const interval = window.setInterval(async () => {
       if (classPollBusyRef.current || document.visibilityState !== "visible") return;
       classPollBusyRef.current = true;
+      const controller = new AbortController();
+      classPollControllerRef.current = controller;
       try {
         const data = await apiClient.listChatMessages(classroomId, {
           after: latestClassIdRef.current || undefined,
           limit: 100,
+          signal: controller.signal,
         });
         if (data.messages.length > 0) {
           setClassMessages((prev) => {
@@ -265,11 +342,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
           setChatEnabled(false);
         }
       } finally {
+        if (classPollControllerRef.current === controller) {
+          classPollControllerRef.current = null;
+        }
         classPollBusyRef.current = false;
       }
     }, 4000);
 
-    return () => window.clearInterval(interval);
+    return () => {
+      window.clearInterval(interval);
+      classPollControllerRef.current?.abort();
+      classPollControllerRef.current = null;
+      classPollBusyRef.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, classroomId, tab, chatEnabled]);
 
@@ -377,10 +462,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
     const interval = window.setInterval(async () => {
       if (dmPollBusyRef.current || document.visibilityState !== "visible") return;
       dmPollBusyRef.current = true;
+      const controller = new AbortController();
+      dmPollControllerRef.current = controller;
       try {
         const data = await apiClient.listDirectMessages(peerId, {
           after: latestDmIdRef.current || undefined,
           limit: 100,
+          signal: controller.signal,
         });
         if (data.messages.length > 0) {
           setDmMessages((prev) => {
@@ -396,11 +484,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       } catch {
         // Polling failures are silent; the open thread remains usable.
       } finally {
+        if (dmPollControllerRef.current === controller) {
+          dmPollControllerRef.current = null;
+        }
         dmPollBusyRef.current = false;
       }
     }, 4000);
 
-    return () => window.clearInterval(interval);
+    return () => {
+      window.clearInterval(interval);
+      dmPollControllerRef.current?.abort();
+      dmPollControllerRef.current = null;
+      dmPollBusyRef.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, tab, activePeer?.user_id]);
 
@@ -409,13 +505,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
   useEffect(() => {
     if (!classroomId) return;
     let active = true;
+    let controller = new AbortController();
 
     const loadSummary = async () => {
       if (document.visibilityState !== "visible") return;
+      controller.abort();
+      controller = new AbortController();
       try {
         const [summary, dm] = await Promise.all([
-          apiClient.getChatSummary(classroomId),
-          apiClient.getDirectSummary(),
+          apiClient.getChatSummary(classroomId, controller.signal),
+          apiClient.getDirectSummary(controller.signal),
         ]);
         if (!active) return;
         if (!(open && tab === "class")) setUnreadClass(summary.unread_count);
@@ -431,6 +530,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
     return () => {
       active = false;
       window.clearInterval(interval);
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classroomId, open, tab]);
@@ -465,6 +565,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
         before: classNextBefore,
         limit: 50,
       });
+      skipClassTrimRef.current = true;
       setClassMessages((prev) => {
         const known = new Set(prev.map((message) => message.id));
         return [...data.messages.filter((message) => !known.has(message.id)), ...prev];
@@ -491,6 +592,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
         before: dmNextBefore,
         limit: 50,
       });
+      skipDmTrimRef.current = true;
       setDmMessages((prev) => {
         const known = new Set(prev.map((message) => message.id));
         return [...data.messages.filter((message) => !known.has(message.id)), ...prev];
@@ -535,6 +637,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
     event?.preventDefault();
     const body = dmDraft.trim();
     if (!body || dmSending || !activePeer) return;
+    if (activePeer.blocked || activePeer.blocked_by_peer) {
+      setDmError(t.chat_blocked_composer);
+      return;
+    }
 
     setDmSending(true);
     setDmError(null);
@@ -587,6 +693,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
     setTab("direct");
     setDmDraft("");
     setDmError(null);
+    setPeerMenuOpen(false);
     if (peer.unread_count > 0) {
       setUnreadDirect((current) => Math.max(0, current - peer.unread_count));
     }
@@ -610,7 +717,67 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
     setDmMessages([]);
     setDmDraft("");
     setDmError(null);
+    setPeerMenuOpen(false);
   };
+
+  const updateDirectPreference = async (patch: { muted?: boolean; blocked?: boolean }) => {
+    if (!activePeer || peerPrefBusy) return;
+    setPeerPrefBusy(true);
+    setDmError(null);
+    try {
+      const result = await apiClient.setDirectPreferences(activePeer.user_id, patch);
+      const updated: DirectConversation = {
+        ...activePeer,
+        muted: result.muted,
+        blocked: result.blocked,
+        blocked_by_peer: result.blocked_by_peer,
+        unread_count: result.muted || result.blocked || result.blocked_by_peer ? 0 : activePeer.unread_count,
+      };
+      setActivePeer(updated);
+      setConversations((prev) =>
+        prev.map((conversation) =>
+          conversation.user_id === updated.user_id
+            ? {
+                ...conversation,
+                muted: updated.muted,
+                blocked: updated.blocked,
+                blocked_by_peer: updated.blocked_by_peer,
+                unread_count: updated.unread_count,
+              }
+            : conversation
+        )
+      );
+      await refreshDirectUnread();
+    } catch (err) {
+      setDmError(getLocalizedApiError(err, lang, t.error_generic));
+    } finally {
+      setPeerPrefBusy(false);
+    }
+  };
+
+  const toggleClassMute = async (memberUserId: string) => {
+    if (!classroomId || classMuteBusyId) return;
+    const muted = !classMutedIds.includes(memberUserId);
+    setClassMuteBusyId(memberUserId);
+    try {
+      await apiClient.setClassChatMute(classroomId, memberUserId, muted);
+      setClassMutedIds((prev) =>
+        muted ? Array.from(new Set([...prev, memberUserId])) : prev.filter((id) => id !== memberUserId)
+      );
+      try {
+        const summary = await apiClient.getChatSummary(classroomId);
+        setUnreadClass(summary.unread_count);
+      } catch {
+        // The next poll will refresh the badge.
+      }
+    } catch (err) {
+      setClassError(getLocalizedApiError(err, lang, t.error_generic));
+    } finally {
+      setClassMuteBusyId(null);
+    }
+  };
+
+  const peerBlocked = Boolean(activePeer?.blocked || activePeer?.blocked_by_peer);
 
   let lastDay = "";
 
@@ -754,9 +921,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                 <Users className="h-3.5 w-3.5" />
                 {t.chat_members}
               </div>
-              <span className="truncate text-[10px] font-medium text-zinc-400 dark:text-zinc-500">
-                {t.chat_contact_hint}
-              </span>
+              <button
+                id="chat-class-prefs-btn"
+                type="button"
+                onClick={() => setClassPrefsOpen((value) => !value)}
+                aria-expanded={classPrefsOpen}
+                aria-controls="chat-class-prefs-panel"
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold transition ${
+                  classPrefsOpen
+                    ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                    : "border-zinc-200 bg-white/70 text-zinc-600 hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
+                }`}
+                title={t.chat_prefs}
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                {t.chat_prefs}
+              </button>
             </div>
             <div className="flex gap-2 overflow-x-auto pb-1">
               {members.map((member) => (
@@ -783,6 +963,69 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                   </span>
                 </button>
               ))}
+            </div>
+          </section>
+        )}
+
+        {tab === "class" && classPrefsOpen && (
+          <section
+            id="chat-class-prefs-panel"
+            className="max-h-56 overflow-y-auto border-b border-zinc-200/70 bg-zinc-50/80 px-4 py-3 dark:border-zinc-800/80 dark:bg-zinc-950/40"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-[11px] font-extrabold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                {t.chat_prefs}
+              </p>
+              <button
+                type="button"
+                onClick={() => setClassPrefsOpen(false)}
+                className="rounded-full p-1 text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200"
+                aria-label={t.close}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="mb-3 text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+              {t.chat_mute_hint}
+            </p>
+            <div className="space-y-1">
+              {members
+                .filter((member) => member.user_id !== user?.id)
+                .map((member) => {
+                  const muted = classMutedIds.includes(member.user_id);
+                  return (
+                    <div
+                      key={member.id}
+                      className="flex items-center gap-2 rounded-xl px-1.5 py-1.5 transition hover:bg-white dark:hover:bg-zinc-800/70"
+                    >
+                      <Avatar
+                        username={member.username}
+                        url={member.avatar_url}
+                        size="xs"
+                        className="rounded-full"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-[11px] font-bold text-zinc-800 dark:text-zinc-100">
+                        {member.username}
+                      </span>
+                      <button
+                        type="button"
+                        id={`chat-class-mute-${member.user_id}`}
+                        onClick={() => toggleClassMute(member.user_id)}
+                        disabled={classMuteBusyId !== null}
+                        aria-pressed={muted}
+                        title={muted ? t.chat_unmute : t.chat_mute}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold transition disabled:opacity-50 ${
+                          muted
+                            ? "border-amber-500/40 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                            : "border-zinc-200 bg-white/80 text-zinc-600 hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
+                        }`}
+                      >
+                        {muted ? <BellOff className="h-3 w-3" /> : <Bell className="h-3 w-3" />}
+                        {muted ? t.chat_muted : t.chat_mute}
+                      </button>
+                    </div>
+                  );
+                })}
             </div>
           </section>
         )}
@@ -817,12 +1060,91 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
               className="rounded-full"
             />
             <div className="min-w-0">
-              <p className="truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
-                {activePeer.username}
+              <p className="flex items-center gap-1.5 truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
+                <span className="truncate">{activePeer.username}</span>
+                {activePeer.muted && <VolumeX className="h-3 w-3 shrink-0 text-amber-600" />}
+                {activePeer.blocked && <Ban className="h-3 w-3 shrink-0 text-red-600" />}
               </p>
               <p className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
-                {t.chat_tab_direct}
+                {activePeer.blocked
+                  ? t.chat_blocked
+                  : activePeer.blocked_by_peer
+                  ? t.chat_blocked_by_peer
+                  : activePeer.muted
+                  ? t.chat_muted
+                  : t.chat_tab_direct}
               </p>
+            </div>
+            <div className="relative ms-auto shrink-0">
+              <button
+                id="dm-prefs-btn"
+                type="button"
+                onClick={() => setPeerMenuOpen((value) => !value)}
+                aria-expanded={peerMenuOpen}
+                aria-controls="dm-prefs-menu"
+                className="rounded-full p-1.5 text-zinc-500 transition hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-zinc-100"
+                title={t.chat_prefs}
+                aria-label={t.chat_prefs}
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+              {peerMenuOpen && (
+                <>
+                  <button
+                    type="button"
+                    aria-label={t.close}
+                    onClick={() => setPeerMenuOpen(false)}
+                    className="fixed inset-0 z-10 cursor-default"
+                  />
+                  <div
+                    id="dm-prefs-menu"
+                    className="absolute end-0 top-full z-20 mt-1 w-60 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-xl dark:border-zinc-700 dark:bg-zinc-900"
+                  >
+                    <button
+                      type="button"
+                      id="dm-mute-btn"
+                      onClick={() => updateDirectPreference({ muted: !activePeer.muted })}
+                      disabled={peerPrefBusy}
+                      className="flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-start transition hover:bg-zinc-100 disabled:opacity-50 dark:hover:bg-zinc-800"
+                    >
+                      {activePeer.muted ? (
+                        <Bell className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      ) : (
+                        <BellOff className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500" />
+                      )}
+                      <span className="min-w-0">
+                        <span className="block text-[11px] font-extrabold text-zinc-900 dark:text-zinc-100">
+                          {activePeer.muted ? t.chat_unmute : t.chat_mute}
+                        </span>
+                        <span className="mt-0.5 block text-[10px] leading-snug text-zinc-500 dark:text-zinc-400">
+                          {t.chat_mute_hint}
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      id="dm-block-btn"
+                      onClick={() => updateDirectPreference({ blocked: !activePeer.blocked })}
+                      disabled={peerPrefBusy}
+                      className="flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-start transition hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/40"
+                    >
+                      {activePeer.blocked ? (
+                        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                      ) : (
+                        <Ban className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                      )}
+                      <span className="min-w-0">
+                        <span className="block text-[11px] font-extrabold text-zinc-900 dark:text-zinc-100">
+                          {activePeer.blocked ? t.chat_unblock : t.chat_block}
+                        </span>
+                        <span className="mt-0.5 block text-[10px] leading-snug text-zinc-500 dark:text-zinc-400">
+                          {t.chat_block_hint}
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -938,8 +1260,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                     />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
-                          {conversation.username}
+                        <span className="flex min-w-0 items-center gap-1 truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
+                          <span className="truncate">{conversation.username}</span>
+                          {conversation.muted && (
+                            <VolumeX className="h-3 w-3 shrink-0 text-amber-600" aria-label={t.chat_muted} />
+                          )}
+                          {conversation.blocked && (
+                            <Ban className="h-3 w-3 shrink-0 text-red-600" aria-label={t.chat_blocked} />
+                          )}
                         </span>
                         {conversation.last_message && (
                           <span className="shrink-0 text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500">
@@ -1096,7 +1424,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
           </form>
         )}
 
-        {tab === "direct" && activePeer && (
+        {tab === "direct" && activePeer && peerBlocked && (
+          <div
+            id="dm-blocked-banner"
+            className="mx-3 mb-3 flex items-start gap-2 rounded-2xl border border-red-600/25 bg-red-50/80 p-3 text-[11px] font-semibold text-red-800 backdrop-blur-sm dark:bg-red-950/40 dark:text-red-300"
+          >
+            <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="leading-relaxed">
+              {activePeer.blocked_by_peer ? t.chat_blocked_by_peer : t.chat_blocked_composer}
+            </span>
+          </div>
+        )}
+
+        {tab === "direct" && activePeer && !peerBlocked && (
           <form
             onSubmit={sendDirectMessage}
             className="border-t border-zinc-200/70 bg-white/60 p-3 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/60"

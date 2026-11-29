@@ -1,3 +1,4 @@
+import type { Language } from "../i18n/languages.ts";
 import type {
   CalendarEvent,
   ChatMessage,
@@ -44,6 +45,9 @@ export interface DirectMessagesResponse {
     user_id: string;
     username: string;
     avatar_url?: string | null;
+    muted?: boolean;
+    blocked?: boolean;
+    blocked_by_peer?: boolean;
   };
   messages: DirectMessage[];
   has_more: boolean;
@@ -209,7 +213,7 @@ export const apiClient = {
     return request<ApiMessageResponse>("/auth/logout", { method: "POST" }, true);
   },
 
-  async requestPasswordReset(email: string, lang: "ru" | "en" = "ru"): Promise<ApiMessageResponse> {
+  async requestPasswordReset(email: string, lang: Language = "ru"): Promise<ApiMessageResponse> {
     return request<ApiMessageResponse>(
       "/auth/password-reset/request",
       {
@@ -347,6 +351,23 @@ export const apiClient = {
     });
   },
 
+  async getClassChatMutes(classroomId: string): Promise<{ muted_user_ids: string[] }> {
+    return request<{ muted_user_ids: string[] }>(
+      `/classrooms/${encodeURIComponent(classroomId)}/chat/mutes`
+    );
+  },
+
+  async setClassChatMute(
+    classroomId: string,
+    userId: string,
+    muted: boolean
+  ): Promise<{ user_id: string; muted: boolean }> {
+    return request<{ user_id: string; muted: boolean }>(
+      `/classrooms/${encodeURIComponent(classroomId)}/chat/mutes/${encodeURIComponent(userId)}`,
+      { method: "PATCH", body: JSON.stringify({ muted }) }
+    );
+  },
+
   async markChatRead(classroomId: string, lastReadAt?: string): Promise<{ last_read_at: string }> {
     return request<{ last_read_at: string }>(`/classrooms/${classroomId}/chat/read`, {
       method: "POST",
@@ -382,6 +403,16 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ body }),
     });
+  },
+
+  async setDirectPreferences(
+    peerId: string,
+    prefs: { muted?: boolean; blocked?: boolean }
+  ): Promise<{ muted: boolean; blocked: boolean; blocked_by_peer: boolean }> {
+    return request<{ muted: boolean; blocked: boolean; blocked_by_peer: boolean }>(
+      `/dm/${encodeURIComponent(peerId)}/preferences`,
+      { method: "PATCH", body: JSON.stringify(prefs) }
+    );
   },
 
   async markDirectRead(peerId: string, lastReadAt?: string): Promise<{ last_read_at: string }> {

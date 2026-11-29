@@ -283,6 +283,8 @@ Chat is tied to one classroom and is available to all of its members. Every requ
 | `GET` | `/api/classrooms/:id/chat/summary` | member | Unread count and `chat_enabled` |
 | `POST` | `/api/classrooms/:id/chat/read` | member | Mark read (`{ "last_read_at": "..." }` optional) |
 | `PATCH` | `/api/classrooms/:id/chat` | owner/admin | `{ "enabled": false }` to disable or enable chat |
+| `GET` | `/api/classrooms/:id/chat/mutes` | member | `{ muted_user_ids }` for this user |
+| `PATCH` | `/api/classrooms/:id/chat/mutes/:user_id` | member | `{ "muted": true }` — reversible per-sender mute |
 
 `GET .../messages` returns `{ messages, chat_enabled, has_more, next_after, next_before }`. `after` and `before` are opaque message IDs; only one may be sent at a time.
 
@@ -299,8 +301,9 @@ Private one-to-one messages between people who share at least one group. Sending
 | `GET` | `/api/dm/:user_id/messages?before=&after=&limit=50` | shared classroom or existing history | Thread history, cursor pagination |
 | `POST` | `/api/dm/:user_id/messages` | shared classroom | Send `{ "body": "..." }` (1–2000 chars) |
 | `POST` | `/api/dm/:user_id/read` | shared classroom or existing history | Mark read (`{ "last_read_at": "..." }` optional) |
+| `PATCH` | `/api/dm/:user_id/preferences` | shared classroom or existing history | `{ "muted"?: boolean, "blocked"?: boolean }` — independent flags; blocking stops sending both ways |
 
-`GET .../messages` returns `{ peer, messages, has_more, next_after, next_before }`. `after` and `before` are opaque message IDs; only one may be sent at a time. Attempts to message yourself return `400 SELF_MESSAGE`, strangers return `403 DM_FORBIDDEN`, and unknown users return `404 PEER_NOT_FOUND`. Direct messages use the same per-user chat rate limit as the classroom chat.
+`GET .../messages` returns `{ peer, messages, has_more, next_after, next_before }`. `peer` includes `muted`, `blocked` and `blocked_by_peer`. `after` and `before` are opaque message IDs; only one may be sent at a time. Attempts to message yourself return `400 SELF_MESSAGE`, strangers return `403 DM_FORBIDDEN`, blocked conversations return `403 DM_BLOCKED`, and unknown users return `404 PEER_NOT_FOUND`. Direct messages use the same per-user chat rate limit as the classroom chat.
 
 ---
 

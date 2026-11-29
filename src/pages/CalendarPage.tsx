@@ -8,6 +8,7 @@ import { formatLocalInput, getMonthName, getWeekDays } from "../utils/calendarDa
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
 import { EventViewModal } from "../components/calendar/EventViewModal.tsx";
 import { EventEditorModal } from "../components/calendar/EventEditorModal.tsx";
+import { localeFor } from "../i18n/languages.ts";
 import { MonthGridView } from "../components/calendar/MonthGridView.tsx";
 import { WeekGridView } from "../components/calendar/WeekGridView.tsx";
 import { EventListView } from "../components/calendar/EventListView.tsx";
@@ -62,9 +63,7 @@ export const CalendarPage: React.FC = () => {
           getLocalizedApiError(
             err,
             lang,
-            lang === "ru"
-              ? "Не удалось загрузить события группы."
-              : "Failed to load group events."
+            t.error_generic
           )
         );
       } finally {
@@ -163,7 +162,7 @@ export const CalendarPage: React.FC = () => {
         getLocalizedApiError(
           err,
           lang,
-          lang === "ru" ? "Не удалось сохранить событие." : "Failed to save event."
+          t.error_generic
         )
       );
     }
@@ -172,12 +171,9 @@ export const CalendarPage: React.FC = () => {
   const handleDelete = (eventId: string) => {
     if (!currentClassroom) return;
     setConfirmState({
-      title: lang === "ru" ? "Подтверждение удаления" : "Confirm deletion",
-      message:
-        lang === "ru"
-          ? "Вы уверены, что хотите удалить это событие из календаря группы?"
-          : "Are you sure you want to delete this event from the group calendar?",
-      confirmLabel: lang === "ru" ? "Удалить" : "Delete",
+      title: t.delete_event_title,
+      message: t.delete_event_desc,
+      confirmLabel: t.delete,
       onConfirm: async () => {
         setPageError(null);
         try {
@@ -192,7 +188,7 @@ export const CalendarPage: React.FC = () => {
             getLocalizedApiError(
               err,
               lang,
-              lang === "ru" ? "Не удалось удалить событие." : "Failed to delete event."
+              t.error_generic
             )
           );
         }
@@ -213,7 +209,7 @@ export const CalendarPage: React.FC = () => {
   }
 
   const weekDays = getWeekDays(currentDate);
-  const locale = lang === "ru" ? "ru-RU" : "en-US";
+  const locale = localeFor(lang);
 
   return (
     <div id="calendar-view-container" className="space-y-6 py-2">
@@ -267,7 +263,7 @@ export const CalendarPage: React.FC = () => {
             }`}
           >
             <CalendarDays className="h-3.5 w-3.5" />
-            <span>{lang === "ru" ? "Месяц" : "Month"}</span>
+            <span>{t.month}</span>
           </button>
           <button
             type="button"
@@ -279,7 +275,7 @@ export const CalendarPage: React.FC = () => {
             }`}
           >
             <Layers className="h-3.5 w-3.5" />
-            <span>{lang === "ru" ? "Неделя" : "Week"}</span>
+            <span>{t.week}</span>
           </button>
           <button
             type="button"
@@ -291,7 +287,7 @@ export const CalendarPage: React.FC = () => {
             }`}
           >
             <List className="h-3.5 w-3.5" />
-            <span>{lang === "ru" ? "Список" : "List"}</span>
+            <span>{t.list}</span>
           </button>
         </div>
 
@@ -313,7 +309,7 @@ export const CalendarPage: React.FC = () => {
                 }
               }}
               className="rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
-              title={lang === "ru" ? "Предыдущий период" : "Previous"}
+              title={t.previous}
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -333,7 +329,7 @@ export const CalendarPage: React.FC = () => {
                 }
               }}
               className="rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
-              title={lang === "ru" ? "Следующий период" : "Next"}
+              title={t.next}
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -342,7 +338,7 @@ export const CalendarPage: React.FC = () => {
               onClick={() => setCurrentDate(new Date())}
               className="rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer whitespace-nowrap"
             >
-              {lang === "ru" ? "Сегодня" : "Today"}
+              {t.today}
             </button>
 
             <span className="text-sm font-extrabold tracking-tight text-zinc-900 dark:text-zinc-100 px-2 tabular-nums">
@@ -367,6 +363,7 @@ export const CalendarPage: React.FC = () => {
           events={events}
           canManage={canManage}
           lang={lang}
+          t={t}
           onCreateForDate={(d) => handleOpenCreateFormForDate(d, 10)}
           onSelectEvent={handleSelectEventItem}
         />
@@ -378,6 +375,7 @@ export const CalendarPage: React.FC = () => {
           events={events}
           canManage={canManage}
           lang={lang}
+          t={t}
           onCreateForDateHour={handleOpenCreateFormForDate}
           onSelectEvent={handleSelectEventItem}
         />

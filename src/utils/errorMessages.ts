@@ -86,6 +86,10 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     ru: "Группа не найдена.",
     en: "Group not found.",
   },
+  DM_BLOCKED: {
+    ru: "Переписка недоступна: один из участников заблокировал диалог.",
+    en: "This conversation is unavailable because one of the participants blocked it.",
+  },
   CLASSROOM_CLOSED: {
     ru: "Вступление в эту группу по коду приглашения закрыто владельцем.",
     en: "Joining this group via invite code is currently closed by the owner.",
@@ -204,13 +208,13 @@ export function getLocalizedApiError(err: unknown, lang: Language, fallback?: st
         : `This group has reached its maximum member capacity (${err.meta.max_members}).`;
     }
     if (err.code && CODE_MESSAGES[err.code]) {
-      return CODE_MESSAGES[err.code][lang];
+      return lang === "ru" ? CODE_MESSAGES[err.code].ru : CODE_MESSAGES[err.code].en;
     }
     if (err.status === 401) {
-      return CODE_MESSAGES.UNAUTHORIZED[lang];
+      return lang === "ru" ? CODE_MESSAGES.UNAUTHORIZED.ru : CODE_MESSAGES.UNAUTHORIZED.en;
     }
     if (err.status === 403) {
-      return CODE_MESSAGES.FORBIDDEN[lang];
+      return lang === "ru" ? CODE_MESSAGES.FORBIDDEN.ru : CODE_MESSAGES.FORBIDDEN.en;
     }
     if (err.status === 404) {
       return lang === "ru"
@@ -218,10 +222,10 @@ export function getLocalizedApiError(err: unknown, lang: Language, fallback?: st
         : "The requested resource was not found.";
     }
     if (err.status === 429) {
-      return CODE_MESSAGES.RATE_LIMITED[lang];
+      return lang === "ru" ? CODE_MESSAGES.RATE_LIMITED.ru : CODE_MESSAGES.RATE_LIMITED.en;
     }
     if (err.status >= 500) {
-      return CODE_MESSAGES.SERVER_ERROR[lang];
+      return lang === "ru" ? CODE_MESSAGES.SERVER_ERROR.ru : CODE_MESSAGES.SERVER_ERROR.en;
     }
     if (lang === "ru" && err.message && !err.message.startsWith("HTTP ")) {
       return err.message;

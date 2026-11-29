@@ -6,6 +6,7 @@ import { ApiError, apiClient } from "../api/client.ts";
 import { NoticeModal, type NoticeModalState } from "../components/NoticeModal.tsx";
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
+import { localeFor } from "../i18n/languages.ts";
 import { ArrowRight, ShieldAlert, UserPlus, Users, X } from "lucide-react";
 import { Avatar } from "../components/Avatar.tsx";
 
@@ -38,14 +39,8 @@ export const MembersPage: React.FC = () => {
         }
         setNotice({
           variant: "error",
-          title: lang === "ru" ? "Ошибка загрузки списка" : "Failed to load members",
-          message: getLocalizedApiError(
-            err,
-            lang,
-            lang === "ru"
-              ? "Не удалось загрузить список участников группы."
-              : "Failed to load group members."
-          ),
+          title: t.failed_load_members,
+          message: getLocalizedApiError(err, lang, t.error_generic),
         });
       } finally {
         if (!signal?.aborted) {
@@ -78,10 +73,7 @@ export const MembersPage: React.FC = () => {
       const roleToAssign = isOwner ? targetRole : "member";
       const cleanName = targetUsername.trim();
       await apiClient.addMember(currentClassroom.id, cleanName, roleToAssign);
-      const addedMsg =
-        lang === "ru"
-          ? `Пользователь «${cleanName}» добавлен в группу.`
-          : `Added "${cleanName}" to the group.`;
+      const addedMsg = `${cleanName} · ${t.saved}`;
 
       setTargetUsername("");
       setMessage(addedMsg);
@@ -96,23 +88,14 @@ export const MembersPage: React.FC = () => {
         const maxCap = typeof apiErr.meta?.max_members === "number" ? apiErr.meta.max_members : "";
         setNotice({
           variant: "limit",
-          title: lang === "ru" ? "Достигнут лимит участников" : "Member limit reached",
-          message:
-            lang === "ru"
-              ? `Невозможно добавить участника: достигнут установленный лимит группы (${maxCap}). Измените лимит в разделе «Настройки».`
-              : `Cannot add member: group capacity limit (${maxCap}) has been reached.`,
+          title: t.member_limit_title,
+          message: `${maxCap} — ${t.limit_reached}`,
         });
       } else {
         setNotice({
           variant: "error",
-          title: lang === "ru" ? "Не удалось добавить участника" : "Could not add member",
-          message: getLocalizedApiError(
-            err,
-            lang,
-            lang === "ru"
-              ? "Пользователь не найден или уже состоит в группе."
-              : "User not found or already enrolled."
-          ),
+          title: t.error_generic,
+          message: getLocalizedApiError(err, lang, t.error_generic),
         });
       }
     } finally {
@@ -127,7 +110,7 @@ export const MembersPage: React.FC = () => {
     setSubmitting(true);
     try {
       await apiClient.updateMemberRole(currentClassroom.id, memberId, newRole);
-      setMessage(lang === "ru" ? "Роль участника обновлена." : "Member role updated.");
+      setMessage(t.role_updated);
       await fetchMembers();
       await refreshClassrooms();
     } catch (err) {
@@ -135,12 +118,8 @@ export const MembersPage: React.FC = () => {
       await fetchMembers();
       setNotice({
         variant: "error",
-        title: lang === "ru" ? "Ошибка изменения роли" : "Role update failed",
-        message: getLocalizedApiError(
-          err,
-          lang,
-          lang === "ru" ? "Не удалось изменить роль участника." : "Failed to update member role."
-        ),
+        title: t.error_generic,
+        message: getLocalizedApiError(err, lang, t.error_generic),
       });
     } finally {
       setSubmitting(false);
@@ -152,17 +131,13 @@ export const MembersPage: React.FC = () => {
     const isSelf = members.find((m) => m.id === memberId)?.user_id === user?.id;
 
     const confirmMessage = isSelf
-      ? lang === "ru"
-        ? "Вы действительно хотите покинуть эту группу?"
-        : "Are you sure you want to leave this group?"
-      : lang === "ru"
-      ? `Исключить пользователя «${memberName}» из группы?`
-      : `Remove "${memberName}" from this group?`;
+      ? t.leave_group_confirm
+      : `${memberName} — ${t.remove_member_confirm}`;
 
     setConfirmState({
-      title: lang === "ru" ? "Подтверждение" : "Confirmation",
+      title: t.confirm,
       message: confirmMessage,
-      confirmLabel: lang === "ru" ? "Подтвердить" : "Confirm",
+      confirmLabel: t.confirm,
       onConfirm: async () => {
         setNotice(null);
         setMessage(null);
@@ -173,9 +148,7 @@ export const MembersPage: React.FC = () => {
             selectClassroom(null);
             await refreshClassrooms();
           } else {
-            setMessage(
-              lang === "ru" ? "Участник исключен из группы." : "Member removed from the group."
-            );
+            setMessage(t.member_removed);
             await fetchMembers();
             await refreshClassrooms();
           }
@@ -183,12 +156,8 @@ export const MembersPage: React.FC = () => {
           await refreshClassrooms();
           setNotice({
             variant: "error",
-            title: lang === "ru" ? "Действие недоступно" : "Action failed",
-            message: getLocalizedApiError(
-              err,
-              lang,
-              lang === "ru" ? "Не удалось удалить участника." : "Failed to remove member."
-            ),
+            title: t.error_generic,
+            message: getLocalizedApiError(err, lang, t.error_generic),
           });
         } finally {
           setSubmitting(false);
@@ -299,10 +268,10 @@ export const MembersPage: React.FC = () => {
                         </span>
                       </div>
                       <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5 tabular-nums">
-                        {lang === "ru" ? "В группе с " : "Joined "}
-                        {new Date(m.created_at).toLocaleDateString(
-                          lang === "ru" ? "ru-RU" : "en-US"
-                        )}
+                        {t.joined_on}{" "}
+                        {new Intl.DateTimeFormat(localeFor(lang), {
+                          dateStyle: "medium",
+                        }).format(new Date(m.created_at))}
                       </p>
                       </div>
                     </div>
@@ -335,17 +304,11 @@ export const MembersPage: React.FC = () => {
                               : "border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400"
                           }`}
                           title={
-                            isTargetSelf
-                              ? lang === "ru"
-                                ? "Выйти из группы"
-                                : "Leave group"
-                              : lang === "ru"
-                              ? "Исключить участника"
-                              : "Remove member"
+                            isTargetSelf ? t.leave : t.remove_member
                           }
                         >
                           {isTargetSelf ? (
-                            <span>{lang === "ru" ? "Выйти" : "Leave"}</span>
+                            <span>{t.leave}</span>
                           ) : (
                             <X className="h-3.5 w-3.5" />
                           )}
@@ -460,7 +423,7 @@ export const MembersPage: React.FC = () => {
       <NoticeModal
         notice={notice}
         onClose={() => setNotice(null)}
-        defaultActionLabel={lang === "ru" ? "Понятно" : "Got it"}
+        defaultActionLabel={t.got_it}
       />
     </div>
   );
