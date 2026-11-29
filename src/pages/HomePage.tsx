@@ -45,14 +45,8 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
     } catch (err) {
       setNotice({
         variant: "error",
-        title: lang === "ru" ? "Не удалось создать группу" : "Could not create group",
-        message: getLocalizedApiError(
-          err,
-          lang,
-          lang === "ru"
-            ? "Проверьте корректность названия группы (от 2 до 100 символов)."
-            : "Please enter a valid group name (2 to 100 characters)."
-        ),
+        title: t.could_not_create_group,
+        message: getLocalizedApiError(err, lang, t.error_generic),
       });
     } finally {
       setCreating(false);
@@ -85,49 +79,28 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
       if (code === "CLASSROOM_CLOSED") {
         setNotice({
           variant: "closed",
-          title: lang === "ru" ? "Вход в группу закрыт" : "Group is closed",
-          message:
-            lang === "ru"
-              ? className
-                ? `Владелец группы «${className}» временно закрыл присоединение по коду приглашения. Попросите владельца открыть доступ в разделе «Настройки» или добавить вас по логину.`
-                : "Владелец этой группы временно закрыл присоединение по коду приглашения. Попросите владельца открыть доступ в разделе «Настройки» или добавить вас по логину."
-              : className
-              ? `The owner of "${className}" has temporarily disabled joining via invite code. Ask the owner to reopen access in Settings or add you by username.`
-              : "The group owner has temporarily disabled joining via invite code. Ask the owner to reopen access in Settings or add you by username.",
+          title: t.group_closed_title,
+          message: className ? `${className} — ${t.group_closed_desc}` : t.group_closed_desc,
         });
       } else if (code === "CLASSROOM_FULL") {
         setNotice({
           variant: "limit",
-          title: lang === "ru" ? "Достигнут лимит участников" : "Group limit reached",
-          message:
-            lang === "ru"
-              ? `В группе${className ? ` «${className}»` : ""} уже достигнуто максимальное количество участников (${
-                  curCount ?? maxCap ?? ""
-                }${maxCap ? ` из ${maxCap}` : ""}). Попросите владельца увеличить лимит или снять ограничение в настройках группы.`
-              : `This group${className ? ` ("${className}")` : ""} has reached its maximum capacity (${
-                  maxCap ?? ""
-                } members). Ask the owner to increase or remove the limit in Settings.`,
+          title: t.group_limit_title,
+          message: maxCap
+            ? `${curCount ?? ""} / ${maxCap} — ${t.limit_reached}`
+            : `${curCount ?? ""} — ${t.limit_reached}`,
         });
       } else if (code === "CLASSROOM_NOT_FOUND" || apiErr?.status === 404) {
         setNotice({
           variant: "warning",
-          title: lang === "ru" ? "Группа не найдена" : "Invalid invite code",
-          message:
-            lang === "ru"
-              ? `Группа с кодом приглашения «${trimmedCode}» не найдена. Проверьте правильность введённого кода.`
-              : `No group was found with invite code "${trimmedCode}". Please verify the code and try again.`,
+          title: t.invalid_invite_title,
+          message: `${trimmedCode} — ${t.invalid_invite_desc}`,
         });
       } else {
         setNotice({
           variant: "error",
-          title: lang === "ru" ? "Не удалось присоединиться" : "Unable to join group",
-          message: getLocalizedApiError(
-            err,
-            lang,
-            lang === "ru"
-              ? "Не удалось выполнить вход по коду приглашения."
-              : "Could not join a group with this invite code."
-          ),
+          title: t.join_failed_title,
+          message: getLocalizedApiError(err, lang, t.error_generic),
         });
       }
     } finally {
@@ -209,20 +182,18 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                           <span aria-hidden="true">·</span>
                           {cr.is_closed ? (
                             <span className="text-red-600 dark:text-red-400 font-semibold">
-                              {lang === "ru" ? "Вход закрыт" : "Closed"}
+                              {t.closed}
                             </span>
                           ) : (
                             <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                              {lang === "ru" ? "Открыт" : "Open"}
+                              {t.open_for_joining}
                             </span>
                           )}
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">
                             {hasCap
                               ? `${count}/${cr.max_members}`
-                              : lang === "ru"
-                              ? `${count} чел.`
-                              : `${count} mbr`}
+                              : `${count} ${t.people_short}`}
                           </span>
                         </div>
 
@@ -308,7 +279,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                   required
                   minLength={2}
                   maxLength={100}
-                  placeholder={lang === "ru" ? "Например: Проектная команда" : "e.g. Product team"}
+                  placeholder={t.group_name_placeholder}
                   value={newClassName}
                   onChange={(e) => setNewClassName(e.target.value)}
                   className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
@@ -349,7 +320,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
       <NoticeModal
         notice={notice}
         onClose={() => setNotice(null)}
-        defaultActionLabel={lang === "ru" ? "Понятно" : "Got it"}
+        defaultActionLabel={t.got_it}
       />
     </div>
   );

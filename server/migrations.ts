@@ -245,6 +245,41 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    name: "direct_message_preferences",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS direct_message_preferences (
+          user_id TEXT NOT NULL,
+          peer_id TEXT NOT NULL,
+          muted INTEGER NOT NULL DEFAULT 0 CHECK (muted IN (0, 1)),
+          blocked INTEGER NOT NULL DEFAULT 0 CHECK (blocked IN (0, 1)),
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, peer_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (peer_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_direct_message_preferences_peer
+          ON direct_message_preferences(peer_id);
+
+        CREATE TABLE IF NOT EXISTS class_chat_mutes (
+          user_id TEXT NOT NULL,
+          classroom_id TEXT NOT NULL,
+          sender_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, classroom_id, sender_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+          FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_class_chat_mutes_scope
+          ON class_chat_mutes(classroom_id, sender_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

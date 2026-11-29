@@ -1,18 +1,21 @@
 import React from "react";
 import type { CalendarEvent } from "../../types.ts";
-import type { Language } from "../../store/ThemeLanguageContext.tsx";
+import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import {
   getEventsForDate,
   getMonthGridCells,
+  getWeekdayShortLabels,
   isSameLocalDay,
   isTodayDate,
 } from "../../utils/calendarDate.ts";
+import { localeFor } from "../../i18n/languages.ts";
 
 interface MonthGridViewProps {
   currentDate: Date;
   events: CalendarEvent[];
   canManage: boolean;
   lang: Language;
+  t: Translations;
   onCreateForDate: (date: Date) => void;
   onSelectEvent: (ev: CalendarEvent) => void;
 }
@@ -22,19 +25,19 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
   events,
   canManage,
   lang,
+  t,
   onCreateForDate,
   onSelectEvent,
 }) => {
   const cells = getMonthGridCells(currentDate);
+  const weekdays = getWeekdayShortLabels(lang);
+  const locale = localeFor(lang);
 
   return (
     <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
       <div className="min-w-[680px]">
         <div className="grid grid-cols-7 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
-          {(lang === "ru"
-            ? ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-            : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-          ).map((d) => (
+          {weekdays.map((d) => (
             <div
               key={d}
               className="py-2.5 text-center text-xs font-bold text-zinc-600 dark:text-zinc-300 border-r last:border-r-0 border-zinc-200 dark:border-zinc-700"
@@ -85,7 +88,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
 
                   {canManage && isCurrentMonth && (
                     <span className="opacity-0 group-hover/cell:opacity-100 text-[10px] font-bold text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-opacity">
-                      + {lang === "ru" ? "добавить" : "add"}
+                      + {t.add_short}
                     </span>
                   )}
                 </div>
@@ -110,10 +113,8 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                         }}
                         className="w-full truncate rounded-md border border-zinc-300 bg-zinc-100 px-1.5 py-0.5 text-left text-[11px] font-semibold text-zinc-900 transition-colors hover:border-zinc-400 hover:bg-zinc-200 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
                         title={`${ev.title} (${new Date(ev.starts_at).toLocaleString(
-                          lang === "ru" ? "ru-RU" : "en-US"
-                        )} — ${new Date(ev.ends_at).toLocaleString(
-                          lang === "ru" ? "ru-RU" : "en-US"
-                        )})`}
+                          locale
+                        )} — ${new Date(ev.ends_at).toLocaleString(locale)})`}
                       >
                         <div className="flex items-center justify-between gap-1 w-full">
                           <span className="truncate">{ev.title}</span>

@@ -1,6 +1,6 @@
 import React from "react";
 import type { CalendarEvent } from "../../types.ts";
-import type { Language } from "../../store/ThemeLanguageContext.tsx";
+import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import {
   getEventDisplayHourForDay,
   getEventsForDate,
@@ -8,12 +8,14 @@ import {
   isSameLocalDay,
   isTodayDate,
 } from "../../utils/calendarDate.ts";
+import { localeFor } from "../../i18n/languages.ts";
 
 interface WeekGridViewProps {
   weekDays: Date[];
   events: CalendarEvent[];
   canManage: boolean;
   lang: Language;
+  t: Translations;
   onCreateForDateHour: (date: Date, hour: number) => void;
   onSelectEvent: (ev: CalendarEvent) => void;
 }
@@ -23,19 +25,20 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
   events,
   canManage,
   lang,
+  t,
   onCreateForDateHour,
   onSelectEvent,
 }) => {
   const hourSlots = getWeekHourSlots(weekDays, events);
   const minHour = hourSlots[0] ?? 8;
-  const locale = lang === "ru" ? "ru-RU" : "en-US";
+  const locale = localeFor(lang);
 
   return (
     <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
       <div className="min-w-[720px]">
         <div className="grid grid-cols-8 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
           <div className="py-2.5 text-center text-xs font-bold text-zinc-500 dark:text-zinc-400 border-r border-zinc-200 dark:border-zinc-700">
-            {lang === "ru" ? "Время" : "Time"}
+            {t.time}
           </div>
           {weekDays.map((day) => {
             const today = isTodayDate(day);
@@ -105,9 +108,7 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                             minute: "2-digit",
                             hour12: false,
                           })}`
-                        : lang === "ru"
-                        ? "весь день"
-                        : "all day";
+                        : t.all_day;
 
                       return (
                         <button

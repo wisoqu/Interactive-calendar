@@ -125,7 +125,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     } catch (err) {
       showError(
         err,
-        lang === "ru" ? "Не удалось изменить имя пользователя." : "Failed to update username."
+        t.error_generic
       );
     } finally {
       setUsernameBusy(false);
@@ -154,13 +154,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       if (err instanceof ApiError && err.code === "SAME_PASSWORD") {
         setStatus({
           kind: "error",
-          text:
-            lang === "ru"
-              ? "Новый пароль совпадает с текущим."
-              : "The new password matches the current one.",
+          text: t.error_generic,
         });
       } else {
-        showError(err, lang === "ru" ? "Не удалось изменить пароль." : "Failed to change password.");
+        showError(err, t.error_generic);
       }
     } finally {
       setPasswordBusy(false);

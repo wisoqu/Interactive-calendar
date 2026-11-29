@@ -24,6 +24,24 @@ import {
   getCropTransform,
 } from "../src/utils/avatarCrop.ts";
 import { translationDict } from "../src/store/ThemeLanguageContext.tsx";
+import {
+  LANGUAGE_CODES,
+  LANGUAGE_OPTIONS,
+  isRtlLanguage,
+  localeFor,
+  resolveLanguage,
+} from "../src/i18n/languages.ts";
+import {
+  angleToHour12,
+  angleToMinute,
+  formatClockTime,
+  hour12ForHour,
+  hourFrom12,
+  hourToAngle,
+  minuteToAngle,
+  periodForHour,
+  pointToClockAngle,
+} from "../src/utils/clock.ts";
 import { ApiError } from "../src/api/client.ts";
 import type { CalendarEvent } from "../src/types.ts";
 
@@ -372,6 +390,94 @@ async function runAllTests() {
           );
         }
       }
+    });
+
+    await runStep("All seven languages ship complete, distinct dictionaries", async () => {
+      const referenceKeys = Object.keys(translationDict.ru).sort();
+      assert.equal(referenceKeys.length, 273);
+
+      for (const code of LANGUAGE_CODES) {
+        const dict = translationDict[code];
+        assert.deepEqual(Object.keys(dict).sort(), referenceKeys, `${code} key set must match ru`);
+        for (const key of referenceKeys) {
+          assert.equal(
+            typeof (dict as unknown as Record<string, string>)[key],
+            "string",
+            `${code}.${key} must be a string`
+          );
+          assert.ok(
+            (dict as unknown as Record<string, string>)[key].trim().length > 0,
+            `${code}.${key} must not be empty`
+          );
+        }
+      }
+
+      // Placeholder dictionaries are rejected: core copy must actually be translated.
+      for (const code of ["ko", "ja", "zh", "fr", "ar"] as const) {
+        assert.notEqual(translationDict[code].app_title, translationDict.en.app_title, code);
+        assert.notEqual(
+          translationDict[code].chat_placeholder,
+          translationDict.en.chat_placeholder,
+          code
+        );
+        assert.notEqual(translationDict[code].choose_language, translationDict.en.choose_language, code);
+        const identical = referenceKeys.filter(
+          (key) =>
+            (translationDict[code] as unknown as Record<string, string>)[key] ===
+            (translationDict.en as unknown as Record<string, string>)[key]
+        );
+        assert.ok(
+          identical.length < 12,
+          `${code} still looks like an English placeholder (${identical.length} identical strings)`
+        );
+      }
+
+      assert.deepEqual(
+        LANGUAGE_OPTIONS.map((option) => option.code),
+        ["ru", "en", "ko", "ja", "zh", "fr", "ar"]
+      );
+      assert.deepEqual(
+        LANGUAGE_OPTIONS.map((option) => option.native),
+        ["Русский", "English", "한국어", "日本語", "中文", "Français", "العربية"]
+      );
+      assert.equal(localeFor("ru"), "ru-RU");
+      assert.equal(localeFor("ar"), "ar-EG");
+      assert.equal(isRtlLanguage("ar"), true);
+      assert.equal(isRtlLanguage("fr"), false);
+
+      assert.equal(resolveLanguage("ko", ["en-US"]), "ko");
+      assert.equal(resolveLanguage(null, ["fr-CA", "en-US"]), "fr");
+      assert.equal(resolveLanguage("nope", ["ja-JP"]), "ja");
+      assert.equal(resolveLanguage(null, ["unknown"]), "ru");
+      assert.equal(resolveLanguage(undefined, []), "ru");
+    });
+
+    await runStep("Analog clock geometry maps pointer positions to hands", async () => {
+      const center = { x: 100, y: 100 };
+      assert.equal(pointToClockAngle({ x: 100, y: 0 }, center), 0);
+      assert.equal(pointToClockAngle({ x: 200, y: 100 }, center), 90);
+      assert.equal(pointToClockAngle({ x: 100, y: 200 }, center), 180);
+      assert.equal(pointToClockAngle({ x: 0, y: 100 }, center), 270);
+      assert.equal(pointToClockAngle({ x: 100, y: 10 }, center), 0);
+
+      assert.equal(angleToHour12(0), 12);
+      assert.equal(angleToHour12(29), 1);
+      assert.equal(angleToHour12(90), 3);
+      assert.equal(angleToHour12(359), 12);
+      assert.equal(angleToMinute(0), 0);
+      assert.equal(angleToMinute(90), 15);
+      assert.equal(angleToMinute(359), 0);
+
+      assert.equal(hour12ForHour(0), 12);
+      assert.equal(hour12ForHour(13), 1);
+      assert.equal(periodForHour(11), "AM");
+      assert.equal(periodForHour(12), "PM");
+      assert.equal(hourFrom12(12, "AM"), 0);
+      assert.equal(hourFrom12(12, "PM"), 12);
+      assert.equal(hourFrom12(3, "PM"), 15);
+      assert.equal(hourToAngle(3, 30), 105);
+      assert.equal(minuteToAngle(30), 180);
+      assert.equal(formatClockTime(7, 5), "07:05");
     });
 
     console.log("\n2. Health, Security Headers, JSON 404 & Auth Config");
@@ -1964,6 +2070,307 @@ async function runAllTests() {
       assert.ok(historyAfterLeaving.data.messages.length >= 4);
     });
 
+    await runStep("Chat preferences mute and block specific people", async () => {
+      const aliceJar = new CookieJar();
+      const bobJar = new CookieJar();
+      for (const [name, jar] of [
+        ["pref_alice", aliceJar],
+        ["pref_bob", bobJar],
+      ] as Array<[string, CookieJar]>) {
+        assert.equal(
+          (
+            await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+              body: { username: name, password: "Password123!" },
+            })
+          ).status,
+          201
+        );
+        assert.equal(
+          (
+            await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+              jar,
+              body: { username: name, password: "Password123!" },
+            })
+          ).status,
+          200
+        );
+      }
+
+      const alice = (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: aliceJar })).data;
+      const bob = (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: bobJar })).data;
+
+      const created = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: aliceJar,
+        body: { name: "Preferences Class" },
+      });
+      assert.equal(created.status, 201);
+      const prefClassId = created.data.id;
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+            jar: bobJar,
+            body: { invite_code: created.data.invite_code },
+          })
+        ).status,
+        200
+      );
+
+      // --- Direct messages -------------------------------------------------
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", `/api/dm/${bob.id}/messages`, {
+            jar: aliceJar,
+            body: { body: "First direct message" },
+          })
+        ).status,
+        201
+      );
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/dm/summary", { jar: bobJar })).data.unread_count,
+        1
+      );
+
+      const noParams = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/dm/${alice.id}/preferences`,
+        { jar: bobJar, body: {} }
+      );
+      assert.equal(noParams.status, 400);
+      assert.equal(noParams.data.code, "INVALID_INPUT");
+
+      const wrongType = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/dm/${alice.id}/preferences`,
+        { jar: bobJar, body: { muted: "yes" } }
+      );
+      assert.equal(wrongType.status, 400);
+
+      const unknownPrefField = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/dm/${alice.id}/preferences`,
+        { jar: bobJar, body: { muted: true, role: "admin" } }
+      );
+      assert.equal(unknownPrefField.status, 400);
+      assert.equal(unknownPrefField.data.code, "UNKNOWN_FIELD");
+
+      const selfPrefs = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/dm/${bob.id}/preferences`,
+        { jar: bobJar, body: { muted: true } }
+      );
+      assert.equal(selfPrefs.status, 400);
+      assert.equal(selfPrefs.data.code, "SELF_MESSAGE");
+
+      const muted = await apiRequest(srv.baseUrl, "PATCH", `/api/dm/${alice.id}/preferences`, {
+        jar: bobJar,
+        body: { muted: true },
+      });
+      assert.equal(muted.status, 200);
+      assert.deepEqual(
+        { muted: muted.data.muted, blocked: muted.data.blocked },
+        { muted: true, blocked: false }
+      );
+
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/dm/summary", { jar: bobJar })).data.unread_count,
+        0,
+        "muting must suppress unread notifications"
+      );
+      const mutedContacts = await apiRequest(srv.baseUrl, "GET", "/api/dm/conversations", {
+        jar: bobJar,
+      });
+      const mutedThread = mutedContacts.data.conversations.find(
+        (conversation: any) => conversation.user_id === alice.id
+      );
+      assert.equal(mutedThread.muted, true);
+      assert.equal(mutedThread.unread_count, 0);
+
+      // Muting never hides history; the thread is still readable.
+      const mutedHistory = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/dm/${alice.id}/messages`,
+        { jar: bobJar }
+      );
+      assert.equal(mutedHistory.status, 200);
+      assert.equal(mutedHistory.data.peer.muted, true);
+      assert.ok(mutedHistory.data.messages.length >= 1);
+
+      const blocked = await apiRequest(srv.baseUrl, "PATCH", `/api/dm/${alice.id}/preferences`, {
+        jar: bobJar,
+        body: { blocked: true },
+      });
+      assert.equal(blocked.status, 200);
+      assert.equal(blocked.data.blocked, true);
+      assert.equal(blocked.data.muted, true, "blocking keeps the existing mute flag");
+
+      const aliceBlockedSend = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/dm/${bob.id}/messages`,
+        { jar: aliceJar, body: { body: "Are you there?" } }
+      );
+      assert.equal(aliceBlockedSend.status, 403);
+      assert.equal(aliceBlockedSend.data.code, "DM_BLOCKED");
+
+      const bobBlockedSend = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/dm/${alice.id}/messages`,
+        { jar: bobJar, body: { body: "I blocked you" } }
+      );
+      assert.equal(bobBlockedSend.status, 403);
+      assert.equal(bobBlockedSend.data.code, "DM_BLOCKED");
+
+      const aliceSeesBlock = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/dm/${bob.id}/messages`,
+        { jar: aliceJar }
+      );
+      assert.equal(aliceSeesBlock.status, 200);
+      assert.equal(aliceSeesBlock.data.peer.blocked_by_peer, true);
+      assert.equal(aliceSeesBlock.data.peer.blocked, false);
+
+      // Reversible: unblocking restores delivery, muting stays independent.
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "PATCH", `/api/dm/${alice.id}/preferences`, {
+            jar: bobJar,
+            body: { blocked: false },
+          })
+        ).data.blocked,
+        false
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", `/api/dm/${bob.id}/messages`, {
+            jar: aliceJar,
+            body: { body: "Back again" },
+          })
+        ).status,
+        201
+      );
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/dm/summary", { jar: bobJar })).data.unread_count,
+        0,
+        "still muted, so the second message must not raise the badge"
+      );
+
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "PATCH", `/api/dm/${alice.id}/preferences`, {
+            jar: bobJar,
+            body: { muted: false },
+          })
+        ).data.muted,
+        false
+      );
+      assert.ok(
+        (await apiRequest(srv.baseUrl, "GET", "/api/dm/summary", { jar: bobJar })).data
+          .unread_count >= 2,
+        "unmuting restores the unread counter"
+      );
+
+      // --- Group chat ------------------------------------------------------
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${prefClassId}/chat/messages`, {
+            jar: aliceJar,
+            body: { body: "Group one" },
+          })
+        ).status,
+        201
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${prefClassId}/chat/messages`, {
+            jar: aliceJar,
+            body: { body: "Group two" },
+          })
+        ).status,
+        201
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${prefClassId}/chat/summary`, {
+            jar: bobJar,
+          })
+        ).data.unread_count,
+        2
+      );
+
+      const emptyMutes = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${prefClassId}/chat/mutes`,
+        { jar: bobJar }
+      );
+      assert.deepEqual(emptyMutes.data.muted_user_ids, []);
+
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "PATCH",
+            `/api/classrooms/${prefClassId}/chat/mutes/${alice.id}`,
+            { jar: bobJar, body: { muted: true } }
+          )
+        ).status,
+        200
+      );
+      assert.deepEqual(
+        (
+          await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${prefClassId}/chat/mutes`, {
+            jar: bobJar,
+          })
+        ).data.muted_user_ids,
+        [alice.id]
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${prefClassId}/chat/summary`, {
+            jar: bobJar,
+          })
+        ).data.unread_count,
+        0,
+        "muting one sender removes their messages from the badge"
+      );
+
+      const selfMute = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${prefClassId}/chat/mutes/${bob.id}`,
+        { jar: bobJar, body: { muted: true } }
+      );
+      assert.equal(selfMute.status, 400);
+
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "PATCH",
+            `/api/classrooms/${prefClassId}/chat/mutes/${alice.id}`,
+            { jar: bobJar, body: { muted: false } }
+          )
+        ).status,
+        200
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${prefClassId}/chat/summary`, {
+            jar: bobJar,
+          })
+        ).data.unread_count,
+        2,
+        "unmuting restores the group badge"
+      );
+    });
+
     await runStep("Old databases upgrade to the latest schema idempotently", async () => {
       const oldDbPath = path.join(tmpDir, "old_schema.sqlite");
       const oldDb = new Database(oldDbPath);
@@ -2039,7 +2446,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 4);
+        assert.equal(version, 5);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -2062,6 +2469,14 @@ async function runAllTests() {
           (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM direct_message_read_state").get() as { count: number }).count,
           0
         );
+        assert.equal(
+          (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM direct_message_preferences").get() as { count: number }).count,
+          0
+        );
+        assert.equal(
+          (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM class_chat_mutes").get() as { count: number }).count,
+          0
+        );
       } finally {
         await oldSrv.close();
       }
@@ -2075,7 +2490,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          4
+          5
         );
       } finally {
         await oldSrvAgain.close();

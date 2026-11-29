@@ -1,13 +1,24 @@
-import React, { useEffect, useState } from "react";
-import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, Trash2, X } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CalendarDays,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
+import { localeFor } from "../../i18n/languages.ts";
 import {
   findEventConflict,
   formatLocalDatePart,
   formatLocalInput,
   getMonthName,
 } from "../../utils/calendarDate.ts";
+import { AnalogClockPicker } from "./AnalogClockPicker.tsx";
 
 interface EventEditorModalProps {
   open: boolean;
@@ -29,7 +40,44 @@ interface EventEditorModalProps {
   onDelete?: (eventId: string) => void;
 }
 
-type PickerStep = "start_date" | "start_time" | "end_date" | "end_time";
+type ScheduleTarget = "start" | "end";
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function splitLocalValue(value: string, fallbackTime = "10:00"): { date: string; time: string } {
+  const fallbackDate = formatLocalDatePart(new Date());
+  if (!value || !value.includes("T")) {
+    return { date: fallbackDate, time: fallbackTime };
+  }
+  const [rawDate, rawTime] = value.split("T");
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : fallbackDate;
+  const time = /^\d{2}:\d{2}/.test(rawTime) ? rawTime.slice(0, 5) : fallbackTime;
+  return { date, time };
+}
+
+function timeToParts(time: string): { hour: number; minute: number } {
+  const [rawHour, rawMinute] = time.split(":");
+  const hour = Number(rawHour);
+  const minute = Number(rawMinute);
+  return {
+    hour: Number.isFinite(hour) ? Math.min(23, Math.max(0, hour)) : 10,
+    minute: Number.isFinite(minute) ? Math.min(59, Math.max(0, minute)) : 0,
+  };
+}
+
+function shiftLocal(value: string, minutes: number): string {
+  const [date, time] = value.split("T");
+  const { hour, minute } = timeToParts(time || "10:00");
+  const base = new Date(`${date}T${pad(hour)}:${pad(minute)}`);
+  if (Number.isNaN(base.getTime())) {
+    const now = new Date();
+    now.setMinutes(now.getMinutes() + minutes);
+    return formatLocalInput(now.toISOString());
+  }
+  return formatLocalInput(new Date(base.getTime() + minutes * 60000).toISOString());
+}
 
 export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   open,
@@ -52,9 +100,10 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [dateTarget, setDateTarget] = useState<ScheduleTarget | null>(null);
+  const [clockTarget, setClockTarget] = useState<ScheduleTarget | null>(null);
   const [pickerMonth, setPickerMonth] = useState(new Date());
-  const [pickerStep, setPickerStep] = useState<PickerStep>("start_date");
+  const [clockDraft, setClockDraft] = useState({ hour: 10, minute: 0 });
 
   // Reset form state cleanly every time the modal opens
   useEffect(() => {
@@ -65,8 +114,8 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     setEndsAt(initialEndsAt);
     setFormError(null);
     setSubmitting(false);
-    setShowDatePicker(false);
-    setPickerStep("start_date");
+    setDateTarget(null);
+    setClockTarget(null);
     const base = initialStartsAt ? new Date(initialStartsAt) : new Date();
     setPickerMonth(Number.isNaN(base.getTime()) ? new Date() : base);
   }, [open, editingEventId, initialTitle, initialDesc, initialStartsAt, initialEndsAt]);
@@ -74,17 +123,42 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (showDatePicker) {
-          setShowDatePicker(false);
-          return;
-        }
-        onClose();
+      if (e.key !== "Escape") return;
+      if (clockTarget) {
+        setClockTarget(null);
+        return;
       }
+      if (dateTarget) {
+        setDateTarget(null);
+        return;
+      }
+      onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, showDatePicker, onClose]);
+  }, [open, clockTarget, dateTarget, onClose]);
+
+  const startParts = useMemo(() => splitLocalValue(startsAt, "10:00"), [startsAt]);
+  const endParts = useMemo(() => splitLocalValue(endsAt, "11:00"), [endsAt]);
+
+  const weekdayLabels = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(localeFor(lang), { weekday: "short" });
+    // 1 January 2024 was a Monday.
+    return Array.from({ length: 7 }, (_, index) =>
+      formatter.format(new Date(2024, 0, 1 + index))
+    );
+  }, [lang]);
+
+  const formatScheduleDate = (datePart: string): string => {
+    const date = new Date(`${datePart}T12:00`);
+    if (Number.isNaN(date.getTime())) return datePart;
+    return new Intl.DateTimeFormat(localeFor(lang), {
+      weekday: "short",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(date);
+  };
 
   if (!open) return null;
 
@@ -93,84 +167,62 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
       ? findEventConflict(existingEvents, new Date(startsAt), new Date(endsAt), editingEventId, lang)
       : null;
 
-  const handleSelectStartDate = (pickedDate: Date) => {
-    const datePart = formatLocalDatePart(pickedDate);
-    let timePart = "10:00";
-    if (startsAt && startsAt.includes("T")) {
-      timePart = startsAt.split("T")[1].slice(0, 5);
+  const ensureEndAfterStart = (nextStart: string) => {
+    const startObj = new Date(nextStart);
+    if (Number.isNaN(startObj.getTime())) return;
+    const currentEnd = endsAt ? new Date(endsAt) : null;
+    if (!currentEnd || Number.isNaN(currentEnd.getTime()) || currentEnd <= startObj) {
+      setEndsAt(formatLocalInput(new Date(startObj.getTime() + 60 * 60 * 1000).toISOString()));
     }
-
-    const newStart = `${datePart}T${timePart}`;
-    setStartsAt(newStart);
-
-    const startObj = new Date(newStart);
-    if (!endsAt || new Date(endsAt) <= startObj) {
-      const endD = new Date(startObj.getTime() + 60 * 60 * 1000);
-      setEndsAt(formatLocalInput(endD.toISOString()));
-    }
-
-    setPickerStep("start_time");
   };
 
-  const handleSelectStartTime = (timeStr: string) => {
-    let datePart = formatLocalDatePart(new Date());
-    if (startsAt && startsAt.includes("T")) {
-      datePart = startsAt.split("T")[0];
-    }
-
-    const newStart = `${datePart}T${timeStr}`;
-    setStartsAt(newStart);
-
-    const startObj = new Date(newStart);
-    const endObj = endsAt ? new Date(endsAt) : new Date(startObj.getTime() + 3600000);
-    if (Number.isNaN(endObj.getTime()) || endObj <= startObj) {
-      const newEndObj = new Date(startObj.getTime() + 3600000);
-      setEndsAt(formatLocalInput(newEndObj.toISOString()));
-    }
-
-    setPickerStep("end_date");
+  const updateStartTime = (time: string) => {
+    const next = `${startParts.date}T${time}`;
+    setStartsAt(next);
+    ensureEndAfterStart(next);
   };
 
-  const handleSelectEndDate = (pickedDate: Date) => {
-    const datePart = formatLocalDatePart(pickedDate);
-    let timePart = "11:00";
-    if (endsAt && endsAt.includes("T")) {
-      timePart = endsAt.split("T")[1].slice(0, 5);
-    }
+  const updateStartDate = (date: string) => {
+    const next = `${date}T${startParts.time}`;
+    setStartsAt(next);
+    ensureEndAfterStart(next);
+    setDateTarget(null);
+  };
 
-    const candidateEnd = `${datePart}T${timePart}`;
-    if (startsAt) {
-      const sObj = new Date(startsAt);
-      const eObj = new Date(candidateEnd);
-      if (!Number.isNaN(sObj.getTime()) && !Number.isNaN(eObj.getTime()) && eObj <= sObj) {
-        const startDateOnly = startsAt.split("T")[0];
-        if (datePart < startDateOnly) {
-          setFormError(
-            lang === "ru"
-              ? "Дата окончания не может быть раньше даты начала."
-              : "End date cannot be earlier than start date."
-          );
-          return;
-        }
-      }
-    }
+  const updateEndTime = (time: string) => {
+    setEndsAt(`${endParts.date}T${time}`);
+  };
 
+  const updateEndDate = (date: string) => {
+    if (date < startParts.date) {
+      setFormError(t.event_order_error);
+      return;
+    }
     setFormError(null);
-    setEndsAt(candidateEnd);
-    setPickerStep("end_time");
+    setEndsAt(`${date}T${endParts.time}`);
+    setDateTarget(null);
   };
 
-  const handleSelectEndTime = (timeStr: string) => {
-    let datePart = formatLocalDatePart(new Date());
-    if (endsAt && endsAt.includes("T")) {
-      datePart = endsAt.split("T")[0];
-    } else if (startsAt && startsAt.includes("T")) {
-      datePart = startsAt.split("T")[0];
-    }
+  const openClock = (target: ScheduleTarget) => {
+    const parts = target === "start" ? startParts : endParts;
+    setClockDraft(timeToParts(parts.time));
+    setClockTarget(target);
+    setDateTarget(null);
+  };
 
-    setFormError(null);
-    setEndsAt(`${datePart}T${timeStr}`);
-    setShowDatePicker(false);
+  const applyClock = () => {
+    const time = `${pad(clockDraft.hour)}:${pad(clockDraft.minute)}`;
+    if (clockTarget === "start") updateStartTime(time);
+    else if (clockTarget === "end") updateEndTime(time);
+    setClockTarget(null);
+  };
+
+  const openDatePicker = (target: ScheduleTarget) => {
+    const parts = target === "start" ? startParts : endParts;
+    const base = new Date(`${parts.date}T12:00`);
+    setPickerMonth(Number.isNaN(base.getTime()) ? new Date() : base);
+    setDateTarget(target);
+    setClockTarget(null);
   };
 
   const getPickerGridCells = () => {
@@ -204,11 +256,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
 
     const cleanTitle = title.trim();
     if (cleanTitle.length < 2 || cleanTitle.length > 150) {
-      setFormError(
-        lang === "ru"
-          ? "Название события должно содержать от 2 до 150 символов."
-          : "Event title must be between 2 and 150 characters."
-      );
+      setFormError(t.event_title_error);
       return;
     }
 
@@ -216,20 +264,12 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     const ex = new Date(endsAt);
 
     if (Number.isNaN(s.getTime()) || Number.isNaN(ex.getTime())) {
-      setFormError(
-        lang === "ru"
-          ? "Укажите корректные дату и время начала и окончания."
-          : "Please enter valid start and end dates and times."
-      );
+      setFormError(t.event_datetime_error);
       return;
     }
 
     if (ex <= s) {
-      setFormError(
-        lang === "ru"
-          ? "Время окончания события должно быть позже времени начала."
-          : "Event end time must be after start time."
-      );
+      setFormError(t.event_order_error);
       return;
     }
 
@@ -242,12 +282,70 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
         endsAtIso: ex.toISOString(),
       });
     } catch (err: any) {
-      setFormError(
-        err?.message || (lang === "ru" ? "Не удалось сохранить событие." : "Failed to save event.")
-      );
+      setFormError(err?.message || t.error_generic);
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const renderScheduleCard = (target: ScheduleTarget) => {
+    const parts = target === "start" ? startParts : endParts;
+    const isStart = target === "start";
+    const label = isStart ? t.clock_start : t.clock_end;
+    return (
+      <div
+        id={`event-${target}-card`}
+        className={`rounded-2xl border p-3.5 transition ${
+          isStart
+            ? "border-emerald-600/20 bg-emerald-50/40 dark:border-emerald-500/20 dark:bg-emerald-950/20"
+            : "border-rose-600/20 bg-rose-50/40 dark:border-rose-500/20 dark:bg-rose-950/20"
+        }`}
+      >
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                isStart ? "bg-emerald-500" : "bg-rose-500"
+              }`}
+            />
+            {label}
+          </p>
+          <span className="rounded-full bg-white/70 px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-zinc-500 shadow-sm dark:bg-zinc-800/70 dark:text-zinc-400">
+            {parts.time}
+          </span>
+        </div>
+
+        <button
+          id={`event-${target}-input`}
+          type="button"
+          onClick={() => openDatePicker(target)}
+          aria-expanded={dateTarget === target}
+          aria-controls="event-date-panel"
+          className="flex w-full items-center gap-2 rounded-xl border border-zinc-200/90 bg-white/85 px-2.5 py-2 text-start text-[11px] font-bold text-zinc-800 shadow-sm outline-none transition hover:border-zinc-400 focus-visible:ring-2 focus-visible:ring-zinc-900/20 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100"
+        >
+          <CalendarDays className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+          <span className="min-w-0 flex-1 truncate">{formatScheduleDate(parts.date)}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        </button>
+
+        <button
+          id={`event-${target}-time-btn`}
+          type="button"
+          onClick={() => openClock(target)}
+          aria-expanded={clockTarget === target}
+          aria-controls="clock-panel"
+          className="group mt-2 flex w-full items-center justify-between gap-2 rounded-xl bg-zinc-900 px-3 py-2.5 text-white shadow-md shadow-zinc-900/15 outline-none transition hover:bg-zinc-800 focus-visible:ring-2 focus-visible:ring-zinc-900/30 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+        >
+          <span className="font-mono text-2xl font-extrabold tracking-tight tabular-nums">
+            {parts.time}
+          </span>
+          <span className="flex items-center gap-1.5 text-[10px] font-bold opacity-80">
+            <Clock3 className="h-3.5 w-3.5" />
+            {t.clock_title}
+          </span>
+        </button>
+      </div>
+    );
   };
 
   return (
@@ -260,23 +358,28 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-[28px] border border-white/70 bg-white/85 p-6 text-zinc-900 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/85 dark:text-zinc-100"
+        className="relative max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-[30px] border border-white/70 bg-white/90 p-6 text-zinc-900 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/90 dark:text-zinc-100"
       >
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-white"
-          aria-label="Close"
+          className="absolute end-4 top-4 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-white"
+          aria-label={t.close}
         >
           <X className="h-5 w-5" />
         </button>
 
-        <h3
-          className="text-xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50"
-          id="event-editor-title"
-        >
-          {editingEventId ? t.edit_event_title : t.create_event_title}
-        </h3>
+        <div className="pe-10">
+          <h3
+            className="text-xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50"
+            id="event-editor-title"
+          >
+            {editingEventId ? t.edit_event_title : t.create_event_title}
+          </h3>
+          <p className="mt-0.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+            {t.event_schedule}
+          </p>
+        </div>
 
         {formError && (
           <div
@@ -291,7 +394,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
           <div>
             <label
               htmlFor="event-title-input"
-              className="text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1.5 block"
+              className="mb-1.5 block text-xs font-bold text-zinc-700 dark:text-zinc-300"
             >
               {t.event_title_label}
             </label>
@@ -311,7 +414,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
           <div>
             <label
               htmlFor="event-desc-input"
-              className="text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1.5 block"
+              className="mb-1.5 block text-xs font-bold text-zinc-700 dark:text-zinc-300"
             >
               {t.event_desc_label}
             </label>
@@ -326,301 +429,154 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
             />
           </div>
 
-          {/* 4-step Date & Time Picker */}
-          <div className="space-y-2 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-3 dark:border-zinc-700/70 dark:bg-zinc-800/40">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
-                <CalendarDays className="h-3.5 w-3.5 shrink-0" />
-                <span>{lang === "ru" ? "Быстрый выбор на календаре" : "Quick calendar picker"}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const base = startsAt ? new Date(startsAt) : new Date();
-                  setPickerMonth(Number.isNaN(base.getTime()) ? new Date() : base);
-                  setShowDatePicker(!showDatePicker);
-                }}
-                className="cursor-pointer whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-              >
-                {showDatePicker
-                  ? lang === "ru"
-                    ? "Скрыть"
-                    : "Hide"
-                  : lang === "ru"
-                  ? "Открыть календарь"
-                  : "Open picker"}
-              </button>
-            </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {renderScheduleCard("start")}
+            {renderScheduleCard("end")}
+          </div>
 
-            {showDatePicker && (
-              <div className="mt-2 rounded-2xl border border-zinc-200/80 bg-white/90 p-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-900/90">
-                <div className="grid grid-cols-4 gap-1 mb-3 pb-2 border-b border-zinc-200 dark:border-zinc-800 text-[11px] font-bold">
-                  {(
-                    [
-                      ["start_date", lang === "ru" ? "1. Дата нач." : "1. Start date"],
-                      ["start_time", lang === "ru" ? "2. Время нач." : "2. Start time"],
-                      ["end_date", lang === "ru" ? "3. Дата кон." : "3. End date"],
-                      ["end_time", lang === "ru" ? "4. Время кон." : "4. End time"],
-                    ] as const
-                  ).map(([stepKey, label]) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
+              {t.quick_picker}
+            </span>
+            {[30, 60, 90].map((minutes) => (
+              <button
+                key={minutes}
+                type="button"
+                id={`event-duration-${minutes}`}
+                onClick={() => setEndsAt(shiftLocal(startsAt, minutes))}
+                className="rounded-full border border-zinc-200 bg-white/80 px-2.5 py-1 text-[10px] font-bold text-zinc-600 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
+              >
+                +{minutes} {t.clock_minutes}
+              </button>
+            ))}
+          </div>
+
+          {clockTarget && (
+            <div
+              id="clock-panel"
+              className="rounded-2xl border border-zinc-200/90 bg-white/85 p-4 shadow-sm dark:border-zinc-700/70 dark:bg-zinc-800/50"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs font-extrabold text-zinc-800 dark:text-zinc-100">
+                  <Clock3 className="h-4 w-4" />
+                  {clockTarget === "start" ? t.clock_start : t.clock_end}
+                </p>
+                <span className="font-mono text-[11px] font-bold tabular-nums text-zinc-500 dark:text-zinc-400">
+                  {formatScheduleDate(clockTarget === "start" ? startParts.date : endParts.date)}
+                </span>
+              </div>
+
+              <AnalogClockPicker
+                hour={clockDraft.hour}
+                minute={clockDraft.minute}
+                onChange={(hour, minute) => setClockDraft({ hour, minute })}
+                idPrefix="event-clock"
+              />
+
+              <div className="mt-3 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setClockTarget(null)}
+                  className="rounded-xl border border-zinc-200 bg-white/80 px-3 py-1.5 text-[11px] font-bold text-zinc-600 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-300"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="button"
+                  id="clock-done-btn"
+                  onClick={applyClock}
+                  className="rounded-xl bg-zinc-900 px-4 py-1.5 text-[11px] font-bold text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                >
+                  {t.clock_done}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {dateTarget && (
+            <div
+              id="event-date-panel"
+              className="rounded-2xl border border-zinc-200/90 bg-white/90 p-3.5 shadow-sm dark:border-zinc-700/70 dark:bg-zinc-900/80"
+            >
+              <div className="mb-3 flex items-center justify-between border-b border-zinc-200 pb-2 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPickerMonth(new Date(pickerMonth.getFullYear(), pickerMonth.getMonth() - 1, 1))
+                  }
+                  className="rounded-lg border border-zinc-200 bg-white/70 p-1 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:hover:bg-zinc-800"
+                  aria-label={t.previous}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span className="text-xs font-bold">{getMonthName(pickerMonth, lang)}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPickerMonth(new Date(pickerMonth.getFullYear(), pickerMonth.getMonth() + 1, 1))
+                  }
+                  className="rounded-lg border border-zinc-200 bg-white/70 p-1 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:hover:bg-zinc-800"
+                  aria-label={t.next}
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="mb-1 grid grid-cols-7 text-center text-[10px] font-bold text-zinc-400">
+                {weekdayLabels.map((day, index) => (
+                  <div key={index}>{day}</div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-7 gap-1">
+                {getPickerGridCells().map((cell, idx) => {
+                  const cellDateStr = formatLocalDatePart(cell.date);
+                  const selectedDate = dateTarget === "start" ? startParts.date : endParts.date;
+                  const isSelected = cellDateStr === selectedDate;
+                  return (
                     <button
-                      key={stepKey}
+                      key={idx}
                       type="button"
-                      onClick={() => setPickerStep(stepKey)}
-                      className={`px-2 py-1 text-center transition-colors cursor-pointer truncate ${
-                        pickerStep === stepKey
-                          ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                          : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+                      onClick={() => {
+                        if (dateTarget === "start") updateStartDate(cellDateStr);
+                        else updateEndDate(cellDateStr);
+                      }}
+                      className={`rounded-lg border py-1.5 text-center text-xs font-bold tabular-nums transition-colors ${
+                        isSelected
+                          ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                          : cell.currentMonth
+                          ? "border-transparent text-zinc-900 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                          : "border-transparent text-zinc-400 dark:text-zinc-600"
                       }`}
                     >
-                      {label}
+                      {cell.date.getDate()}
                     </button>
-                  ))}
-                </div>
-
-                {(pickerStep === "start_date" || pickerStep === "end_date") && (
-                  <div>
-                    <div className="text-xs font-bold text-center mb-2 text-zinc-700 dark:text-zinc-300">
-                      {pickerStep === "start_date"
-                        ? lang === "ru"
-                          ? "Шаг 1 из 4: выберите дату начала"
-                          : "Step 1 of 4: choose start date"
-                        : lang === "ru"
-                        ? "Шаг 3 из 4: выберите дату окончания"
-                        : "Step 3 of 4: choose end date"}
-                    </div>
-
-                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-200 dark:border-zinc-800">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPickerMonth(
-                            new Date(pickerMonth.getFullYear(), pickerMonth.getMonth() - 1, 1)
-                          )
-                        }
-                        className="cursor-pointer rounded-lg border border-zinc-200 bg-white/70 p-1 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:hover:bg-zinc-800"
-                      >
-                        <ChevronLeft className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="text-xs font-bold">{getMonthName(pickerMonth, lang)}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPickerMonth(
-                            new Date(pickerMonth.getFullYear(), pickerMonth.getMonth() + 1, 1)
-                          )
-                        }
-                        className="cursor-pointer rounded-lg border border-zinc-200 bg-white/70 p-1 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:hover:bg-zinc-800"
-                      >
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-7 text-center text-[10px] font-bold text-zinc-400 mb-1">
-                      {(lang === "ru"
-                        ? ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
-                        : ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
-                      ).map((d, i) => (
-                        <div key={i}>{d}</div>
-                      ))}
-                    </div>
-
-                    <div className="grid grid-cols-7 gap-1">
-                      {getPickerGridCells().map((cell, idx) => {
-                        const cellDateStr = formatLocalDatePart(cell.date);
-                        const targetDateStr =
-                          pickerStep === "start_date"
-                            ? startsAt
-                              ? startsAt.split("T")[0]
-                              : ""
-                            : endsAt
-                            ? endsAt.split("T")[0]
-                            : "";
-                        const isSelected = cellDateStr === targetDateStr;
-
-                        return (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => {
-                              if (pickerStep === "start_date") {
-                                handleSelectStartDate(cell.date);
-                              } else {
-                                handleSelectEndDate(cell.date);
-                              }
-                            }}
-                            className={`py-1.5 text-xs font-bold tabular-nums cursor-pointer text-center transition-colors border ${
-                              isSelected
-                                ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100"
-                                : cell.currentMonth
-                                ? "hover:bg-zinc-100 dark:hover:bg-zinc-800 border-transparent text-zinc-900 dark:text-zinc-100"
-                                : "text-zinc-400 dark:text-zinc-600 border-transparent"
-                            }`}
-                          >
-                            {cell.date.getDate()}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {pickerStep === "start_time" && (
-                  <div className="space-y-3">
-                    <div className="text-xs font-bold text-center text-zinc-700 dark:text-zinc-300 tabular-nums">
-                      {lang === "ru"
-                        ? `Шаг 2 из 4: выберите время начала (${startsAt ? startsAt.split("T")[0] : ""})`
-                        : `Step 2 of 4: select start time (${startsAt ? startsAt.split("T")[0] : ""})`}
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {[
-                        "08:00",
-                        "09:00",
-                        "10:00",
-                        "11:00",
-                        "12:00",
-                        "13:00",
-                        "14:00",
-                        "15:00",
-                        "16:00",
-                        "17:00",
-                        "18:00",
-                        "19:00",
-                      ].map((tStr) => {
-                        const curTime = startsAt ? startsAt.split("T")[1]?.slice(0, 5) : "";
-                        const isSelected = curTime === tStr;
-                        return (
-                          <button
-                            key={tStr}
-                            type="button"
-                            onClick={() => handleSelectStartTime(tStr)}
-                            className={`py-1.5 text-xs font-mono tabular-nums font-bold border transition-colors cursor-pointer text-center ${
-                              isSelected
-                                ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100"
-                                : "bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-700"
-                            }`}
-                          >
-                            {tStr}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {pickerStep === "end_time" && (
-                  <div className="space-y-3">
-                    <div className="text-xs font-bold text-center text-zinc-700 dark:text-zinc-300 tabular-nums">
-                      {lang === "ru"
-                        ? `Шаг 4 из 4: выберите время окончания (${endsAt ? endsAt.split("T")[0] : ""})`
-                        : `Step 4 of 4: select end time (${endsAt ? endsAt.split("T")[0] : ""})`}
-                    </div>
-
-                    <div className="flex gap-1.5 justify-center mb-2">
-                      {[1, 2, 3].map((hours) => (
-                        <button
-                          key={hours}
-                          type="button"
-                          onClick={() => {
-                            if (startsAt) {
-                              const sDate = new Date(startsAt);
-                              if (!Number.isNaN(sDate.getTime())) {
-                                const eDate = new Date(sDate.getTime() + hours * 3600000);
-                                setEndsAt(formatLocalInput(eDate.toISOString()));
-                                setShowDatePicker(false);
-                              }
-                            }
-                          }}
-                          className="cursor-pointer rounded-lg bg-zinc-900 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-                        >
-                          +{hours} {lang === "ru" ? "ч." : "h"}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {[
-                        "09:00",
-                        "10:00",
-                        "11:00",
-                        "12:00",
-                        "13:00",
-                        "14:00",
-                        "15:00",
-                        "16:00",
-                        "17:00",
-                        "18:00",
-                        "19:00",
-                        "20:00",
-                      ].map((tStr) => {
-                        const curTime = endsAt ? endsAt.split("T")[1]?.slice(0, 5) : "";
-                        const isSelected = curTime === tStr;
-                        return (
-                          <button
-                            key={tStr}
-                            type="button"
-                            onClick={() => handleSelectEndTime(tStr)}
-                            className={`py-1.5 text-xs font-mono tabular-nums font-bold border transition-colors cursor-pointer text-center ${
-                              isSelected
-                                ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 border-zinc-900 dark:border-zinc-100"
-                                : "bg-zinc-50 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-700"
-                            }`}
-                          >
-                            {tStr}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+                  );
+                })}
               </div>
-            )}
-          </div>
 
-          {/* Datetime Local Inputs */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="event-start-input"
-                className="text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1.5 block"
-              >
-                {t.starts_at}
-              </label>
-              <input
-                id="event-start-input"
-                type="datetime-local"
-                required
-                value={startsAt}
-                onChange={(e) => setStartsAt(e.target.value)}
-                className="block w-full rounded-xl border border-zinc-200/90 bg-white/80 px-3 py-2 font-mono text-xs font-semibold tabular-nums text-zinc-900 shadow-sm outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:focus:border-zinc-300"
-              />
+              <div className="mt-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const today = formatLocalDatePart(new Date());
+                    if (dateTarget === "start") updateStartDate(today);
+                    else updateEndDate(today);
+                  }}
+                  className="rounded-full border border-zinc-200 px-2.5 py-1 text-[10px] font-bold text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  {t.today}
+                </button>
+              </div>
             </div>
-
-            <div>
-              <label
-                htmlFor="event-end-input"
-                className="text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1.5 block"
-              >
-                {t.ends_at}
-              </label>
-              <input
-                id="event-end-input"
-                type="datetime-local"
-                required
-                value={endsAt}
-                onChange={(e) => setEndsAt(e.target.value)}
-                className="block w-full rounded-xl border border-zinc-200/90 bg-white/80 px-3 py-2 font-mono text-xs font-semibold tabular-nums text-zinc-900 shadow-sm outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:focus:border-zinc-300"
-              />
-            </div>
-          </div>
+          )}
 
           {warning && (
             <div
               id="conflict-warning-alert"
               className="flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-50/80 p-3 text-xs font-semibold text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
             >
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <span>{warning}</span>
             </div>
           )}
@@ -635,7 +591,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-600/30 bg-white/80 px-3 py-2 text-xs font-bold text-red-600 transition hover:bg-red-50 disabled:opacity-40 dark:bg-zinc-900/80 dark:text-red-400 dark:hover:bg-red-950/40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>{lang === "ru" ? "Удалить" : "Delete"}</span>
+                  <span>{t.delete}</span>
                 </button>
               )}
             </div>

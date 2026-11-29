@@ -1,4 +1,6 @@
 import type { CalendarEvent } from "../types.ts";
+import { localeFor, type Language } from "../i18n/languages.ts";
+import { translationDict } from "../i18n/index.ts";
 
 export function formatLocalDatePart(d: Date): string {
   const yyyy = d.getFullYear();
@@ -109,38 +111,19 @@ export function getWeekHourSlots(weekDays: Date[], events: CalendarEvent[]): num
   return slots;
 }
 
-export function getMonthName(date: Date, lang: "ru" | "en"): string {
-  const monthIndex = date.getMonth();
-  const year = date.getFullYear();
-  const ruMonths = [
-    "Январь",
-    "Февраль",
-    "Март",
-    "Апрель",
-    "Май",
-    "Июнь",
-    "Июль",
-    "Август",
-    "Сентябрь",
-    "Октябрь",
-    "Ноябрь",
-    "Декабрь",
-  ];
-  const enMonths = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-  ];
-  return lang === "ru" ? `${ruMonths[monthIndex]} ${year}` : `${enMonths[monthIndex]} ${year}`;
+export function getWeekdayShortLabels(lang: Language): string[] {
+  const formatter = new Intl.DateTimeFormat(localeFor(lang), { weekday: "short" });
+  // 1 January 2024 was a Monday, which matches the Monday-first calendar grid.
+  return Array.from({ length: 7 }, (_, index) =>
+    formatter.format(new Date(2024, 0, 1 + index))
+  );
+}
+
+export function getMonthName(date: Date, lang: Language): string {
+  return new Intl.DateTimeFormat(localeFor(lang), {
+    month: "long",
+    year: "numeric",
+  }).format(date);
 }
 
 export function getMonthGridCells(currentDate: Date) {
@@ -202,7 +185,7 @@ export function findEventConflict(
   starts: Date,
   ends: Date,
   ignoreEventId: string | null,
-  lang: "ru" | "en"
+  lang: Language
 ): string | null {
   if (Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime()) || ends <= starts) {
     return null;
@@ -225,9 +208,10 @@ export function findEventConflict(
         hour12: false,
       });
 
-      return lang === "ru"
-        ? `Пересечение по времени с событием «${ev.title}» (${localTimeStrS} – ${localTimeStrE})`
-        : `Overlaps with existing event "${ev.title}" (${localTimeStrS} – ${localTimeStrE})`;
+      return translationDict[lang].conflict_warning
+        .replace("{title}", ev.title)
+        .replace("{start}", localTimeStrS)
+        .replace("{end}", localTimeStrE);
     }
   }
   return null;

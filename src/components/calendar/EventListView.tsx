@@ -3,6 +3,7 @@ import { Calendar as CalendarIcon, Clock, Edit3, Trash2 } from "lucide-react";
 import type { CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { isMultiDayEvent } from "../../utils/calendarDate.ts";
+import { localeFor } from "../../i18n/languages.ts";
 
 type ListFilter = "upcoming" | "all" | "past";
 
@@ -50,7 +51,7 @@ export const EventListView: React.FC<EventListViewProps> = ({
     return true;
   });
 
-  const locale = lang === "ru" ? "ru-RU" : "en-US";
+  const locale = localeFor(lang);
 
   return (
     <div className="space-y-4">
@@ -58,9 +59,9 @@ export const EventListView: React.FC<EventListViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              ["upcoming", lang === "ru" ? `Предстоящие (${upcomingCount})` : `Upcoming (${upcomingCount})`],
-              ["all", lang === "ru" ? `Все (${sorted.length})` : `All (${sorted.length})`],
-              ["past", lang === "ru" ? `Прошедшие (${pastCount})` : `Past (${pastCount})`],
+              ["upcoming", `${t.upcoming} (${upcomingCount})`],
+              ["all", `${t.all_events} (${sorted.length})`],
+              ["past", `${t.past} (${pastCount})`],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -86,19 +87,11 @@ export const EventListView: React.FC<EventListViewProps> = ({
             {sorted.length === 0
               ? t.event_logs_empty
               : filter === "upcoming"
-              ? lang === "ru"
-                ? "Предстоящих событий нет"
-                : "No upcoming events"
-              : lang === "ru"
-              ? "Прошедших событий нет"
-              : "No past events"}
+              ? t.no_upcoming_events
+              : t.no_past_events}
           </h3>
           <p className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-            {sorted.length === 0
-              ? t.no_events_desc
-              : lang === "ru"
-              ? "Переключите фильтр выше, чтобы посмотреть остальные записи."
-              : "Switch the filter above to view other events."}
+            {sorted.length === 0 ? t.no_events_desc : t.filter_switch_hint}
           </p>
         </div>
       ) : (
