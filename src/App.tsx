@@ -5,6 +5,7 @@ import { AuthPage } from "./pages/AuthPage.tsx";
 import { HomePage } from "./pages/HomePage.tsx";
 import { CalendarPage } from "./pages/CalendarPage.tsx";
 import { MembersPage } from "./pages/MembersPage.tsx";
+import { StorePage } from "./pages/StorePage.tsx";
 import { SettingsPage } from "./pages/SettingsPage.tsx";
 import { ChatPanel } from "./components/ChatPanel.tsx";
 import { NotificationWindow, type NotificationPayload } from "./components/NotificationWindow.tsx";
@@ -16,6 +17,7 @@ import type { Classroom } from "./types.ts";
 import { apiClient } from "./api/client.ts";
 import { registerServiceWorker } from "./utils/push.ts";
 import {
+  Archive,
   Calendar,
   ChevronDown,
   Home,
@@ -27,11 +29,11 @@ import {
   Users,
 } from "lucide-react";
 
-type ActiveTab = "home" | "calendar" | "members" | "settings";
+type ActiveTab = "home" | "calendar" | "store" | "members" | "settings";
 
 function parseHashRoute(): { tab: ActiveTab; classroomId: string | null } {
   const hash = window.location.hash || "";
-  const match = hash.match(/^#\/classroom\/([^/]+)\/(calendar|members|settings)$/);
+  const match = hash.match(/^#\/classroom\/([^/]+)\/(calendar|store|members|settings)$/);
   if (match) {
     return {
       classroomId: decodeURIComponent(match[1]),
@@ -374,6 +376,20 @@ const ClassroomDashboard: React.FC = () => {
               </button>
 
               <button
+                id="tab-store"
+                type="button"
+                onClick={() => setActiveTab("store")}
+                className={`flex items-center gap-2 py-3.5 px-1 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === "store"
+                    ? "border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100"
+                    : "border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
+                }`}
+              >
+                <Archive className="h-4 w-4" />
+                <span>{t.board_title}</span>
+              </button>
+
+              <button
                 id="tab-members"
                 type="button"
                 onClick={() => setActiveTab("members")}
@@ -413,6 +429,8 @@ const ClassroomDashboard: React.FC = () => {
           <HomePage onOpenCalendar={() => setActiveTab("calendar")} />
         ) : activeTab === "calendar" ? (
           <CalendarPage />
+        ) : activeTab === "store" ? (
+          <StorePage key={currentClassroom.id} />
         ) : activeTab === "members" ? (
           <MembersPage />
         ) : activeTab === "settings" ? (

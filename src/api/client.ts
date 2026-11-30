@@ -1,5 +1,7 @@
 import type { Language } from "../i18n/languages.ts";
 import type {
+  BoardItem,
+  BoardItemKind,
   CalendarEvent,
   ChatMessage,
   ReactionCode,
@@ -71,6 +73,18 @@ export interface ClassroomPatchPayload {
   max_members?: number;
   chat_enabled?: boolean;
   members_can_create_events?: boolean;
+}
+
+export interface BoardItemPayload {
+  kind?: BoardItemKind;
+  title?: string;
+  body?: string | null;
+  date_at?: string | null;
+  color?: string;
+  pinned?: boolean;
+  x?: number;
+  y?: number;
+  z?: number;
 }
 
 export interface EventPayload {
@@ -568,6 +582,49 @@ export const apiClient = {
 
   async deleteCalendarFeed(): Promise<void> {
     await request<void>("/calendar/feed", { method: "DELETE" });
+  },
+
+  // Class board / shared storage
+  async listBoardItems(classroomId: string, signal?: AbortSignal): Promise<BoardItem[]> {
+    return request<BoardItem[]>(`/classrooms/${classroomId}/board`, {
+      method: "GET",
+      signal,
+    });
+  },
+
+  async createBoardItem(classroomId: string, payload: BoardItemPayload): Promise<BoardItem> {
+    return request<BoardItem>(`/classrooms/${classroomId}/board`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateBoardItem(
+    classroomId: string,
+    itemId: string,
+    payload: BoardItemPayload
+  ): Promise<BoardItem> {
+    return request<BoardItem>(`/classrooms/${classroomId}/board/${itemId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async moveBoardItem(
+    classroomId: string,
+    itemId: string,
+    direction: "up" | "down" | "front"
+  ): Promise<BoardItem[]> {
+    return request<BoardItem[]>(`/classrooms/${classroomId}/board/${itemId}/layer`, {
+      method: "POST",
+      body: JSON.stringify({ direction }),
+    });
+  },
+
+  async deleteBoardItem(classroomId: string, itemId: string): Promise<ApiMessageResponse> {
+    return request<ApiMessageResponse>(`/classrooms/${classroomId}/board/${itemId}`, {
+      method: "DELETE",
+    });
   },
 
   // Push notifications

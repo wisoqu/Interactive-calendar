@@ -439,6 +439,40 @@ const migrations: Migration[] = [
       `);
     },
   },
+
+  {
+    version: 10,
+    name: "class_board_storage",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS class_board_items (
+          id TEXT PRIMARY KEY,
+          classroom_id TEXT NOT NULL,
+          creator_id TEXT NOT NULL,
+          kind TEXT NOT NULL DEFAULT 'note' CHECK (kind IN ('note','date','event')),
+          title TEXT NOT NULL,
+          body TEXT,
+          date_at TEXT,
+          color TEXT NOT NULL DEFAULT 'zinc',
+          pinned INTEGER NOT NULL DEFAULT 0,
+          x INTEGER NOT NULL DEFAULT 32,
+          y INTEGER NOT NULL DEFAULT 32,
+          z INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+          FOREIGN KEY (creator_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_board_classroom_order
+          ON class_board_items(classroom_id, pinned, date_at, updated_at);
+        CREATE INDEX IF NOT EXISTS idx_board_classroom_position
+          ON class_board_items(classroom_id, z);
+        CREATE INDEX IF NOT EXISTS idx_board_creator
+          ON class_board_items(creator_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

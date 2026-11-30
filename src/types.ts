@@ -25,6 +25,27 @@ export interface Classroom {
   created_at: string;
 }
 
+export type BoardItemKind = "note" | "date" | "event";
+
+export interface BoardItem {
+  id: string;
+  classroom_id: string;
+  creator_id: string;
+  creator_username: string;
+  creator_display_name: string;
+  kind: BoardItemKind;
+  title: string;
+  body?: string | null;
+  date_at?: string | null;
+  color: EventColor;
+  pinned: boolean;
+  x: number;
+  y: number;
+  z: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ClassMember {
   id: string;
   user_id: string;

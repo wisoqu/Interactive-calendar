@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
+import type { BoardItem } from "../src/types.ts";
 
 /**
  * Focused DOM tests for the pieces that are easy to regress visually:
@@ -39,6 +40,15 @@ async function main() {
   const { MonthGridView } = await import("../src/components/calendar/MonthGridView.tsx");
   const { WeekAgendaView } = await import("../src/components/calendar/WeekAgendaView.tsx");
   const { EventViewModal } = await import("../src/components/calendar/EventViewModal.tsx");
+  const { BoardItemEditor } = await import("../src/components/board/BoardItemEditor.tsx");
+  const { CardBody } = await import("../src/pages/StorePage.tsx");
+  const {
+    clampBoardPosition,
+    filterBoardItems,
+    formatBoardDate,
+    boardDateTone,
+    sortBoardItems,
+  } = await import("../src/utils/board.ts");
 
   const en = (await import("../src/i18n/en.ts")).en;
   let passed = 0;
@@ -308,8 +318,277 @@ async function main() {
     await view.unmount();
   });
 
-  assert.equal(passed, 8);
-  console.log("\nALL 8 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  await step("Store ordering, filters, drag bounds and date helpers", () => {
+    const base = {
+      classroom_id: "cr1",
+      creator_id: "u1",
+      creator_username: "alice",
+      creator_display_name: "Alice",
+      color: "zinc" as const,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+    };
+    const items: BoardItem[] = [
+      {
+        ...base,
+        id: "note-old",
+        kind: "note",
+        title: "Old note",
+        pinned: false,
+        body: null,
+        date_at: null,
+        x: 0,
+        y: 0,
+        z: 1,
+        updated_at: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        ...base,
+        id: "date-late",
+        kind: "date",
+        title: "Late date",
+        pinned: false,
+        body: null,
+        date_at: "2026-12-20",
+        x: 0,
+        y: 0,
+        z: 2,
+        updated_at: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        ...base,
+        id: "pinned-note",
+        kind: "note",
+        title: "Pinned note",
+        pinned: true,
+        body: null,
+        date_at: null,
+        x: 0,
+        y: 0,
+        z: 3,
+        updated_at: "2026-01-03T00:00:00.000Z",
+      },
+      {
+        ...base,
+        id: "date-soon",
+        kind: "date",
+        title: "Soon date",
+        pinned: false,
+        body: null,
+        date_at: "2026-12-01",
+        x: 0,
+        y: 0,
+        z: 4,
+        updated_at: "2026-01-04T00:00:00.000Z",
+      },
+    ];
+
+    assert.deepEqual(
+      sortBoardItems(items).map((item) => item.id),
+      ["pinned-note", "date-soon", "date-late", "note-old"]
+    );
+    assert.deepEqual(
+      filterBoardItems(items, "pinned").map((item) => item.id),
+      ["pinned-note"]
+    );
+    assert.deepEqual(
+      filterBoardItems(items, "date").map((item) => item.id),
+      ["date-late", "date-soon"]
+    );
+    assert.equal(filterBoardItems(items, "all").length, 4);
+    assert.equal(filterBoardItems(items, "note").length, 2);
+
+    assert.deepEqual(clampBoardPosition(-25, 900, 800, 600), { x: 0, y: 366 });
+    assert.deepEqual(clampBoardPosition(999, -20, 800, 600), { x: 564, y: 0 });
+    assert.deepEqual(clampBoardPosition(10.6, 20.2, 400, 300), { x: 11, y: 20 });
+    assert.deepEqual(clampBoardPosition(50, 60, 100, 100), { x: 0, y: 0 });
+
+    assert.match(formatBoardDate("2026-12-01", "en"), /2026/);
+    assert.match(formatBoardDate("2026-12-01", "ru"), /2026/);
+    assert.equal(formatBoardDate(null, "en"), "");
+    const today = new Date();
+    const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(
+      today.getDate()
+    ).padStart(2, "0")}`;
+    assert.equal(boardDateTone(todayKey), "today");
+    assert.equal(boardDateTone("2000-01-01"), "past");
+    assert.equal(boardDateTone("2999-01-01"), "future");
+    assert.equal(boardDateTone(null), "none");
+  });
+
+  await step("Store card shows kind, date, author and guarded actions", async () => {
+    let pinCalls = 0;
+    let frontCalls = 0;
+    let deleteCalls = 0;
+    let editCalls = 0;
+    let toggleCalls = 0;
+    const item: BoardItem = {
+      id: "bi_demo",
+      classroom_id: "cr1",
+      creator_id: "u1",
+      creator_username: "alice",
+      creator_display_name: "Alice",
+      kind: "date",
+      title: "History exam",
+      body: "Room 204, bring a pen",
+      date_at: "2026-12-01",
+      color: "amber",
+      pinned: true,
+      x: 20,
+      y: 30,
+      z: 2,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+    };
+    const handlers = {
+      onMenuToggle: () => {
+        toggleCalls += 1;
+      },
+      onPin: () => {
+        pinCalls += 1;
+      },
+      onFront: () => {
+        frontCalls += 1;
+      },
+      onUp: () => undefined,
+      onDown: () => undefined,
+      onEdit: () => {
+        editCalls += 1;
+      },
+      onDelete: () => {
+        deleteCalls += 1;
+      },
+    };
+    const view = await render(
+      <CardBody
+        item={item}
+        t={en}
+        canEdit
+        menuOpen
+        onMenuToggle={handlers.onMenuToggle}
+        onPin={handlers.onPin}
+        onFront={handlers.onFront}
+        onUp={handlers.onUp}
+        onDown={handlers.onDown}
+        onEdit={handlers.onEdit}
+        onDelete={handlers.onDelete}
+      />
+    );
+    assert.match(container.textContent || "", /History exam/);
+    assert.match(container.textContent || "", /Room 204, bring a pen/);
+    assert.match(container.textContent || "", /Added by Alice/);
+    assert.match(container.textContent || "", /Pinned/);
+    assert.match(container.textContent || "", /2026/);
+
+    const click = async (label: string) => {
+      const button = Array.from(container.querySelectorAll("button")).find(
+        (node) => (node.textContent || "").trim() === label
+      );
+      assert.ok(button, `button ${label} exists`);
+      await act(async () => {
+        button!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+      });
+    };
+    await click("Unpin");
+    await click("Bring to front");
+    await click("Edit card");
+    await click("Delete");
+    assert.deepEqual(
+      { pinCalls, frontCalls, editCalls, deleteCalls, toggleCalls },
+      { pinCalls: 1, frontCalls: 1, editCalls: 1, deleteCalls: 1, toggleCalls: 0 }
+    );
+
+    const menuButton = container.querySelector("#board-menu-btn-bi_demo");
+    assert.ok(menuButton);
+    await act(async () => {
+      menuButton!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(toggleCalls, 1);
+    await view.unmount();
+
+    const readOnly = await render(
+      <CardBody
+        item={item}
+        t={en}
+        canEdit={false}
+        menuOpen={false}
+        onMenuToggle={handlers.onMenuToggle}
+        onPin={handlers.onPin}
+        onFront={handlers.onFront}
+        onUp={handlers.onUp}
+        onDown={handlers.onDown}
+        onEdit={handlers.onEdit}
+        onDelete={handlers.onDelete}
+      />
+    );
+    assert.equal(container.querySelector("#board-menu-btn-bi_demo"), null);
+    assert.match(container.textContent || "", /History exam/);
+    await readOnly.unmount();
+  });
+
+  await step("Store editor requires a title, adds date for dated kinds, submits payload", async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const view = await render(
+      <BoardItemEditor
+        item={null}
+        saving={false}
+        onClose={() => undefined}
+        onSave={async (payload) => {
+          saved.push(payload as unknown as Record<string, unknown>);
+        }}
+      />
+    );
+    const saveButton = container.querySelector("#board-save-btn") as HTMLButtonElement;
+    assert.ok(saveButton);
+    assert.equal(saveButton.disabled, true, "empty title cannot be saved");
+    assert.equal(container.querySelector("#board-date-input"), null);
+
+    const titleInput = container.querySelector("#board-title-input") as HTMLInputElement;
+    const valueSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value"
+    )!.set!;
+    await act(async () => {
+      valueSetter.call(titleInput, "History exam");
+      titleInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    assert.equal(saveButton.disabled, false);
+
+    const dateKind = Array.from(container.querySelectorAll("button")).find(
+      (button) => (button.textContent || "").trim() === "Date"
+    );
+    assert.ok(dateKind);
+    await act(async () => {
+      dateKind!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    const dateInput = container.querySelector("#board-date-input") as HTMLInputElement;
+    assert.ok(dateInput, "dated kind reveals a date input");
+    assert.match(dateInput.value, /^\d{4}-\d{2}-\d{2}$/);
+
+    const bodyInput = container.querySelector("#board-body-input") as HTMLTextAreaElement;
+    const textareaSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value"
+    )!.set!;
+    await act(async () => {
+      textareaSetter.call(bodyInput, "Room 204");
+      bodyInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      saveButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].title, "History exam");
+    assert.equal(saved[0].kind, "date");
+    assert.equal(saved[0].body, "Room 204");
+    assert.match(String(saved[0].date_at), /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(saved[0].pinned, false);
+    await view.unmount();
+  });
+
+  assert.equal(passed, 11);
+  console.log("\nALL 11 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

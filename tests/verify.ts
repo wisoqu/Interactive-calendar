@@ -284,6 +284,13 @@ async function runAllTests() {
     assert.ok(getLocalizedApiError(fullErr, "ru", "fb").includes("25"));
     assert.ok(getLocalizedApiError(fullErr, "en", "fb").includes("25"));
 
+    const boardFull = new ApiError("Full", 400, "BOARD_FULL");
+    assert.ok(getLocalizedApiError(boardFull, "ru", "fb").includes("200"));
+    assert.ok(getLocalizedApiError(boardFull, "en", "fb").includes("200"));
+    const boardDate = new ApiError("Bad date", 400, "INVALID_BOARD_DATE");
+    assert.ok(getLocalizedApiError(boardDate, "ru", "fb").includes("ГГГГ"));
+    assert.ok(getLocalizedApiError(boardDate, "en", "fb").includes("YYYY"));
+
     const netErr = new TypeError("Failed to fetch");
     assert.ok(getLocalizedApiError(netErr, "ru", "fb").includes("соединения"));
     assert.ok(getLocalizedApiError(netErr, "en", "fb").includes("reach"));
@@ -658,7 +665,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 391);
+      assert.equal(referenceKeys.length, 437);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -1998,6 +2005,368 @@ async function runAllTests() {
       assert.equal((await apiRequest(srv.baseUrl, "GET", rotated.data.path)).status, 404);
     });
 
+    console.log("\n5c. Shared class store: list ordering, board layers & author permissions");
+
+    await runStep("Store CRUD, ordering, permissions, validation & capacity guard", async () => {
+      const boardPath = `/api/classrooms/${classroomId}/board`;
+
+      assert.equal((await apiRequest(srv.baseUrl, "GET", boardPath)).status, 401);
+
+      // A signed-in user outside the class cannot even discover the board.
+      const strangerJar = new CookieJar();
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+            jar: strangerJar,
+            body: { username: "board_stranger", password: "Password123!" },
+          })
+        ).status,
+        201
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+            jar: strangerJar,
+            body: { username: "board_stranger", password: "Password123!" },
+          })
+        ).status,
+        200
+      );
+      const strangerGet = await apiRequest(srv.baseUrl, "GET", boardPath, {
+        jar: strangerJar,
+      });
+      assert.equal(strangerGet.status, 403);
+      assert.equal(strangerGet.data.code, "NOT_A_MEMBER");
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", boardPath, {
+            jar: strangerJar,
+            body: { title: "Чужая карточка" },
+          })
+        ).status,
+        403
+      );
+
+      const ownerNote = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: ownerJar,
+        body: {
+          kind: "note",
+          title: "Конспекты и ссылки",
+          body: "Полезные материалы к сессии",
+          pinned: true,
+          color: "violet",
+          x: 40,
+          y: 50,
+          z: 7,
+        },
+      });
+      assert.equal(ownerNote.status, 201);
+      assert.equal(ownerNote.data.kind, "note");
+      assert.equal(ownerNote.data.pinned, true);
+      assert.equal(ownerNote.data.date_at, null);
+      assert.equal(ownerNote.data.x, 40);
+      assert.equal(ownerNote.data.y, 50);
+      assert.equal(ownerNote.data.z, 7);
+      assert.equal(ownerNote.data.creator_username, "OwnerTeacher");
+      const ownerNoteId = ownerNote.data.id;
+
+      const memberDate = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: memberJar,
+        body: {
+          kind: "date",
+          title: "Зачёт по физике",
+          date_at: "2026-12-01",
+          color: "amber",
+        },
+      });
+      assert.equal(memberDate.status, 201);
+      assert.equal(memberDate.data.date_at, "2026-12-01");
+      assert.equal(memberDate.data.creator_id, memberUserId);
+      assert.ok(memberDate.data.x >= 0 && memberDate.data.y >= 0);
+      assert.ok(memberDate.data.z >= 1);
+      const memberDateId = memberDate.data.id;
+
+      const adminEvent = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: adminJar,
+        body: {
+          kind: "event",
+          title: "Открытый семинар",
+          body: "Аудитория 204",
+          date_at: "2026-12-20",
+        },
+      });
+      assert.equal(adminEvent.status, 201);
+      assert.equal(adminEvent.data.color, "blue", "event kind gets its own default color");
+      assert.equal(adminEvent.data.pinned, false);
+      const adminEventId = adminEvent.data.id;
+
+      const memberNote = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: memberJar,
+        body: { kind: "note", title: "Что взять на занятие" },
+      });
+      assert.equal(memberNote.status, 201);
+      const memberNoteId = memberNote.data.id;
+
+      // Pinned first, then dated cards chronologically, then the newest notes.
+      const listed = await apiRequest(srv.baseUrl, "GET", boardPath, { jar: memberJar });
+      assert.equal(listed.status, 200);
+      assert.equal(listed.data.length, 4);
+      assert.equal(listed.data[0].id, ownerNoteId);
+      assert.equal(
+        new Set(listed.data.map((item: any) => `${item.x}:${item.y}`)).size,
+        4,
+        "default placement gives every card its own slot"
+      );
+      const datedIds = listed.data.filter((item: any) => item.date_at).map((item: any) => item.id);
+      assert.deepEqual(datedIds, [memberDateId, adminEventId]);
+      assert.equal(listed.data[3].id, memberNoteId);
+
+      // Authors can edit and pin their own cards.
+      const ownPatch = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `${boardPath}/${memberNoteId}`,
+        {
+          jar: memberJar,
+          body: { title: "Что взять на занятие (обновлено)", pinned: true },
+        }
+      );
+      assert.equal(ownPatch.status, 200);
+      assert.equal(ownPatch.data.title, "Что взять на занятие (обновлено)");
+      assert.equal(ownPatch.data.pinned, true);
+
+      const afterPin = await apiRequest(srv.baseUrl, "GET", boardPath, { jar: ownerJar });
+      const pinnedIds = afterPin.data.filter((item: any) => item.pinned).map((item: any) => item.id);
+      assert.equal(pinnedIds.length, 2);
+      assert.ok(pinnedIds.includes(ownerNoteId));
+      assert.ok(pinnedIds.includes(memberNoteId));
+      assert.equal(pinnedIds[0], memberNoteId, "newest pinned card is listed first");
+
+      // Layer moves renumber every card, so z stays unique even after many drags.
+      const layerPath = `${boardPath}/${ownerNoteId}/layer`;
+      const foreignLayer = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `${boardPath}/${adminEventId}/layer`,
+        { jar: memberJar, body: { direction: "front" } }
+      );
+      assert.equal(foreignLayer.status, 403);
+      assert.equal(foreignLayer.data.code, "FORBIDDEN");
+
+      const ownerFront = await apiRequest(srv.baseUrl, "POST", layerPath, {
+        jar: ownerJar,
+        body: { direction: "front" },
+      });
+      assert.equal(ownerFront.status, 200);
+      const layersAfterFront = ownerFront.data
+        .map((item: any) => item.z)
+        .sort((a: number, b: number) => a - b);
+      assert.deepEqual(layersAfterFront, [1, 2, 3, 4]);
+      assert.equal(ownerFront.data.find((item: any) => item.id === ownerNoteId).z, 4);
+
+      // The author of a lower card can still move their own card one layer down.
+      const layerDown = await apiRequest(srv.baseUrl, "POST", `${boardPath}/${memberNoteId}/layer`, {
+        jar: memberJar,
+        body: { direction: "down" },
+      });
+      assert.equal(layerDown.status, 200);
+      assert.equal(layerDown.data.find((item: any) => item.id === memberNoteId).z, 2);
+      assert.deepEqual(
+        layerDown.data.map((item: any) => item.z).sort((a: number, b: number) => a - b),
+        [1, 2, 3, 4]
+      );
+
+      const badLayer = await apiRequest(srv.baseUrl, "POST", layerPath, {
+        jar: ownerJar,
+        body: { direction: "sideways" },
+      });
+      assert.equal(badLayer.status, 400);
+      assert.equal(badLayer.data.code, "INVALID_BOARD_LAYER");
+
+      const unknownLayerField = await apiRequest(srv.baseUrl, "POST", layerPath, {
+        jar: ownerJar,
+        body: { direction: "up", z: 999 },
+      });
+      assert.equal(unknownLayerField.status, 400);
+      assert.equal(unknownLayerField.data.code, "UNKNOWN_FIELD");
+
+      // Members cannot touch someone else's card; admins and owners can.
+      const foreignPatch = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `${boardPath}/${adminEventId}`,
+        { jar: memberJar, body: { title: "Взлом" } }
+      );
+      assert.equal(foreignPatch.status, 403);
+      assert.equal(foreignPatch.data.code, "FORBIDDEN");
+
+      const adminPatch = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `${boardPath}/${memberDateId}`,
+        { jar: adminJar, body: { title: "Зачёт по физике (ауд. 302)", color: "rose" } }
+      );
+      assert.equal(adminPatch.status, 200);
+      assert.equal(adminPatch.data.title, "Зачёт по физике (ауд. 302)");
+      assert.equal(adminPatch.data.color, "rose");
+      assert.equal(adminPatch.data.date_at, "2026-12-01");
+
+      const foreignDelete = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `${boardPath}/${adminEventId}`,
+        { jar: memberJar }
+      );
+      assert.equal(foreignDelete.status, 403);
+
+      // Changing a dated card to a note clears its date; a dated kind requires one.
+      const toNote = await apiRequest(srv.baseUrl, "PATCH", `${boardPath}/${memberDateId}`, {
+        jar: ownerJar,
+        body: { kind: "note" },
+      });
+      assert.equal(toNote.status, 200);
+      assert.equal(toNote.data.date_at, null);
+
+      const dateWithoutValue = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `${boardPath}/${memberDateId}`,
+        { jar: ownerJar, body: { kind: "date" } }
+      );
+      assert.equal(dateWithoutValue.status, 400);
+      assert.equal(dateWithoutValue.data.code, "INVALID_BOARD_DATE");
+
+      const emptyPatch = await apiRequest(srv.baseUrl, "PATCH", `${boardPath}/${memberDateId}`, {
+        jar: ownerJar,
+        body: {},
+      });
+      assert.equal(emptyPatch.status, 400);
+      assert.equal(emptyPatch.data.code, "NO_CHANGES");
+
+      const missing = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `${boardPath}/bi_missing`,
+        { jar: ownerJar, body: { x: 10 } }
+      );
+      assert.equal(missing.status, 404);
+      assert.equal(missing.data.code, "BOARD_ITEM_NOT_FOUND");
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "DELETE", `${boardPath}/bi_missing`, { jar: ownerJar })).status,
+        404
+      );
+
+      const badKind = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: memberJar,
+        body: { kind: "sticker", title: "Некорректный тип" },
+      });
+      assert.equal(badKind.status, 400);
+      assert.equal(badKind.data.code, "INVALID_BOARD_KIND");
+
+      const missingDate = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: memberJar,
+        body: { kind: "date", title: "Дата без даты" },
+      });
+      assert.equal(missingDate.status, 400);
+      assert.equal(missingDate.data.code, "INVALID_BOARD_DATE");
+
+      const impossibleDate = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: memberJar,
+        body: { kind: "date", title: "31 февраля", date_at: "2026-02-31" },
+      });
+      assert.equal(impossibleDate.status, 400);
+      assert.equal(impossibleDate.data.code, "INVALID_BOARD_DATE");
+
+      const badColor = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: memberJar,
+        body: { title: "Плохой цвет", color: "rainbow" },
+      });
+      assert.equal(badColor.status, 400);
+      assert.equal(badColor.data.code, "INVALID_BOARD_COLOR");
+
+      for (const position of [-1, 5001, "left", true]) {
+        const badPosition = await apiRequest(srv.baseUrl, "POST", boardPath, {
+          jar: memberJar,
+          body: { title: "Плохая позиция", x: position },
+        });
+        assert.equal(badPosition.status, 400);
+        assert.equal(badPosition.data.code, "INVALID_BOARD_POSITION");
+      }
+
+      const tooLong = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: memberJar,
+        body: { title: "x".repeat(141) },
+      });
+      assert.equal(tooLong.status, 400);
+      assert.equal(tooLong.data.code, "INVALID_BOARD_ITEM");
+
+      const unknownField = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: memberJar,
+        body: { title: "Лишнее поле", role: "admin" },
+      });
+      assert.equal(unknownField.status, 400);
+      assert.equal(unknownField.data.code, "UNKNOWN_FIELD");
+
+      // Capacity guard: 200 cards is the ceiling, checked before the insert.
+      const currentCount = (
+        srv.db
+          .prepare("SELECT COUNT(*) AS count FROM class_board_items WHERE classroom_id = ?")
+          .get(classroomId) as { count: number }
+      ).count;
+      const insertFiller = srv.db.prepare(
+        `INSERT INTO class_board_items
+           (id, classroom_id, creator_id, kind, title, body, date_at, color,
+            pinned, x, y, z, created_at, updated_at)
+         VALUES (?, ?, ?, 'note', ?, NULL, NULL, 'zinc', 0, 0, 0, 1, ?, ?)`
+      );
+      const now = new Date().toISOString();
+      srv.db.transaction(() => {
+        for (let index = currentCount; index < 200; index += 1) {
+          insertFiller.run(`bi_fill_${index}`, classroomId, ownerId, `Заполнитель ${index}`, now, now);
+        }
+      })();
+      try {
+        const full = await apiRequest(srv.baseUrl, "POST", boardPath, {
+          jar: ownerJar,
+          body: { title: "Переполнение" },
+        });
+        assert.equal(full.status, 400);
+        assert.equal(full.data.code, "BOARD_FULL");
+      } finally {
+        srv.db
+          .prepare("DELETE FROM class_board_items WHERE id LIKE 'bi_fill_%' AND classroom_id = ?")
+          .run(classroomId);
+      }
+
+      // Owners can remove any card; the deleted card disappears for everyone.
+      const ownerDelete = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `${boardPath}/${memberNoteId}`,
+        { jar: ownerJar }
+      );
+      assert.equal(ownerDelete.status, 200);
+      assert.equal(ownerDelete.data.success, true);
+      const finalList = await apiRequest(srv.baseUrl, "GET", boardPath, { jar: adminJar });
+      assert.equal(finalList.status, 200);
+      assert.equal(finalList.data.some((item: any) => item.id === memberNoteId), false);
+
+      // A regular member can delete a card they created themselves.
+      const ownCard = await apiRequest(srv.baseUrl, "POST", boardPath, {
+        jar: memberJar,
+        body: { title: "Личная заметка" },
+      });
+      assert.equal(ownCard.status, 201);
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "DELETE", `${boardPath}/${ownCard.data.id}`, {
+            jar: memberJar,
+          })
+        ).status,
+        200
+      );
+    });
+
     console.log("\n6. Password Reset Security (No Enumeration, OTP Lockout & Session Revocation)");
 
     await runStep("Production mode without SMTP returns 503 SMTP_NOT_CONFIGURED", async () => {
@@ -2162,6 +2531,15 @@ async function runAllTests() {
       );
       assert.equal(eventsAfterRestart.status, 200);
       assert.equal(eventsAfterRestart.data.length, 4);
+
+      const boardAfterRestart = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classroomId}/board`,
+        { jar: ownerJar }
+      );
+      assert.equal(boardAfterRestart.status, 200);
+      assert.equal(boardAfterRestart.data.length, 3);
     });
 
     await runStep("Deleting classroom cascades to members & events via SQLite FK", async () => {
@@ -2183,10 +2561,16 @@ async function runAllTests() {
           .prepare("SELECT COUNT(*) AS c FROM events WHERE classroom_id = ?")
           .get(classroomId) as any
       ).c;
+      const remainingBoardItems = (
+        srv.db
+          .prepare("SELECT COUNT(*) AS c FROM class_board_items WHERE classroom_id = ?")
+          .get(classroomId) as any
+      ).c;
 
       assert.equal(remainingClassrooms, 0);
       assert.equal(remainingMembers, 0);
       assert.equal(remainingEvents, 0);
+      assert.equal(remainingBoardItems, 0);
     });
 
     console.log("\n8. Rate Limiting Protection");
@@ -3924,7 +4308,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 9);
+        assert.equal(version, 10);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -3954,6 +4338,12 @@ async function runAllTests() {
         assert.ok(eventColumns.includes("sequence"));
         assert.ok(eventColumns.includes("reminder_minutes"));
         assert.ok(eventColumns.includes("reminder_channels"));
+        const boardColumns = (
+          oldSrv.db.prepare("PRAGMA table_info(class_board_items)").all() as Array<{ name: string }>
+        ).map((column) => column.name);
+        for (const column of ["kind", "title", "body", "date_at", "pinned", "x", "y", "z", "creator_id"]) {
+          assert.ok(boardColumns.includes(column), `board column ${column} exists`);
+        }
         assert.equal(
            (oldSrv.db.prepare("SELECT color FROM events WHERE id = ?").get("ev_old") as { color: string }).color,
           "zinc"
@@ -3991,7 +4381,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          9
+          10
         );
       } finally {
         await oldSrvAgain.close();

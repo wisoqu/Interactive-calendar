@@ -17,6 +17,7 @@ import { createClassroomRouter } from "./server/routes/classrooms.ts";
 import { createDirectMessageRouter } from "./server/routes/directMessages.ts";
 import { createPushRouter } from "./server/routes/push.ts";
 import { createCalendarFeedRouter, createIcsRouter } from "./server/routes/calendar.ts";
+import { createBoardRouter } from "./server/routes/board.ts";
 import { startReminderScheduler } from "./server/reminders.ts";
 import type { RateLimitConfig, ServerOptions } from "./server/types.ts";
 
@@ -142,6 +143,7 @@ export async function createServerApp(options: ServerOptions = {}) {
     enableRateLimit,
     rateLimits,
   });
+  const boardRouter = createBoardRouter({ db: sqliteDb, enableRateLimit });
 
   app.use("/auth", authRouter);
   app.use("/api/auth", authRouter);
@@ -167,6 +169,8 @@ export async function createServerApp(options: ServerOptions = {}) {
 
   app.use("/classrooms", classroomRouter);
   app.use("/api/classrooms", classroomRouter);
+  app.use("/classrooms", boardRouter);
+  app.use("/api/classrooms", boardRouter);
   app.use("/dm", directMessageRouter);
   app.use("/api/dm", directMessageRouter);
 

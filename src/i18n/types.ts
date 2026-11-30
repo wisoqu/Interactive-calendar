@@ -403,6 +403,55 @@ export interface Translations {
   calendar_feed_delete: string;
   timezone_label: string;
 
+  // Class store / board
+  board_title: string;
+  board_subtitle: string;
+  board_view_list: string;
+  board_view_board: string;
+  board_filter_all: string;
+  board_filter_pinned: string;
+  board_kind_note: string;
+  board_kind_date: string;
+  board_kind_event: string;
+  board_add: string;
+  board_new_item: string;
+  board_edit_item: string;
+  board_field_title: string;
+  board_field_body: string;
+  board_field_date: string;
+  board_field_kind: string;
+  board_field_color: string;
+  board_title_placeholder: string;
+  board_body_placeholder: string;
+  board_save: string;
+  board_cancel: string;
+  board_delete: string;
+  board_delete_confirm: string;
+  board_pin: string;
+  board_unpin: string;
+  board_pinned: string;
+  board_empty_title: string;
+  board_empty_desc: string;
+  board_empty_filtered: string;
+  board_loading: string;
+  board_error_load: string;
+  board_error_save: string;
+  board_error_delete: string;
+  board_saved: string;
+  board_deleted: string;
+  board_read_only: string;
+  board_board_hint: string;
+  board_date_today: string;
+  board_date_past: string;
+  board_created_by: string;
+  board_to_front: string;
+  board_move_up: string;
+  board_move_down: string;
+  board_card_menu: string;
+  board_total: string;
+  board_no_date: string;
+
+
   // Duration labels
   duration_h: string;
   duration_m: string;

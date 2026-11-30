@@ -20,7 +20,8 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   * password-reset request — `IP + email`, 5 / 15 min (plus a 100 / 15 min per-IP anti-abuse cap);
   * password-reset confirm — `IP + email`, 15 / 15 min;
   * invite-code join — `IP + authenticated user`, 25 / 15 min;
-  * chat message — authenticated user, 30 / minute.
+  * chat message — authenticated user, 30 / minute;
+  * class-store create/update/delete — authenticated user, 90 / minute (fixed, not env-tunable).
   Login always performs one PBKDF2 verification, using a dummy hash for unknown usernames, so response timing does not reveal whether an account exists. Values are tunable via `RATE_LIMIT_LOGIN_MAX`, `RATE_LIMIT_LOGIN_IP_MAX`, `RATE_LIMIT_LOGIN_FAIL_MAX`, `RATE_LIMIT_REGISTER_MAX`, `RATE_LIMIT_RESET_REQUEST_MAX`, `RATE_LIMIT_RESET_CONFIRM_MAX`, `RATE_LIMIT_JOIN_MAX`, `RATE_LIMIT_CHAT_MAX`. In-memory counters reset on restart.
 * **Caching & headers**: API responses are `Cache-Control: no-store`; production static files are served with hashed-asset caching, while `server.cjs`, `*.map` and dotfiles are never exposed.
 
@@ -399,7 +400,60 @@ The feed contains events from all classrooms the token owner belongs to, using s
 
 ---
 
-## 7. Push Notification Endpoints
+## 7. Class Store (Shared Board) Endpoints
+
+The store is a per-classroom set of cards, independent from the calendar and the chat. Any member may read it and create cards; a card may be edited, moved, pinned or deleted by its author, the classroom `owner` or an `admin`. `kind` is `note`, `date` or `event`; `date`/`event` require `date_at` in the calendar-date format `YYYY-MM-DD`, while a note stores `null`.
+
+### List Cards
+* **Path**: `GET /api/classrooms/:classroom_id/board`
+* **Response (200 OK)**: array of cards ordered by `pinned DESC`, then dated cards by `date_at ASC`, then undated cards by `updated_at DESC`. Every card includes `creator_username` and `creator_display_name`.
+* **Errors**: `401` unauthenticated; `403 NOT_A_MEMBER`; `404 CLASSROOM_NOT_FOUND`.
+
+### Create Card
+* **Path**: `POST /api/classrooms/:classroom_id/board`
+* **Request Payload**:
+  ```json
+  {
+    "kind": "date",
+    "title": "Зачёт по физике",
+    "body": "Аудитория 302, взять калькулятор",
+    "date_at": "2026-12-01",
+    "color": "amber",
+    "pinned": false,
+    "x": 40,
+    "y": 50,
+    "z": 3
+  }
+  ```
+* **Response (201 Created)**: the created card.
+* **Limits**: title 2–140 chars; body ≤ 3000; at most 200 cards per classroom (`400 BOARD_FULL`); `x`/`y` are integers 0–5000 and `z` is an integer 1–100000 (`400 INVALID_BOARD_POSITION`). Omitted coordinates receive a free default slot on the board.
+* **Validation**: unknown fields → `400 UNKNOWN_FIELD`; invalid kind → `INVALID_BOARD_KIND`; impossible/missing date → `INVALID_BOARD_DATE`; unknown colour → `INVALID_BOARD_COLOR`; bad title/body/pinned → `INVALID_BOARD_ITEM`.
+* **Colours**: `zinc`, `blue`, `emerald`, `amber`, `rose`, `violet`; the default follows the kind (`note` → zinc, `date` → amber, `event` → blue).
+
+### Update Card (Partial)
+* **Path**: `PATCH /api/classrooms/:classroom_id/board/:item_id`
+* **Body**: any subset of `kind`, `title`, `body`, `date_at`, `color`, `pinned`, `x`, `y`, `z`.
+* **Behaviour**: omitted fields are preserved; `body: null` clears the description; switching to `note` clears `date_at`; switching to `date`/`event` requires a date. An empty body returns `400 NO_CHANGES`.
+* **Permissions**: `403 FORBIDDEN` when a regular member edits someone else's card. Moving a card to a new `x`/`y` is the drag-and-drop persistence path; `z` is still accepted for compatibility, while the SPA uses the layer endpoint below so “bring to front” and up/down moves keep layers unique.
+* **Errors**: `404 BOARD_ITEM_NOT_FOUND`; validation codes as above.
+
+### Move Card Layer / Bring to Front
+* **Path**: `POST /api/classrooms/:classroom_id/board/:item_id/layer`
+* **Body**: `{ "direction": "up" | "down" | "front" }`.
+* **Response (200 OK)**: the full card list in display order, with each card's renumbered `z`. The server renumbers every card's `z` to `1…N` in one transaction, so layers stay unique and deterministic no matter how many drags came before. `front` moves the card to the top, `up` swaps it with the card directly above, `down` with the card directly below; a no-op still returns the current list without changing timestamps.
+* **Permissions**: same author-or-admin rule; `403 FORBIDDEN`. Invalid direction → `400 INVALID_BOARD_LAYER`; unknown body fields → `UNKNOWN_FIELD`.
+* Direct `PATCH` with a raw `z` remains available for API clients, but the SPA always uses this endpoint so card authors never need to renumber other people's rows themselves.
+
+### Delete Card
+* **Path**: `DELETE /api/classrooms/:classroom_id/board/:item_id`
+* **Response (200 OK)**: `{ "success": true, "message": "Карточка удалена." }`.
+* **Permissions**: same author-or-admin rule; `404 BOARD_ITEM_NOT_FOUND` / `403 FORBIDDEN`.
+
+All board mutations are rate-limited to 90 requests per minute per authenticated user. Deleting a classroom cascades to its cards via the SQLite foreign key.
+
+---
+
+## 8. Push Notification Endpoints
 
 Web Push is optional and self-contained: the server stores browser subscriptions in SQLite, signs requests with VAPID, and sends `POST`s only to known push services. It needs HTTPS (or `localhost`) and the service worker at `/sw.js`.
 
@@ -417,10 +471,10 @@ Web Push is optional and self-contained: the server stores browser subscriptions
 
 ---
 
-## 8. Health & Error Format
+## 9. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 9 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 10 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE` (Nginx additionally caps request bodies at `1M`):
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }
