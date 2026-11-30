@@ -363,6 +363,46 @@ export interface Translations {
   settings_quick_tip: string;
   settings_saved_hint: string;
 
+  // Event types, audience, reminders, RSVP, agenda and calendar feed
+  agenda: string;
+  agenda_empty: string;
+  agenda_day_empty: string;
+  event_type: string;
+  type_general: string;
+  type_test: string;
+  type_deadline: string;
+  type_meeting: string;
+  filter_type: string;
+  all_types: string;
+  audience: string;
+  audience_class: string;
+  audience_subgroup: string;
+  recipients: string;
+  recipients_hint: string;
+  reminder: string;
+  reminder_none: string;
+  reminder_10m: string;
+  reminder_30m: string;
+  reminder_1h: string;
+  reminder_1d: string;
+  reminder_channels: string;
+  channel_push: string;
+  channel_email: string;
+  rsvp_going: string;
+  rsvp_not_going: string;
+  rsvp_going_count: string;
+  rsvp_not_going_count: string;
+  rsvp_saved: string;
+  calendar_feed: string;
+  calendar_feed_desc: string;
+  calendar_feed_create: string;
+  calendar_feed_copy: string;
+  calendar_feed_rotate: string;
+  calendar_feed_rotated: string;
+  calendar_feed_hint: string;
+  calendar_feed_delete: string;
+  timezone_label: string;
+
   // Duration labels
   duration_h: string;
   duration_m: string;

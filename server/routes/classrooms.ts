@@ -17,6 +17,29 @@ import {
 import { rejectUnknownFields } from "../validation.ts";
 import { notifyClassMessage } from "../notifications.ts";
 import {
+  EVENT_TYPE_COLORS,
+  EVENT_TYPES,
+  canViewerSeeEvent,
+  eventRecipientUserIds,
+  eventUid,
+  loadEventExtras,
+  missingRecipientIds,
+  normalizeAudience,
+  normalizeEventType,
+  normalizeReminderChannels,
+  normalizeReminderMinutes,
+  parseReminderChannels,
+  parseRecipientIds,
+  replaceEventRecipients,
+  serializeReminderChannels,
+  type EventExtras,
+} from "../events.ts";
+import {
+  notifyEventCanceled,
+  notifyEventChanged,
+  notifyEventCreated,
+} from "../eventNotifications.ts";
+import {
   isReactionCode,
   loadClassReadStates,
   loadReactionSummaries,
@@ -73,7 +96,8 @@ function parseMaxMembersValue(value: unknown, fallback: number): number {
 }
 
 function formatEventResponse(
-  e: EventRecord & { creator_username: string; creator_display_name?: string | null }
+  e: EventRecord & { creator_username: string; creator_display_name?: string | null },
+  extras?: EventExtras
 ) {
   return {
     id: e.id,
@@ -86,6 +110,17 @@ function formatEventResponse(
     starts_at: e.starts_at,
     ends_at: e.ends_at,
     color: e.color || "zinc",
+    event_type: normalizeEventType(e.event_type) || "general",
+    audience: e.audience === "subgroup" ? "subgroup" : "class",
+    sequence: Number(e.sequence) || 0,
+    reminder_minutes: e.reminder_minutes === null || e.reminder_minutes === undefined
+      ? null
+      : Number(e.reminder_minutes),
+    reminder_channels: parseReminderChannels(e.reminder_channels),
+    recipient_ids: extras?.recipient_ids || [],
+    going_count: extras?.going_count || 0,
+    not_going_count: extras?.not_going_count || 0,
+    my_rsvp: extras?.my_rsvp || null,
     created_at: e.created_at,
     updated_at: e.updated_at,
   };
@@ -1225,6 +1260,12 @@ export function createClassroomRouter({
 
     const conditions = ["e.classroom_id = ?"];
     const params: string[] = [classroomId];
+    if (req.callerRole === "member") {
+      conditions.push(
+        "(e.audience = 'class' OR EXISTS (SELECT 1 FROM event_recipients er WHERE er.event_id = e.id AND er.user_id = ?))"
+      );
+      params.push(req.user!.id);
+    }
 
     if (rawFrom) {
       const fromDate = new Date(rawFrom);
@@ -1265,7 +1306,8 @@ export function createClassroomRouter({
         EventRecord & { creator_username: string; creator_display_name: string }
       >;
 
-    res.json(rows.map(formatEventResponse));
+    const extras = loadEventExtras(db, rows.map((row) => row.id), req.user!.id);
+    res.json(rows.map((row) => formatEventResponse(row, extras.get(row.id))));
   });
 
   router.post(
@@ -1285,15 +1327,100 @@ export function createClassroomRouter({
     },
     (rawReq, res) => {
       const req = rawReq as AppRequest;
-      if (!rejectUnknownFields(req, res, ["title", "description", "starts_at", "ends_at", "color"]))
+      if (
+        !rejectUnknownFields(req, res, [
+          "title",
+          "description",
+          "starts_at",
+          "ends_at",
+          "color",
+          "event_type",
+          "audience",
+          "recipient_ids",
+          "reminder_minutes",
+          "reminder_channels",
+        ])
+      )
         return;
       const classroomId = req.classroom!.id;
-      const { title, description, starts_at, ends_at, color } = req.body || {};
-      const eventColor = normalizeEventColor(color);
+      const {
+        title,
+        description,
+        starts_at,
+        ends_at,
+        color,
+        event_type,
+        audience,
+        recipient_ids,
+        reminder_minutes,
+        reminder_channels,
+      } = req.body || {};
+
+      const eventType = normalizeEventType(event_type);
+      if (!eventType) {
+        res.status(400).json({
+          code: "INVALID_EVENT_TYPE",
+          detail: `Недопустимый тип события. Допустимые значения: ${EVENT_TYPES.join(", ")}.`,
+        });
+        return;
+      }
+
+      const eventAudience = normalizeAudience(audience);
+      if (!eventAudience) {
+        res.status(400).json({
+          code: "INVALID_EVENT_AUDIENCE",
+          detail: "Адресаты события: весь класс или выбранные участники.",
+        });
+        return;
+      }
+
+      const eventColor =
+        color === undefined ? EVENT_TYPE_COLORS[eventType] : normalizeEventColor(color);
       if (!eventColor) {
         res.status(400).json({
           code: "INVALID_EVENT_COLOR",
           detail: `Недопустимый цвет события. Допустимые значения: ${EVENT_COLORS.join(", ")}.`,
+        });
+        return;
+      }
+
+      const recipients = parseRecipientIds(recipient_ids);
+      if (!recipients) {
+        res.status(400).json({
+          code: "INVALID_EVENT_RECIPIENTS",
+          detail: "Некорректный список адресатов.",
+        });
+        return;
+      }
+      if (eventAudience === "subgroup" && recipients.length === 0) {
+        res.status(400).json({
+          code: "INVALID_EVENT_RECIPIENTS",
+          detail: "Выберите хотя бы одного участника для подгруппы.",
+        });
+        return;
+      }
+      const missing = missingRecipientIds(db, classroomId, recipients);
+      if (missing.length > 0) {
+        res.status(400).json({
+          code: "INVALID_EVENT_RECIPIENTS",
+          detail: "Некоторые адресаты не являются участниками группы.",
+        });
+        return;
+      }
+
+      const reminderMinutes = normalizeReminderMinutes(reminder_minutes, null);
+      if (reminderMinutes === undefined) {
+        res.status(400).json({
+          code: "INVALID_REMINDER",
+          detail: "Напоминание задаётся от 1 до 10080 минут до начала.",
+        });
+        return;
+      }
+      const channels = normalizeReminderChannels(reminder_channels, ["push"]);
+      if (!channels || (reminderMinutes !== null && channels.length === 0)) {
+        res.status(400).json({
+          code: "INVALID_REMINDER_CHANNELS",
+          detail: "Выберите хотя бы один канал напоминания: push или email.",
         });
         return;
       }
@@ -1345,36 +1472,68 @@ export function createClassroomRouter({
       const utcEnds = endDate.toISOString();
       const nowIso = new Date().toISOString();
 
-      db.prepare(
-        `INSERT INTO events (id, classroom_id, creator_id, title, description, starts_at, ends_at, color, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        eventId,
-        classroomId,
-        req.user!.id,
-        cleanTitle,
-        cleanDesc,
-        utcStarts,
-        utcEnds,
-        eventColor,
-        nowIso,
-        nowIso
-      );
+      db.transaction(() => {
+        db.prepare(
+          `INSERT INTO events
+             (id, classroom_id, creator_id, title, description, starts_at, ends_at,
+              color, event_type, audience, sequence, reminder_minutes, reminder_channels,
+              created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
+        ).run(
+          eventId,
+          classroomId,
+          req.user!.id,
+          cleanTitle,
+          cleanDesc,
+          utcStarts,
+          utcEnds,
+          eventColor,
+          eventType,
+          eventAudience,
+          reminderMinutes,
+          serializeReminderChannels(channels),
+          nowIso,
+          nowIso
+        );
+        replaceEventRecipients(db, eventId, eventAudience, recipients);
+      })();
 
-      res.status(201).json({
+      const created: EventRecord = {
         id: eventId,
         classroom_id: classroomId,
         creator_id: req.user!.id,
-        creator_username: req.user!.username,
-        creator_display_name: req.user!.display_name,
         title: cleanTitle,
-        description: cleanDesc || undefined,
+        description: cleanDesc,
         starts_at: utcStarts,
         ends_at: utcEnds,
         color: eventColor,
+        event_type: eventType,
+        audience: eventAudience,
+        sequence: 0,
+        reminder_minutes: reminderMinutes,
+        reminder_channels: serializeReminderChannels(channels),
         created_at: nowIso,
         updated_at: nowIso,
-      });
+      };
+
+      notifyEventCreated(
+        db,
+        created,
+        eventRecipientUserIds(db, created),
+        req.user!.id
+      );
+
+      const extras = loadEventExtras(db, [eventId], req.user!.id);
+      res.status(201).json(
+        formatEventResponse(
+          {
+            ...created,
+            creator_username: req.user!.username,
+            creator_display_name: req.user!.display_name,
+          },
+          extras.get(eventId)
+        )
+      );
     }
   );
 
@@ -1399,7 +1558,10 @@ export function createClassroomRouter({
         | (EventRecord & { creator_username: string; creator_display_name: string })
         | undefined;
 
-      if (!event) {
+      if (
+        !event ||
+        !canViewerSeeEvent(db, event, req.user!.id, req.callerRole)
+      ) {
         res.status(404).json({
           code: "EVENT_NOT_FOUND",
           detail: "Событие не найдено.",
@@ -1407,7 +1569,8 @@ export function createClassroomRouter({
         return;
       }
 
-      res.json(formatEventResponse(event));
+      const extras = loadEventExtras(db, [event.id], req.user!.id);
+      res.json(formatEventResponse(event, extras.get(event.id)));
     }
   );
 
@@ -1421,11 +1584,35 @@ export function createClassroomRouter({
     ),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
-      if (!rejectUnknownFields(req, res, ["title", "description", "starts_at", "ends_at", "color"]))
+      if (
+        !rejectUnknownFields(req, res, [
+          "title",
+          "description",
+          "starts_at",
+          "ends_at",
+          "color",
+          "event_type",
+          "audience",
+          "recipient_ids",
+          "reminder_minutes",
+          "reminder_channels",
+        ])
+      )
         return;
       const classroomId = req.classroom!.id;
       const { event_id } = req.params;
-      const { title, description, starts_at, ends_at, color } = req.body || {};
+      const {
+        title,
+        description,
+        starts_at,
+        ends_at,
+        color,
+        event_type,
+        audience,
+        recipient_ids,
+        reminder_minutes,
+        reminder_channels,
+      } = req.body || {};
 
       const event = db
         .prepare("SELECT * FROM events WHERE id = ? AND classroom_id = ?")
@@ -1439,6 +1626,8 @@ export function createClassroomRouter({
         return;
       }
 
+      const beforeRecipients = eventRecipientUserIds(db, event);
+
       let nextColor = event.color || "zinc";
       if (color !== undefined) {
         const parsedColor = normalizeEventColor(color);
@@ -1450,6 +1639,88 @@ export function createClassroomRouter({
           return;
         }
         nextColor = parsedColor;
+      }
+
+      const nextType = normalizeEventType(event_type, normalizeEventType(event.event_type) || "general");
+      if (!nextType) {
+        res.status(400).json({
+          code: "INVALID_EVENT_TYPE",
+          detail: `Недопустимый тип события. Допустимые значения: ${EVENT_TYPES.join(", ")}.`,
+        });
+        return;
+      }
+
+      const nextAudience = normalizeAudience(
+        audience,
+        event.audience === "subgroup" ? "subgroup" : "class"
+      );
+      if (!nextAudience) {
+        res.status(400).json({
+          code: "INVALID_EVENT_AUDIENCE",
+          detail: "Адресаты события: весь класс или выбранные участники.",
+        });
+        return;
+      }
+
+      let recipients: string[];
+      if (recipient_ids !== undefined) {
+        const parsed = parseRecipientIds(recipient_ids);
+        if (!parsed) {
+          res.status(400).json({
+            code: "INVALID_EVENT_RECIPIENTS",
+            detail: "Некорректный список адресатов.",
+          });
+          return;
+        }
+        recipients = parsed;
+      } else if (nextAudience === "subgroup") {
+        recipients = beforeRecipients;
+      } else {
+        recipients = [];
+      }
+      if (nextAudience === "subgroup" && recipients.length === 0) {
+        res.status(400).json({
+          code: "INVALID_EVENT_RECIPIENTS",
+          detail: "Выберите хотя бы одного участника для подгруппы.",
+        });
+        return;
+      }
+      if (nextAudience === "class") recipients = [];
+      const missing = missingRecipientIds(db, classroomId, recipients);
+      if (missing.length > 0) {
+        res.status(400).json({
+          code: "INVALID_EVENT_RECIPIENTS",
+          detail: "Некоторые адресаты не являются участниками группы.",
+        });
+        return;
+      }
+
+      const nextReminder = normalizeReminderMinutes(
+        reminder_minutes,
+        event.reminder_minutes === null || event.reminder_minutes === undefined
+          ? null
+          : Number(event.reminder_minutes)
+      );
+      if (nextReminder === undefined) {
+        res.status(400).json({
+          code: "INVALID_REMINDER",
+          detail: "Напоминание задаётся от 1 до 10080 минут до начала.",
+        });
+        return;
+      }
+      const nextChannels = normalizeReminderChannels(
+        reminder_channels,
+        parseReminderChannels(event.reminder_channels)
+      );
+      if (
+        !nextChannels ||
+        (nextReminder !== null && nextChannels.length === 0)
+      ) {
+        res.status(400).json({
+          code: "INVALID_REMINDER_CHANNELS",
+          detail: "Выберите хотя бы один канал напоминания: push или email.",
+        });
+        return;
       }
 
       let nextTitle = event.title;
@@ -1503,29 +1774,85 @@ export function createClassroomRouter({
       const utcStarts = startDate.toISOString();
       const utcEnds = endDate.toISOString();
       const nowIso = new Date().toISOString();
+      const nextSequence = Math.max(0, Number(event.sequence) || 0) + 1;
 
-      db.prepare(
-        "UPDATE events SET title = ?, description = ?, starts_at = ?, ends_at = ?, color = ?, updated_at = ? WHERE id = ?"
-      ).run(nextTitle, nextDesc, utcStarts, utcEnds, nextColor, nowIso, event.id);
+      db.transaction(() => {
+        db.prepare(
+          `UPDATE events
+           SET title = ?, description = ?, starts_at = ?, ends_at = ?, color = ?,
+               event_type = ?, audience = ?, sequence = ?, reminder_minutes = ?,
+               reminder_channels = ?, updated_at = ?
+           WHERE id = ?`
+        ).run(
+          nextTitle,
+          nextDesc,
+          utcStarts,
+          utcEnds,
+          nextColor,
+          nextType,
+          nextAudience,
+          nextSequence,
+          nextReminder,
+          serializeReminderChannels(nextChannels),
+          nowIso,
+          event.id
+        );
+        replaceEventRecipients(db, event.id, nextAudience, recipients);
+        // A moved event or a new offset describes a *different* reminder.
+        // Clear the delivery ledger so the engine can fire it again, while a
+        // pure description/colour edit keeps the already-sent reminders.
+        const reminderScheduleChanged =
+          utcStarts !== event.starts_at ||
+          (nextReminder === null ? null : Number(nextReminder)) !==
+            (event.reminder_minutes === null || event.reminder_minutes === undefined
+              ? null
+              : Number(event.reminder_minutes));
+        if (reminderScheduleChanged) {
+          db.prepare("DELETE FROM event_reminder_deliveries WHERE event_id = ?").run(event.id);
+        }
+      })();
+
+      const after: EventRecord = {
+        ...event,
+        title: nextTitle,
+        description: nextDesc,
+        starts_at: utcStarts,
+        ends_at: utcEnds,
+        color: nextColor,
+        event_type: nextType,
+        audience: nextAudience,
+        sequence: nextSequence,
+        reminder_minutes: nextReminder,
+        reminder_channels: serializeReminderChannels(nextChannels),
+        updated_at: nowIso,
+      };
+      const afterRecipients = eventRecipientUserIds(db, after);
+      const recipientsChanged =
+        beforeRecipients.length !== afterRecipients.length ||
+        beforeRecipients.some((id) => !afterRecipients.includes(id));
+      notifyEventChanged(
+        db,
+        after,
+        event,
+        Array.from(new Set([...beforeRecipients, ...afterRecipients])),
+        req.user!.id,
+        recipientsChanged
+      );
 
       const creator = db
         .prepare("SELECT username, display_name FROM users WHERE id = ?")
         .get(event.creator_id) as { username: string; display_name: string } | undefined;
-
-      res.json({
-        id: event.id,
-        classroom_id: event.classroom_id,
-        creator_id: event.creator_id,
-        creator_username: creator ? creator.username : "unknown",
-        creator_display_name: creator ? creator.display_name || creator.username : "unknown",
-        title: nextTitle,
-        description: nextDesc || undefined,
-        starts_at: utcStarts,
-        ends_at: utcEnds,
-        color: nextColor,
-        created_at: event.created_at,
-        updated_at: nowIso,
-      });
+      const extras = loadEventExtras(db, [event.id], req.user!.id);
+      res.json(
+        formatEventResponse(
+          {
+            ...after,
+            creator_username: creator ? creator.username : "unknown",
+            creator_display_name: creator ? creator.display_name || creator.username : "unknown",
+          },
+          extras.get(event.id)
+        )
+      );
     }
   );
 
@@ -1542,19 +1869,97 @@ export function createClassroomRouter({
       const classroomId = req.classroom!.id;
       const { event_id } = req.params;
 
-      const result = db
-        .prepare("DELETE FROM events WHERE id = ? AND classroom_id = ?")
-        .run(event_id, classroomId);
-
-      if (result.changes === 0) {
+      const event = db
+        .prepare("SELECT * FROM events WHERE id = ? AND classroom_id = ?")
+        .get(event_id, classroomId) as EventRecord | undefined;
+      if (!event) {
         res.status(404).json({
           code: "EVENT_NOT_FOUND",
           detail: "Событие не найдено.",
         });
         return;
       }
+      const recipients = eventRecipientUserIds(db, event);
 
+      db.transaction(() => {
+        db.prepare(
+          `INSERT INTO event_cancellations
+             (uid, classroom_id, title, starts_at, ends_at, sequence,
+              audience, recipient_ids, canceled_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(uid) DO UPDATE SET
+             title = excluded.title,
+             starts_at = excluded.starts_at,
+             ends_at = excluded.ends_at,
+             sequence = excluded.sequence,
+             audience = excluded.audience,
+             recipient_ids = excluded.recipient_ids,
+             canceled_at = excluded.canceled_at`
+        ).run(
+          eventUid(event.id),
+          classroomId,
+          event.title,
+          event.starts_at,
+          event.ends_at,
+          Math.max(0, Number(event.sequence) || 0) + 1,
+          event.audience === "subgroup" ? "subgroup" : "class",
+          event.audience === "subgroup" ? `,${recipients.join(",")},` : "",
+          new Date().toISOString()
+        );
+        db.prepare("DELETE FROM events WHERE id = ? AND classroom_id = ?").run(event_id, classroomId);
+      })();
+
+      notifyEventCanceled(db, event, recipients, req.user!.id);
       res.json({ success: true, message: "Событие удалено." });
+    }
+  );
+
+  router.put(
+    "/:classroom_id/events/:event_id/rsvp",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["status"])) return;
+      const classroomId = req.classroom!.id;
+      const { event_id } = req.params;
+      const event = db
+        .prepare("SELECT id, audience FROM events WHERE id = ? AND classroom_id = ?")
+        .get(event_id, classroomId) as { id: string; audience: string } | undefined;
+      if (!event || !canViewerSeeEvent(db, event, req.user!.id, req.callerRole)) {
+        res.status(404).json({ code: "EVENT_NOT_FOUND", detail: "Событие не найдено." });
+        return;
+      }
+
+      const status = req.body?.status;
+      if (status === null || status === "" || status === undefined) {
+        db.prepare("DELETE FROM event_rsvps WHERE event_id = ? AND user_id = ?").run(
+          event.id,
+          req.user!.id
+        );
+      } else if (status === "going" || status === "not_going") {
+        db.prepare(
+          `INSERT INTO event_rsvps (event_id, user_id, status, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(event_id, user_id) DO UPDATE SET
+             status = excluded.status,
+             updated_at = excluded.updated_at`
+        ).run(event.id, req.user!.id, status, new Date().toISOString());
+      } else {
+        res.status(400).json({
+          code: "INVALID_RSVP",
+          detail: "Ответ может быть going, not_going или null.",
+        });
+        return;
+      }
+
+      const extras = loadEventExtras(db, [event.id], req.user!.id);
+      res.json(extras.get(event.id) || {
+        recipient_ids: [],
+        going_count: 0,
+        not_going_count: 0,
+        my_rsvp: null,
+      });
     }
   );
 

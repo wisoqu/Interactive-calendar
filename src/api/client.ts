@@ -73,6 +73,25 @@ export interface ClassroomPatchPayload {
   members_can_create_events?: boolean;
 }
 
+export interface EventPayload {
+  title: string;
+  description: string;
+  starts_at: string;
+  ends_at: string;
+  color?: string;
+  event_type?: string;
+  audience?: "class" | "subgroup";
+  recipient_ids?: string[];
+  reminder_minutes?: number | null;
+  reminder_channels?: Array<"push" | "email">;
+}
+
+export interface CalendarFeedInfo {
+  token: string | null;
+  path: string | null;
+  url: string | null;
+}
+
 export interface PushSubscriptionPayload {
   endpoint: string;
   keys: { p256dh: string; auth: string };
@@ -498,30 +517,17 @@ export const apiClient = {
     });
   },
 
-  async createEvent(
-    classroomId: string,
-    title: string,
-    description: string,
-    startsAt: string,
-    endsAt: string,
-    color: string = "zinc"
-  ): Promise<CalendarEvent> {
+  async createEvent(classroomId: string, payload: EventPayload): Promise<CalendarEvent> {
     return request<CalendarEvent>(`/classrooms/${classroomId}/events`, {
       method: "POST",
-      body: JSON.stringify({ title, description, starts_at: startsAt, ends_at: endsAt, color }),
+      body: JSON.stringify(payload),
     });
   },
 
   async updateEvent(
     classroomId: string,
     eventId: string,
-    payload: {
-      title?: string;
-      description?: string;
-      starts_at?: string;
-      ends_at?: string;
-      color?: string;
-    }
+    payload: Partial<EventPayload>
   ): Promise<CalendarEvent> {
     return request<CalendarEvent>(`/classrooms/${classroomId}/events/${eventId}`, {
       method: "PATCH",
@@ -534,6 +540,36 @@ export const apiClient = {
       method: "DELETE",
     });
   },
+
+  async setEventRsvp(
+    classroomId: string,
+    eventId: string,
+    status: "going" | "not_going" | null
+  ): Promise<{
+    going_count: number;
+    not_going_count: number;
+    my_rsvp: "going" | "not_going" | null;
+  }> {
+    return request(`/classrooms/${classroomId}/events/${eventId}/rsvp`, {
+      method: "PUT",
+      body: JSON.stringify({ status }),
+    });
+  },
+
+  async getCalendarFeed(): Promise<CalendarFeedInfo> {
+    return request<CalendarFeedInfo>("/calendar/feed", { method: "GET" });
+  },
+
+  async createCalendarFeed(rotate = false): Promise<CalendarFeedInfo> {
+    return request<CalendarFeedInfo>(rotate ? "/calendar/feed/rotate" : "/calendar/feed", {
+      method: "POST",
+    });
+  },
+
+  async deleteCalendarFeed(): Promise<void> {
+    await request<void>("/calendar/feed", { method: "DELETE" });
+  },
+
   // Push notifications
   async pushPublicKey(): Promise<{ public_key: string }> {
     return request<{ public_key: string }>("/push/public-key", { method: "GET" });

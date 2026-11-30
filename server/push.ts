@@ -185,10 +185,11 @@ export interface PushPayload {
   body: string;
   url?: string;
   tag?: string;
-  kind?: "class" | "direct";
+  kind?: "class" | "direct" | "event";
   classroom_id?: string;
   peer_id?: string;
   message_id?: string;
+  event_id?: string;
   sender_name?: string;
 }
 

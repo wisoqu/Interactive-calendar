@@ -7,6 +7,7 @@ import {
   BellOff,
   Check,
   ChevronRight,
+  GripVertical,
   Loader2,
   Lock,
   MessageSquare,
@@ -34,6 +35,12 @@ import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { displayNameOf } from "../utils/displayName.ts";
 import { isOnline } from "../utils/presence.ts";
 import { mergeMessageWindow, optimisticReactions } from "../utils/reactions.ts";
+import {
+  CHAT_WINDOW_STORAGE_KEY,
+  clampChatWindowGeometry,
+  defaultChatWindowGeometry,
+  parseChatWindowGeometry,
+} from "../utils/chatWindow.ts";
 import { Avatar } from "./Avatar.tsx";
 import { PresenceDot } from "./PresenceDot.tsx";
 import { ReactionBar } from "./chat/ReactionBar.tsx";
@@ -150,11 +157,114 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const dmPollTickRef = useRef(0);
   const reactionBusyRef = useRef<Set<string>>(new Set());
 
+  const [isDesktop, setIsDesktop] = useState(() => window.innerWidth >= 640);
+  const [geometry, setGeometry] = useState(() => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const stored = parseChatWindowGeometry(localStorage.getItem(CHAT_WINDOW_STORAGE_KEY));
+    return clampChatWindowGeometry(stored || defaultChatWindowGeometry(viewport), viewport);
+  });
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+
   const classroomId = currentClassroom?.id || "";
   const role = currentClassroom?.user_role || "member";
   const canToggle = role === "owner" || role === "admin";
   const isClassMessageMine = (message: ChatMessage) => message.sender_id === user?.id;
   const isDmMine = (message: DirectMessage) => message.sender_id === user?.id;
+
+  const persistGeometry = (next: typeof geometry) => {
+    setGeometry(next);
+    try {
+      localStorage.setItem(CHAT_WINDOW_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Private mode may reject writes; dragging still works this session.
+    }
+  };
+
+  useEffect(() => {
+    const handleResize = () => {
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      setIsDesktop(viewport.width >= 640);
+      setGeometry((previous) => clampChatWindowGeometry(previous, viewport));
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  useEffect(() => {
+    if (!dragging) return;
+    const handleMove = (event: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      setGeometry((previous) =>
+        clampChatWindowGeometry(
+          {
+            ...previous,
+            x: drag.originX + event.clientX - drag.startX,
+            y: drag.originY + event.clientY - drag.startY,
+          },
+          viewport
+        )
+      );
+    };
+    const handleUp = () => {
+      dragRef.current = null;
+      setDragging(false);
+      document.body.style.userSelect = "";
+      setGeometry((previous) => {
+        try {
+          localStorage.setItem(CHAT_WINDOW_STORAGE_KEY, JSON.stringify(previous));
+        } catch {
+          // Ignore storage errors.
+        }
+        return previous;
+      });
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+    };
+  }, [dragging]);
+
+  const startWindowDrag = (event: React.PointerEvent) => {
+    if (!isDesktop || event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, input, textarea, select, a, [role='menuitem']")) return;
+    dragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: geometry.x,
+      originY: geometry.y,
+    };
+    document.body.style.userSelect = "none";
+    setDragging(true);
+  };
+
+  const finishWindowResize = () => {
+    if (!isDesktop) return;
+    const node = document.getElementById("chat-window");
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    persistGeometry(
+      clampChatWindowGeometry(
+        {
+          x: Math.round(rect.left),
+          y: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        },
+        { width: window.innerWidth, height: window.innerHeight }
+      )
+    );
+  };
 
   useEffect(() => {
     onUnreadChange(unreadClass + unreadDirect);
@@ -919,13 +1029,38 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       />
 
       <aside
-        className="absolute right-0 top-0 flex h-full w-full flex-col overflow-hidden bg-white/90 shadow-[0_0_80px_-20px_rgba(24,24,27,0.6)] backdrop-blur-2xl dark:bg-zinc-900/90 sm:w-[460px] sm:rounded-l-[30px] sm:border-l sm:border-white/60 dark:sm:border-zinc-700/70"
+        id="chat-window"
+        onPointerUp={finishWindowResize}
+        style={
+          isDesktop
+            ? {
+                left: geometry.x,
+                top: geometry.y,
+                right: "auto",
+                bottom: "auto",
+                width: geometry.width,
+                height: geometry.height,
+                resize: dragging ? "none" : "both",
+              }
+            : undefined
+        }
+        className={`absolute flex flex-col overflow-hidden bg-white/90 shadow-[0_0_80px_-20px_rgba(24,24,27,0.6)] backdrop-blur-2xl dark:bg-zinc-900/90 ${
+          isDesktop
+            ? "rounded-[30px] border border-white/60 dark:border-zinc-700/70"
+            : "right-0 top-0 h-full w-full"
+        }`}
         aria-label={t.chat_title}
       >
-        <header className="bg-gradient-to-br from-zinc-900 via-zinc-900 to-zinc-800 px-4 pb-4 pt-4 text-white dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900">
+        <header
+          onPointerDown={startWindowDrag}
+          className={`bg-gradient-to-br from-zinc-900 via-zinc-900 to-zinc-800 px-4 pb-4 pt-4 text-white dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900 ${
+            isDesktop ? "cursor-move touch-none select-none" : ""
+          }`}
+        >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 className="flex items-center gap-2 text-sm font-extrabold tracking-tight">
+                {isDesktop && <GripVertical className="h-4 w-4 shrink-0 text-zinc-500" aria-hidden="true" />}
                 <MessageSquare className="h-4 w-4 shrink-0" />
                 <span className="truncate">{t.chat_title}</span>
               </h2>

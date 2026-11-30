@@ -37,6 +37,8 @@ async function main() {
   const { NotificationWindow } = await import("../src/components/NotificationWindow.tsx");
   const { WeekGridView } = await import("../src/components/calendar/WeekGridView.tsx");
   const { MonthGridView } = await import("../src/components/calendar/MonthGridView.tsx");
+  const { WeekAgendaView } = await import("../src/components/calendar/WeekAgendaView.tsx");
+  const { EventViewModal } = await import("../src/components/calendar/EventViewModal.tsx");
 
   const en = (await import("../src/i18n/en.ts")).en;
   let passed = 0;
@@ -211,8 +213,103 @@ async function main() {
     await view.unmount();
   });
 
-  assert.equal(passed, 6);
-  console.log("\nALL 6 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  await step("Week agenda groups events by day and shows type/audience badges", async () => {
+    const monday = new Date(2026, 2, 2);
+    const tuesday = new Date(2026, 2, 3);
+    const event = {
+      id: "agenda-event",
+      classroom_id: "c1",
+      creator_id: "u1",
+      creator_username: "u1",
+      title: "Project deadline",
+      starts_at: new Date(2026, 2, 2, 9).toISOString(),
+      ends_at: new Date(2026, 2, 2, 10).toISOString(),
+      color: "amber" as const,
+      event_type: "deadline" as const,
+      audience: "subgroup" as const,
+      recipient_ids: ["u2"],
+      going_count: 3,
+      created_at: "",
+      updated_at: "",
+    };
+    const view = await render(
+      <WeekAgendaView
+        weekDays={[monday, tuesday]}
+        events={[event]}
+        canManage
+        lang="en"
+        t={en}
+        onCreateForDate={() => undefined}
+        onSelectEvent={() => undefined}
+      />
+    );
+    const text = container.textContent || "";
+    assert.match(text, /Project deadline/);
+    assert.match(text, /Deadline/, "event type badge");
+    assert.match(text, /Selected members/, "subgroup badge");
+    assert.match(text, /3 going/, "RSVP count");
+    assert.equal(container.querySelectorAll("#week-agenda section").length, 2);
+    assert.match(text, /No events/, "empty day keeps a friendly placeholder");
+    assert.equal(
+      Array.from(container.querySelectorAll("button")).filter((button) =>
+        (button.textContent || "").trim().startsWith("+")
+      ).length,
+      2,
+      "each day has its own add button"
+    );
+    await view.unmount();
+  });
+
+  await step("Event details expose RSVP going / not going actions", async () => {
+    const calls: Array<string | null> = [];
+    const event = {
+      id: "rsvp-event",
+      classroom_id: "c1",
+      creator_id: "u1",
+      creator_username: "u1",
+      creator_display_name: "Teacher",
+      title: "Meeting",
+      starts_at: new Date(2026, 2, 2, 9).toISOString(),
+      ends_at: new Date(2026, 2, 2, 10).toISOString(),
+      color: "blue" as const,
+      event_type: "meeting" as const,
+      audience: "class" as const,
+      reminder_minutes: 30,
+      going_count: 1,
+      not_going_count: 2,
+      my_rsvp: null,
+      created_at: "",
+      updated_at: "",
+    };
+    const view = await render(
+      <EventViewModal
+        event={event}
+        lang="en"
+        t={en}
+        onClose={() => undefined}
+        onRsvp={async (status) => {
+          calls.push(status);
+        }}
+      />
+    );
+    const buttons = Array.from(container.querySelectorAll("button"));
+    const going = buttons.find((button) => (button.textContent || "").includes("I'm going"));
+    const notGoing = buttons.find((button) => (button.textContent || "").includes("Can't go"));
+    assert.ok(going && notGoing);
+    await act(async () => {
+      going.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    await act(async () => {
+      notGoing.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.deepEqual(calls, ["going", "not_going"]);
+    assert.match(container.textContent || "", /1 going/);
+    assert.match(container.textContent || "", /2 can't go/);
+    await view.unmount();
+  });
+
+  assert.equal(passed, 8);
+  console.log("\nALL 8 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

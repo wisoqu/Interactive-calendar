@@ -7,6 +7,7 @@ import type { Server } from "node:http";
 import Database from "better-sqlite3";
 import { createServerApp, hashPassword, verifyPassword } from "../server.ts";
 import { cleanupExpiredAuthRecords } from "../server/db.ts";
+import { runDueReminders } from "../server/reminders.ts";
 import type { RateLimitConfig } from "../server/types.ts";
 import { isAllowedPushEndpoint } from "../server/push.ts";
 import { isSensitiveStaticPath } from "../server/middleware.ts";
@@ -51,6 +52,11 @@ import type { CalendarEvent, ReactionSummary } from "../src/types.ts";
 import { isOnline, lastSeenMinutes } from "../src/utils/presence.ts";
 import { HOUR_HEIGHT, MIN_EVENT_HEIGHT, layoutDay } from "../src/utils/weekLayout.ts";
 import { mergeMessageWindow, optimisticReactions } from "../src/utils/reactions.ts";
+import {
+  clampChatWindowGeometry,
+  defaultChatWindowGeometry,
+  parseChatWindowGeometry,
+} from "../src/utils/chatWindow.ts";
 
 class CookieJar {
   private cookies = new Map<string, string>();
@@ -149,6 +155,9 @@ async function startTestServer(
     dbPath,
     attachFrontend: false,
     enableRateLimit: opts?.enableRateLimit ?? false,
+    // Tests drive runDueReminders deterministically; a background tick would
+    // race the explicit passes and make delivery counts flaky.
+    enableReminderScheduler: false,
     rateLimitOverrides: opts?.rateLimitOverrides,
     onResetCodeGenerated: opts?.onResetCodeGenerated,
   });
@@ -340,6 +349,52 @@ async function runAllTests() {
       assert.ok(Math.abs(transform.scale - 1.28) < 1e-9);
       assert.equal(transform.offsetX, 384);
       assert.equal(transform.offsetY, 128);
+    });
+
+    await runStep("Chat drag geometry stays on screen and responsive header classes hold", () => {
+      const desktop = defaultChatWindowGeometry({ width: 1440, height: 900 });
+      assert.deepEqual(desktop, { x: 968, y: 128, width: 460, height: 760 });
+
+      const phone = defaultChatWindowGeometry({ width: 390, height: 844 });
+      assert.equal(phone.width, 366);
+      assert.equal(phone.x, 12);
+      assert.ok(phone.y >= 12);
+
+      const clamped = clampChatWindowGeometry(
+        { x: 9999, y: -200, width: 100, height: 100 },
+        { width: 390, height: 844 }
+      );
+      assert.deepEqual(clamped, { x: 18, y: 0, width: 360, height: 420 });
+      assert.equal(clamped.x + clamped.width <= 390 - 12 + 0.001, true);
+
+      const mostlyOffscreen = clampChatWindowGeometry(
+        { x: -500, y: 40, width: 400, height: 500 },
+        { width: 390, height: 844 }
+      );
+      assert.equal(mostlyOffscreen.x, -246, "at least a 120px grab strip remains visible");
+
+      assert.equal(parseChatWindowGeometry(null), null);
+      assert.equal(parseChatWindowGeometry("not-json"), null);
+      assert.equal(parseChatWindowGeometry('{"x":1}'), null);
+      assert.deepEqual(parseChatWindowGeometry('{"x":1,"y":2,"width":300,"height":400}'), {
+        x: 1,
+        y: 2,
+        width: 300,
+        height: 400,
+      });
+
+      const appSource = fs.readFileSync(path.join(process.cwd(), "src/App.tsx"), "utf8");
+      assert.match(appSource, /max-w-\[46vw\]/, "mobile classroom name is width-clamped");
+      assert.match(appSource, /min-w-0/, "switcher flex child may shrink instead of collapsing");
+      const settingsSource = fs.readFileSync(
+        path.join(process.cwd(), "src/pages/SettingsPage.tsx"),
+        "utf8"
+      );
+      assert.match(
+        settingsSource,
+        /grid-cols-\[minmax\(0,1fr\)_auto\]/,
+        "summary rows use a two-column grid instead of overlapping flex"
+      );
     });
 
     await runStep("Reaction toggles, message-window merge and proportional week layout", () => {
@@ -545,7 +600,10 @@ async function runAllTests() {
       for (const lang of ["ru", "en"] as const) {
         assert.equal(translationDict[lang].footer_text.includes("Школьный календарь"), false);
         const copy = Object.values(translationDict[lang]).join(" ").toLowerCase();
-        for (const schoolWord of ["школ", "ученик", "учебн", "контрольн", "олимпиад", "school", "student", "classroom"]) {
+        // "Контрольная" is the requested event-type label, so it is the one
+        // school-specific word allowed in the UI copy; the rest stay banned to
+        // keep the product's generic Workspace branding.
+        for (const schoolWord of ["школ", "ученик", "учебн", "олимпиад", "school", "student", "classroom"]) {
           assert.equal(
             copy.includes(schoolWord),
             false,
@@ -600,7 +658,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 353);
+      assert.equal(referenceKeys.length, 391);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -1417,6 +1475,529 @@ async function runAllTests() {
       assert.equal(delMissing.data.code, "EVENT_NOT_FOUND");
     });
 
+    console.log("\n5b. Event Types, Audiences, RSVP, Reminders & ICS Subscription");
+
+    await runStep("Event type/audience validation, subgroup visibility & RSVP counters", async () => {
+      // Existing members left in the RBAC step; bring the regular member and a
+      // second non-recipient back so visibility and RSVP can be exercised.
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+            jar: memberJar,
+            body: { invite_code: inviteCode },
+          })
+        ).status,
+        200
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+            jar: outsiderJar,
+            body: { invite_code: inviteCode },
+          })
+        ).status,
+        200
+      );
+
+      const baseBody = {
+        title: "Проверочная работа",
+        starts_at: "2026-12-15T09:00:00.000Z",
+        ends_at: "2026-12-15T10:00:00.000Z",
+      };
+
+      const badType = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: { ...baseBody, event_type: "party" },
+      });
+      assert.equal(badType.status, 400);
+      assert.equal(badType.data.code, "INVALID_EVENT_TYPE");
+
+      const badAudience = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: { ...baseBody, audience: "everyone" },
+      });
+      assert.equal(badAudience.status, 400);
+      assert.equal(badAudience.data.code, "INVALID_EVENT_AUDIENCE");
+
+      const emptySubgroup = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: { ...baseBody, audience: "subgroup", recipient_ids: [] },
+      });
+      assert.equal(emptySubgroup.status, 400);
+      assert.equal(emptySubgroup.data.code, "INVALID_EVENT_RECIPIENTS");
+
+      const unknownRecipient = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: { ...baseBody, audience: "subgroup", recipient_ids: ["usr_missing"] },
+      });
+      assert.equal(unknownRecipient.status, 400);
+      assert.equal(unknownRecipient.data.code, "INVALID_EVENT_RECIPIENTS");
+
+      const badReminder = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: { ...baseBody, reminder_minutes: 10081 },
+      });
+      assert.equal(badReminder.status, 400);
+      assert.equal(badReminder.data.code, "INVALID_REMINDER");
+
+      const badChannels = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: { ...baseBody, reminder_minutes: 30, reminder_channels: [] },
+      });
+      assert.equal(badChannels.status, 400);
+      assert.equal(badChannels.data.code, "INVALID_REMINDER_CHANNELS");
+
+      const badChannelName = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: { ...baseBody, reminder_minutes: 30, reminder_channels: ["sms"] },
+      });
+      assert.equal(badChannelName.status, 400);
+      assert.equal(badChannelName.data.code, "INVALID_REMINDER_CHANNELS");
+
+      const classWide = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: { ...baseBody, event_type: "test" },
+      });
+      assert.equal(classWide.status, 201);
+      assert.equal(classWide.data.event_type, "test");
+      assert.equal(classWide.data.color, "rose", "event type supplies its own default colour");
+      assert.equal(classWide.data.audience, "class");
+
+      const subgroup = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: {
+          ...baseBody,
+          title: "Срок сдачи проекта",
+          starts_at: "2026-12-16T09:00:00.000Z",
+          ends_at: "2026-12-16T10:00:00.000Z",
+          event_type: "deadline",
+          audience: "subgroup",
+          recipient_ids: [memberUserId],
+          reminder_minutes: 30,
+          reminder_channels: ["push", "email"],
+        },
+      });
+      assert.equal(subgroup.status, 201);
+      const subgroupId = subgroup.data.id;
+      assert.deepEqual(subgroup.data.recipient_ids, [memberUserId]);
+      assert.equal(subgroup.data.reminder_minutes, 30);
+      assert.deepEqual(subgroup.data.reminder_channels.sort(), ["email", "push"]);
+      assert.equal(subgroup.data.going_count, 0);
+
+      // The selected member sees the subgroup event; another member does not.
+      const memberList = await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${classroomId}/events`, {
+        jar: memberJar,
+      });
+      assert.equal(memberList.status, 200);
+      assert.ok(memberList.data.some((event: any) => event.id === subgroupId));
+      assert.ok(memberList.data.some((event: any) => event.id === classWide.data.id));
+
+      const outsiderList = await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${classroomId}/events`, {
+        jar: outsiderJar,
+      });
+      assert.equal(outsiderList.status, 200);
+      assert.equal(
+        outsiderList.data.some((event: any) => event.id === subgroupId),
+        false,
+        "subgroup event is hidden from non-recipients"
+      );
+      assert.ok(outsiderList.data.some((event: any) => event.id === classWide.data.id));
+
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${classroomId}/events/${subgroupId}`, {
+            jar: outsiderJar,
+          })
+        ).status,
+        404
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${classroomId}/events/${subgroupId}`, {
+            jar: memberJar,
+          })
+        ).status,
+        200
+      );
+
+      // RSVP: going -> not_going -> retracted (null), with live counters.
+      const going = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${classroomId}/events/${subgroupId}/rsvp`,
+        { jar: memberJar, body: { status: "going" } }
+      );
+      assert.equal(going.status, 200);
+      assert.equal(going.data.my_rsvp, "going");
+      assert.equal(going.data.going_count, 1);
+      assert.equal(going.data.not_going_count, 0);
+
+      const notGoing = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${classroomId}/events/${subgroupId}/rsvp`,
+        { jar: memberJar, body: { status: "not_going" } }
+      );
+      assert.equal(notGoing.status, 200);
+      assert.equal(notGoing.data.my_rsvp, "not_going");
+      assert.equal(notGoing.data.going_count, 0);
+      assert.equal(notGoing.data.not_going_count, 1);
+
+      const invalidRsvp = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${classroomId}/events/${subgroupId}/rsvp`,
+        { jar: memberJar, body: { status: "maybe" } }
+      );
+      assert.equal(invalidRsvp.status, 400);
+      assert.equal(invalidRsvp.data.code, "INVALID_RSVP");
+
+      const retracted = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${classroomId}/events/${subgroupId}/rsvp`,
+        { jar: memberJar, body: { status: null } }
+      );
+      assert.equal(retracted.status, 200);
+      assert.equal(retracted.data.my_rsvp, null);
+      assert.equal(retracted.data.not_going_count, 0);
+
+      const outsiderRsvp = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${classroomId}/events/${subgroupId}/rsvp`,
+        { jar: outsiderJar, body: { status: "going" } }
+      );
+      assert.equal(outsiderRsvp.status, 404, "non-recipient cannot RSVP to a hidden event");
+    });
+
+    await runStep("Reminder engine is idempotent across repeated scheduler passes", async () => {
+      const startsAt = new Date(Date.now() + 5 * 60_000);
+      const endsAt = new Date(startsAt.getTime() + 60 * 60_000);
+      const reminderEvent = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/events`,
+        {
+          jar: adminJar,
+          body: {
+            title: "Напоминание о собрании",
+            starts_at: startsAt.toISOString(),
+            ends_at: endsAt.toISOString(),
+            event_type: "meeting",
+            reminder_minutes: 30,
+            reminder_channels: ["push"],
+          },
+        }
+      );
+      assert.equal(reminderEvent.status, 201);
+      const reminderEventId = reminderEvent.data.id;
+
+      const firstPass = await runDueReminders(srv.db);
+      assert.ok(firstPass.push >= 1, "first pass delivers at least one push reminder");
+      const deliveriesAfterFirst = (
+        srv.db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM event_reminder_deliveries WHERE event_id = ?"
+          )
+          .get(reminderEventId) as { count: number }
+      ).count;
+      assert.equal(deliveriesAfterFirst, 4, "one delivery row per class member");
+
+      const secondPass = await runDueReminders(srv.db);
+      assert.equal(secondPass.push, 0, "restart/re-run must not duplicate reminders");
+      assert.equal(
+        (
+          srv.db
+            .prepare(
+              "SELECT COUNT(*) AS count FROM event_reminder_deliveries WHERE event_id = ?"
+            )
+            .get(reminderEventId) as { count: number }
+        ).count,
+        deliveriesAfterFirst
+      );
+
+      // A different offset is a distinct reminder, not a duplicate.
+      srv.db
+        .prepare("UPDATE events SET reminder_minutes = 60 WHERE id = ?")
+        .run(reminderEventId);
+      const thirdPass = await runDueReminders(srv.db);
+      assert.ok(thirdPass.push >= 1, "a changed offset schedules a fresh reminder");
+      assert.equal(
+        (
+          srv.db
+            .prepare(
+              "SELECT COUNT(*) AS count FROM event_reminder_deliveries WHERE event_id = ?"
+            )
+            .get(reminderEventId) as { count: number }
+        ).count,
+        deliveriesAfterFirst + 4
+      );
+
+      // Moving the event to a new time is a new reminder, not a duplicate:
+      // the delivery ledger is cleared for the new schedule.
+      const movedStart = new Date(Date.now() + 15 * 60_000);
+      const moved = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}/events/${reminderEventId}`,
+        {
+          jar: adminJar,
+          body: {
+            starts_at: movedStart.toISOString(),
+            ends_at: new Date(movedStart.getTime() + 60 * 60_000).toISOString(),
+          },
+        }
+      );
+      assert.equal(moved.status, 200);
+      const fourthPass = await runDueReminders(srv.db);
+      assert.ok(fourthPass.push >= 1, "a rescheduled event gets a fresh reminder");
+      const deliveriesAfterMove = (
+        srv.db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM event_reminder_deliveries WHERE event_id = ?"
+          )
+          .get(reminderEventId) as { count: number }
+      ).count;
+      assert.equal(
+        deliveriesAfterMove,
+        deliveriesAfterFirst,
+        "the old schedule ledger is replaced by one delivery per member for the new time"
+      );
+      assert.equal((await runDueReminders(srv.db)).push, 0, "the moved reminder is also idempotent");
+
+      // Editing only the description must not re-send an already delivered reminder.
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "PATCH",
+            `/api/classrooms/${classroomId}/events/${reminderEventId}`,
+            { jar: adminJar, body: { description: "Обновлённое описание" } }
+          )
+        ).status,
+        200
+      );
+      assert.equal((await runDueReminders(srv.db)).push, 0);
+
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "DELETE",
+            `/api/classrooms/${classroomId}/events/${reminderEventId}`,
+            { jar: adminJar }
+          )
+        ).status,
+        200
+      );
+    });
+
+    await runStep("ICS feed keeps stable UIDs, rotates tokens and emits STATUS:CANCELLED", async () => {
+      const initialFeed = await apiRequest(srv.baseUrl, "GET", "/api/calendar/feed", {
+        jar: ownerJar,
+      });
+      assert.equal(initialFeed.status, 200);
+      assert.equal(initialFeed.data.token, null);
+
+      const createdFeed = await apiRequest(srv.baseUrl, "POST", "/api/calendar/feed", {
+        jar: ownerJar,
+      });
+      assert.equal(createdFeed.status, 201);
+      assert.ok(createdFeed.data.token);
+      assert.equal(createdFeed.data.path, `/ics/${createdFeed.data.token}.ics`);
+
+      const feedRes = await apiRequest(srv.baseUrl, "GET", createdFeed.data.path);
+      assert.equal(feedRes.status, 200);
+      assert.ok(typeof feedRes.data === "string");
+      assert.ok(feedRes.data.startsWith("BEGIN:VCALENDAR"));
+      assert.ok(feedRes.data.includes(`UID:event-${ev1Id}@interactive-calendar`));
+      assert.ok(feedRes.data.includes("STATUS:CONFIRMED"));
+      assert.ok(feedRes.data.includes("DTSTART:"));
+
+      // Deleting an event publishes a cancellation with the same stable UID.
+      const doomed = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: ownerJar,
+        body: {
+          title: "Отменённое собрание",
+          starts_at: "2026-12-18T09:00:00.000Z",
+          ends_at: "2026-12-18T10:00:00.000Z",
+          event_type: "meeting",
+        },
+      });
+      assert.equal(doomed.status, 201);
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "DELETE",
+            `/api/classrooms/${classroomId}/events/${doomed.data.id}`,
+            { jar: ownerJar }
+          )
+        ).status,
+        200
+      );
+
+      const withCancellation = await apiRequest(srv.baseUrl, "GET", createdFeed.data.path);
+      assert.equal(withCancellation.status, 200);
+      assert.ok(withCancellation.data.includes(`UID:event-${doomed.data.id}@interactive-calendar`));
+      assert.ok(withCancellation.data.includes("STATUS:CANCELLED"));
+      assert.equal(
+        withCancellation.res.headers.get("cache-control"),
+        "no-store"
+      );
+
+      // A deleted subgroup event is cancelled only for its recipients: the
+      // ICS feed must not leak its title to the rest of the class.
+      const secretGroup = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/events`,
+        {
+          jar: ownerJar,
+          body: {
+            title: "Секретная подгруппа",
+            starts_at: "2026-12-20T09:00:00.000Z",
+            ends_at: "2026-12-20T10:00:00.000Z",
+            event_type: "meeting",
+            audience: "subgroup",
+            recipient_ids: [memberUserId],
+          },
+        }
+      );
+      assert.equal(secretGroup.status, 201);
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "DELETE",
+            `/api/classrooms/${classroomId}/events/${secretGroup.data.id}`,
+            { jar: ownerJar }
+          )
+        ).status,
+        200
+      );
+
+      const memberFeed = await apiRequest(srv.baseUrl, "POST", "/api/calendar/feed", {
+        jar: memberJar,
+      });
+      assert.equal(memberFeed.status, 201);
+      const memberIcs = await apiRequest(srv.baseUrl, "GET", memberFeed.data.path);
+      assert.equal(memberIcs.status, 200);
+      assert.ok(
+        memberIcs.data.includes(`UID:event-${secretGroup.data.id}@interactive-calendar`),
+        "recipient receives the subgroup cancellation"
+      );
+
+      const outsiderFeed = await apiRequest(srv.baseUrl, "POST", "/api/calendar/feed", {
+        jar: outsiderJar,
+      });
+      assert.equal(outsiderFeed.status, 201);
+      const outsiderIcs = await apiRequest(srv.baseUrl, "GET", outsiderFeed.data.path);
+      assert.equal(outsiderIcs.status, 200);
+      assert.equal(
+        outsiderIcs.data.includes(`event-${secretGroup.data.id}`),
+        false,
+        "non-recipient must not receive a subgroup cancellation"
+      );
+      assert.equal(outsiderIcs.data.includes("Секретная подгруппа"), false);
+
+      // Long Cyrillic summaries are folded by UTF-8 octets, not JS characters.
+      const longTitle = "Очень длинное название события ".repeat(4).trim();
+      const longEvent = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/events`,
+        {
+          jar: ownerJar,
+          body: {
+            title: longTitle,
+            starts_at: "2026-12-19T09:00:00.000Z",
+            ends_at: "2026-12-19T10:00:00.000Z",
+          },
+        }
+      );
+      assert.equal(longEvent.status, 201);
+      const longFeed = await apiRequest(srv.baseUrl, "GET", createdFeed.data.path);
+      assert.equal(longFeed.status, 200);
+      const icsLines = String(longFeed.data).split("\r\n");
+      assert.ok(
+        icsLines.every((line) => Buffer.byteLength(line, "utf8") <= 75),
+        "every ICS line fits the 75-octet RFC limit"
+      );
+      assert.ok(
+        icsLines.some((line) => line.startsWith(" ")),
+        "long lines use RFC folding"
+      );
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "DELETE",
+            `/api/classrooms/${classroomId}/events/${longEvent.data.id}`,
+            { jar: ownerJar }
+          )
+        ).status,
+        200
+      );
+
+      // Rotation invalidates the old secret URL.
+      const rotated = await apiRequest(srv.baseUrl, "POST", "/api/calendar/feed/rotate", {
+        jar: ownerJar,
+      });
+      assert.equal(rotated.status, 200);
+      assert.notEqual(rotated.data.token, createdFeed.data.token);
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", createdFeed.data.path)).status,
+        404
+      );
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", rotated.data.path)).status,
+        200
+      );
+
+      // Unknown tokens and users without classrooms both 404 instead of leaking data.
+      assert.equal((await apiRequest(srv.baseUrl, "GET", "/ics/aaaaaaaaaaaaaaaaaaaaaaaa.ics")).status, 404);
+      const lonelyJar = new CookieJar();
+      const lonelyName = `feed_lonely_${Date.now()}`;
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+            body: { username: lonelyName, password: "Password123!" },
+          })
+        ).status,
+        201
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+            jar: lonelyJar,
+            body: { username: lonelyName, password: "Password123!" },
+          })
+        ).status,
+        200
+      );
+      const lonelyFeed = await apiRequest(srv.baseUrl, "POST", "/api/calendar/feed", {
+        jar: lonelyJar,
+      });
+      assert.equal(lonelyFeed.status, 201);
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", lonelyFeed.data.path)).status,
+        404
+      );
+
+      // Deleting the subscription revokes the URL immediately.
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "DELETE", "/api/calendar/feed", {
+            jar: ownerJar,
+          })
+        ).status,
+        204
+      );
+      assert.equal((await apiRequest(srv.baseUrl, "GET", rotated.data.path)).status, 404);
+    });
+
     console.log("\n6. Password Reset Security (No Enumeration, OTP Lockout & Session Revocation)");
 
     await runStep("Production mode without SMTP returns 503 SMTP_NOT_CONFIGURED", async () => {
@@ -1580,7 +2161,7 @@ async function runAllTests() {
         { jar: ownerJar }
       );
       assert.equal(eventsAfterRestart.status, 200);
-      assert.equal(eventsAfterRestart.data.length, 2);
+      assert.equal(eventsAfterRestart.data.length, 4);
     });
 
     await runStep("Deleting classroom cascades to members & events via SQLite FK", async () => {
@@ -3343,7 +3924,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 8);
+        assert.equal(version, 9);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -3368,6 +3949,11 @@ async function runAllTests() {
           oldSrv.db.prepare("PRAGMA table_info(events)").all() as Array<{ name: string }>
         ).map((column) => column.name);
         assert.ok(eventColumns.includes("color"));
+        assert.ok(eventColumns.includes("event_type"));
+        assert.ok(eventColumns.includes("audience"));
+        assert.ok(eventColumns.includes("sequence"));
+        assert.ok(eventColumns.includes("reminder_minutes"));
+        assert.ok(eventColumns.includes("reminder_channels"));
         assert.equal(
            (oldSrv.db.prepare("SELECT color FROM events WHERE id = ?").get("ev_old") as { color: string }).color,
           "zinc"
@@ -3405,7 +3991,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          8
+          9
         );
       } finally {
         await oldSrvAgain.close();

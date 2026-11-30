@@ -102,6 +102,9 @@ export interface DirectConversation {
 }
 
 export type EventColor = "zinc" | "blue" | "emerald" | "amber" | "rose" | "violet";
+export type EventType = "general" | "test" | "deadline" | "meeting";
+export type EventAudience = "class" | "subgroup";
+export type RsvpStatus = "going" | "not_going";
 
 export interface CalendarEvent {
   id: string;
@@ -114,6 +117,15 @@ export interface CalendarEvent {
   starts_at: string; // ISO string
   ends_at: string;   // ISO string
   color?: EventColor;
+  event_type?: EventType;
+  audience?: EventAudience;
+  recipient_ids?: string[];
+  reminder_minutes?: number | null;
+  reminder_channels?: Array<"push" | "email">;
+  sequence?: number;
+  going_count?: number;
+  not_going_count?: number;
+  my_rsvp?: RsvpStatus | null;
   created_at: string;
   updated_at: string;
 }

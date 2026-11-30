@@ -35,7 +35,7 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
 │  users · classrooms · members · events · sessions · codes   │
 │  messages · chat_read_state · direct_messages · DM read     │
 │  state · DM preferences · class_chat_mutes                  │
-│                    schema_migrations (v8)                   │
+│                    schema_migrations (v9)                   │
 │        Persisted in ./data/calendar_db.sqlite + avatars/    │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -50,7 +50,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `src/utils/calendarDate.ts`: Pure date/time helpers for multi-day event overlap detection, dynamic week grid hour expansion, month/week grid generation, and conflict detection.
    * `src/utils/eventColors.ts`: Static six-colour palette (graphite, blue, green, amber, rose, violet) shared by the editor, month/week grids, list and event card. Colour is presentation-only and validated again by the API.
    * `src/components/calendar/*`: Modular calendar subcomponents (`MonthGridView`, `WeekGridView`, `EventListView`, `EventEditorModal`, `EventViewModal`, `AnalogClockPicker`) plus shared `ConfirmModal` and `NoticeModal`. `AnalogClockPicker` provides draggable hour/minute hands, hour/minute modes and a numeric fallback; Russian uses a 24-hour dial without AM/PM, while the other six languages use a 12-hour dial with an AM/PM switch. Its geometry (including `angleToHour24` / `hourToAngle24`) lives in `src/utils/clock.ts`.
-   * `src/i18n/*`: Seven dictionaries (Russian, English, Korean, Japanese, Chinese, French, Arabic), 353 keys each, the language catalogue in `languages.ts`, and `resolveLanguage()` for safe fallback. Arabic switches the document to `dir="rtl"`.
+   * `src/i18n/*`: Seven dictionaries (Russian, English, Korean, Japanese, Chinese, French, Arabic), 391 keys each, the language catalogue in `languages.ts`, and `resolveLanguage()` for safe fallback. Arabic switches the document to `dir="rtl"`.
    * `src/store/AuthContext.tsx`: Restores active user session via `GET /api/auth/me`, deduplicates concurrent classroom refreshes, and preserves sessions on transient network blips.
    * `src/store/ThemeLanguageContext.tsx`: Manages the selected language (`<html lang>`, `<html dir>`, date formatting), Light/Dark theme state, and persistence in `localStorage`. All seven languages are first-class; there is no RU↔EN toggle.
    * `src/components/LanguagePicker.tsx`: Accessible popup listing all seven languages — changing the language opens a dialog rather than flipping a binary switch.
@@ -70,6 +70,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `server/middleware.ts`: Security headers (HSTS on HTTPS, production CSP, COOP/CORP), same-origin `Origin`/`Referer` policy for all API routes, proxy-aware secure-cookie detection, sliding-window IP/counter-key rate limiters, per-IP failed-login gate, cookie session management, production static-path guard (`server.cjs` / `*.map` / dotfiles), and `createAuthenticateUser` / `createLoadClassroomMember` / `requireClassroomRole` guards.
    * `server/mailer.ts`: Nodemailer SMTP wrapper with explicit socket timeouts, connection cleanup, and localized RU/EN email templates.
    * `server/presence.ts`, `server/reactions.ts`, `server/push.ts` & `server/notifications.ts`: throttled presence writes, reaction/read-receipt aggregation, VAPID key management with a push-host allowlist, and fire-and-forget notifications that respect per-sender mutes and DM blocks.
+   * `server/events.ts`, `server/reminders.ts`, `server/eventNotifications.ts` & `server/routes/calendar.ts`: event-type/audience/reminder validation, subgroup and RSVP aggregation, the idempotent 60-second reminder scheduler with a delivery ledger, «было → стало» push notifications, and secret ICS feeds with rotation and `STATUS:CANCELLED`.
    * `server/routes/auth.ts`, `server/routes/classrooms.ts`, `server/routes/directMessages.ts` & `server/routes/push.ts`: REST route handlers with strict payload validation, partial `PATCH` updates, SQL-sorted and date-range-filtered event listing, classroom chat with reactions, direct-message threads, read cursors, per-sender mutes, reversible `muted`/`blocked` preferences, presence heartbeat and push subscriptions. Session tokens are stored as SHA-256 digests and legacy plaintext rows upgrade on use. All responses use structured error codes.
 
 3. **Persistence Layer (`better-sqlite3`)**
@@ -88,7 +89,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 40 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v8, registration hardening/modes, avatars, account settings, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
+* `tests/verify.ts` – 44 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v9, registration hardening/modes, avatars, account settings, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
 * `tests/frontend.tsx` – 6 jsdom DOM checks for presence labels, the six-reaction picker, read receipts, the floating notification window, and proportional week/month event heights.
 * `tests/install-sim.sh` – 89 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.

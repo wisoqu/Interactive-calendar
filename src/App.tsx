@@ -218,7 +218,7 @@ const ClassroomDashboard: React.FC = () => {
 
             {/* Classroom Switcher */}
             {user && classrooms.length > 0 && (
-              <div className="relative" ref={dropdownRef}>
+              <div className="relative min-w-0 max-w-[46vw] sm:max-w-none" ref={dropdownRef}>
                 <button
                   id="classroom-switcher-btn"
                   type="button"
@@ -226,7 +226,7 @@ const ClassroomDashboard: React.FC = () => {
                   className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-zinc-50/80 px-3 py-1.5 text-xs font-bold text-zinc-900 shadow-sm transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer whitespace-nowrap"
                 >
                   <span className="hidden text-zinc-500 dark:text-zinc-400 sm:inline">{t.group}:</span>
-                  <span className="max-w-[105px] truncate font-extrabold sm:max-w-[200px]">
+                  <span className="min-w-0 max-w-[105px] truncate font-extrabold sm:max-w-[200px]">
                     {currentClassroom ? currentClassroom.name : t.choose_group}
                   </span>
                   <ChevronDown className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-400 shrink-0" />
@@ -235,7 +235,7 @@ const ClassroomDashboard: React.FC = () => {
                 {classDropdownOpen && (
                   <div
                     id="classroom-dropdown-menu"
-                    className="absolute left-0 z-50 mt-2 w-64 rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-xl shadow-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-900"
+                    className="absolute left-0 z-50 mt-2 w-[calc(100vw-2rem)] max-w-64 rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-xl shadow-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-900"
                   >
                     <button
                       type="button"
@@ -416,7 +416,7 @@ const ClassroomDashboard: React.FC = () => {
         ) : activeTab === "members" ? (
           <MembersPage />
         ) : activeTab === "settings" ? (
-          <SettingsPage />
+          <SettingsPage key={currentClassroom.id} />
         ) : null}
       </main>
 

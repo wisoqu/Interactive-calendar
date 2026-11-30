@@ -60,7 +60,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ---
 
 ## ADR-9: Seven Client-Side Dictionaries Instead of Runtime Translation Services
-* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 353 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
+* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 391 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
 * **Context**: The application must work on an isolated VPS without third-party APIs, and switching languages must be instant and work offline. A translation service or server-side rendering would add network dependencies and complicate caching.
 * **Consequence**: No runtime translation cost and no external availability risk. The trade-off is an explicit key checklist: every new UI string must be added to all seven dictionaries, which is enforced by the dictionary audit test. Email templates and raw API `detail` strings remain RU/EN; other locales fall back to English by design.
 
@@ -90,7 +90,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ## ADR-13: Six Fixed Reactions, Sender-Only Read Receipts and Throttled Presence
 * **Decision**: Support exactly six reactions (`like`, `heart`, `laugh`, `wow`, `sad`, `party`) with one row per user/message; expose read receipts only on the caller's own messages; refresh `users.last_seen_at` from any authenticated request but write at most once per 30 s.
 * **Context**: The product must stay simple and predictable, and a full emoji picker or a realtime presence service would add scope. Chat polling already exists; receipts and presence can be derived from the same small tables.
-* **Consequence**: No new service or schema churn beyond v8. Reaction attribution is visible to the group; readership is not enumerable by non-senders. Presence writes cannot be amplified by a fast-polling client. Reactions on messages older than the 100-message refresh window appear after that message is reloaded (full refresh runs every fifth 4 s poll, ~20 s).
+* **Consequence**: No new service or schema churn beyond v9. Reaction attribution is visible to the group; readership is not enumerable by non-senders. Presence writes cannot be amplified by a fast-polling client. Reactions on messages older than the 100-message refresh window appear after that message is reloaded (full refresh runs every fifth 4 s poll, ~20 s).
 
 ---
 

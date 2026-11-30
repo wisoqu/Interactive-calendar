@@ -5,6 +5,8 @@ import { apiClient, type ClassroomPatchPayload } from "../api/client.ts";
 import { NoticeModal, type NoticeModalState } from "../components/NoticeModal.tsx";
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
+import { copyTextWithFallback } from "../utils/clipboard.ts";
+import { CalendarFeedCard } from "../components/calendar/CalendarFeedCard.tsx";
 import {
   AlertTriangle,
   CalendarPlus,
@@ -22,34 +24,6 @@ import {
   Unlock,
   Users,
 } from "lucide-react";
-
-async function copyTextWithFallback(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall through to legacy execCommand fallback (works over plain HTTP IP:3000)
-  }
-
-  try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.left = "-9999px";
-    textarea.style.top = "0";
-    document.body.appendChild(textarea);
-    textarea.focus();
-    textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 interface SettingsToggleProps {
   id: string;
@@ -604,43 +578,45 @@ export const SettingsPage: React.FC = () => {
             <h2 className="text-xs font-extrabold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
               {t.settings_summary}
             </h2>
-            <dl className="mt-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+            <dl className="mt-3 space-y-3">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+                <dt className="text-[11px] font-medium leading-snug text-zinc-500 dark:text-zinc-400">
                   {t.max_members_label}
                 </dt>
-                <dd className="text-[11px] font-extrabold tabular-nums text-zinc-900 dark:text-zinc-100">
+                <dd className="text-end text-[11px] font-extrabold tabular-nums text-zinc-900 dark:text-zinc-100">
                   {parsedMaxMembers > 0 ? parsedMaxMembers : t.unlimited}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+                <dt className="text-[11px] font-medium leading-snug text-zinc-500 dark:text-zinc-400">
                   {t.settings_members}
                 </dt>
-                <dd className="text-[11px] font-extrabold tabular-nums text-zinc-900 dark:text-zinc-100">
+                <dd className="text-end text-[11px] font-extrabold tabular-nums text-zinc-900 dark:text-zinc-100">
                   {currentMemberCount}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+                <dt className="text-[11px] font-medium leading-snug text-zinc-500 dark:text-zinc-400">
                   {t.settings_events_role}
                 </dt>
-                <dd className="text-[11px] font-extrabold text-zinc-900 dark:text-zinc-100">
+                <dd className="max-w-[150px] text-end text-[11px] font-extrabold leading-snug text-zinc-900 dark:text-zinc-100">
                   {membersCanCreateEvents
                     ? t.member_role
                     : `${t.owner} / ${t.admin_role}`}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+                <dt className="text-[11px] font-medium leading-snug text-zinc-500 dark:text-zinc-400">
                   {t.settings_chat_label}
                 </dt>
-                <dd className="text-[11px] font-extrabold text-zinc-900 dark:text-zinc-100">
+                <dd className="text-end text-[11px] font-extrabold text-zinc-900 dark:text-zinc-100">
                   {chatEnabled ? t.notifications_on : t.notifications_off}
                 </dd>
               </div>
             </dl>
           </section>
+
+          <CalendarFeedCard />
 
           <section className="space-y-3 rounded-[26px] border border-zinc-200 bg-white p-5 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
             <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">

@@ -356,11 +356,20 @@ Private one-to-one messages between people who share at least one group. Sending
     "description": "Повторить параграфы 4–7",
     "starts_at": "2026-10-15T03:00:00.000Z",
     "ends_at": "2026-10-15T04:00:00.000Z",
-    "color": "blue"
+    "color": "blue",
+    "event_type": "meeting",
+    "audience": "subgroup",
+    "recipient_ids": ["usr_..."],
+    "reminder_minutes": 60,
+    "reminder_channels": ["push", "email"]
   }
   ```
-* **Response (201 Created)**: Created event object with `creator_username` and `creator_display_name` (`400` if `ends_at <= starts_at` or title `< 2` chars). Members may create events only when the owner sets `members_can_create_events: true`; editing and deleting events always stay owner/admin-only.
-* **Color**: optional `color` is one of `zinc`, `blue`, `emerald`, `amber`, `rose`, `violet`; omitted or `null` means `zinc`. Invalid values return `400 INVALID_EVENT_COLOR`. The same field is accepted by `PATCH` and returned by every event endpoint.
+* **Response (201 Created)**: Created event object with `creator_username`, `creator_display_name`, `recipient_ids`, `going_count`, `not_going_count` and `my_rsvp` (`400` if `ends_at <= starts_at` or title `< 2` chars). Members may create events only when the owner sets `members_can_create_events: true`; editing and deleting events always stay owner/admin-only.
+* **Color**: optional `color` is one of `zinc`, `blue`, `emerald`, `amber`, `rose`, `violet`; omitted or `null` takes the default colour of the event type. Invalid values return `400 INVALID_EVENT_COLOR`.
+* **Type**: `event_type` is `general` (default, `zinc`), `test` (`rose`), `deadline` (`amber`) or `meeting` (`blue`). Invalid values return `400 INVALID_EVENT_TYPE`.
+* **Audience**: `audience` is `class` (default) or `subgroup`; a subgroup needs 1–500 `recipient_ids` of current members. Invalid values or unknown members return `400 INVALID_EVENT_RECIPIENTS`. Members only see subgroup events addressed to them; owner/admin see all.
+* **Reminders**: `reminder_minutes` is `1…10080`, `null`/`0` disables reminders; `reminder_channels` is a non-empty subset of `push` and `email` while a reminder is enabled. Errors: `400 INVALID_REMINDER`, `400 INVALID_REMINDER_CHANNELS`.
+* **Time**: datetimes are stored as UTC ISO-8601 and rendered in the browser's local timezone.
 
 ### Get Event Details
 * **Path**: `GET /api/classrooms/:classroom_id/events/:event_id`
@@ -370,6 +379,23 @@ Private one-to-one messages between people who share at least one group. Sending
 
 ### Delete Event (Owner / Admin Only)
 * **Path**: `DELETE /api/classrooms/:classroom_id/events/:event_id`
+* **Behavior**: writes a cancellation row (`event_cancellations`, kept 180 days for ICS), notifies members with `kind: "event"` and removes the event. The ICS feed publishes the same UID with `STATUS:CANCELLED`.
+
+### RSVP Event (Any Member Who Can See It)
+* **Path**: `PUT /api/classrooms/:classroom_id/events/:event_id/rsvp`
+* **Body**: `{"status": "going" | "not_going" | null}` (`null` retracts the answer).
+* **Response (200 OK)**: `{ recipient_ids, going_count, not_going_count, my_rsvp }`. Unknown/invalid status → `400 INVALID_RSVP`; invisible subgroup event → `404 EVENT_NOT_FOUND`.
+
+### Calendar Feed (Secret ICS Subscription)
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/calendar/feed` | current token or `{ token: null, path: null, url: null }` |
+| `POST` | `/api/calendar/feed` | create a token (201); repeated calls return/keep the current one |
+| `POST` | `/api/calendar/feed/rotate` | revoke the old URL and issue a new token |
+| `DELETE` | `/api/calendar/feed` | delete the subscription (204) |
+| `GET` | `/ics/:token.ics` | public read-only ICS; no cookies, `Cache-Control: no-store` |
+
+The feed contains events from all classrooms the token owner belongs to, using stable `UID:event-<id>@interactive-calendar`, `SEQUENCE` from `events.sequence`, UTC timestamps, and `STATUS:CANCELLED` for recent deletions. An unknown token, or an owner without classrooms, returns `404`.
 
 ---
 
@@ -394,7 +420,7 @@ Web Push is optional and self-contained: the server stores browser subscriptions
 ## 8. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 8 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 9 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE` (Nginx additionally caps request bodies at `1M`):
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }

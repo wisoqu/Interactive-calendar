@@ -50,6 +50,11 @@ export interface EventRecord {
   starts_at: string;
   ends_at: string;
   color: string;
+  event_type: string;
+  audience: string;
+  sequence: number;
+  reminder_minutes: number | null;
+  reminder_channels: string;
   created_at: string;
   updated_at: string;
 }
@@ -113,6 +118,7 @@ export interface ServerOptions {
   dbPath?: string;
   attachFrontend?: boolean;
   enableRateLimit?: boolean;
+  enableReminderScheduler?: boolean;
   rateLimitOverrides?: Partial<RateLimitConfig>;
   onResetCodeGenerated?: (email: string, code: string) => void;
 }

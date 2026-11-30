@@ -1,0 +1,273 @@
+import crypto from "crypto";
+import express from "express";
+import type Database from "better-sqlite3";
+import type { AppRequest } from "../types.ts";
+import { createAuthenticateUser, createRateLimiter } from "../middleware.ts";
+import { eventUid } from "../events.ts";
+
+interface CalendarRouterDeps {
+  db: Database.Database;
+  enableRateLimit: boolean;
+}
+
+interface FeedTokenRow {
+  token: string;
+  user_id: string;
+}
+
+interface IcsEventRow {
+  id: string;
+  classroom_id: string;
+  classroom_name: string;
+  title: string;
+  description: string | null;
+  starts_at: string;
+  ends_at: string;
+  sequence: number;
+  updated_at: string;
+}
+
+function tokenValue(): string {
+  return crypto.randomBytes(24).toString("base64url");
+}
+
+function feedUrl(req: express.Request, token: string): string {
+  return `${req.protocol}://${req.get("host")}/ics/${token}.ics`;
+}
+
+function publicFeedPayload(req: express.Request, token: string) {
+  return { token, path: `/ics/${token}.ics`, url: feedUrl(req, token) };
+}
+
+function issueToken(db: Database.Database, userId: string, rotate: boolean): FeedTokenRow {
+  const existing = db
+    .prepare("SELECT token, user_id FROM calendar_feed_tokens WHERE user_id = ?")
+    .get(userId) as FeedTokenRow | undefined;
+  if (existing && !rotate) return existing;
+  if (existing && rotate) {
+    db.prepare("DELETE FROM calendar_feed_tokens WHERE user_id = ?").run(userId);
+  }
+  const token = tokenValue();
+  db.prepare(
+    "INSERT INTO calendar_feed_tokens (token, user_id, created_at) VALUES (?, ?, ?)"
+  ).run(token, userId, new Date().toISOString());
+  return { token, user_id: userId };
+}
+
+export function createCalendarFeedRouter({ db, enableRateLimit }: CalendarRouterDeps) {
+  const router = express.Router();
+  const authenticateUser = createAuthenticateUser(db);
+  const mutateLimiter = createRateLimiter(
+    { windowMs: 60_000, max: 10 },
+    enableRateLimit,
+    (req) => (req as AppRequest).user?.id || ""
+  );
+
+  router.get("/feed", authenticateUser, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    const existing = db
+      .prepare("SELECT token, user_id FROM calendar_feed_tokens WHERE user_id = ?")
+      .get(req.user!.id) as FeedTokenRow | undefined;
+    res.json(existing ? publicFeedPayload(req, existing.token) : { token: null, path: null, url: null });
+  });
+
+  router.post("/feed", authenticateUser, mutateLimiter, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    const token = issueToken(db, req.user!.id, false);
+    res.status(201).json(publicFeedPayload(req, token.token));
+  });
+
+  router.post("/feed/rotate", authenticateUser, mutateLimiter, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    const token = issueToken(db, req.user!.id, true);
+    res.json(publicFeedPayload(req, token.token));
+  });
+
+  router.delete("/feed", authenticateUser, mutateLimiter, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    db.prepare("DELETE FROM calendar_feed_tokens WHERE user_id = ?").run(req.user!.id);
+    res.status(204).end();
+  });
+
+  return router;
+}
+
+function escapeIcs(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/\r?\n/g, "\\n")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,");
+}
+
+function utcStamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "19700101T000000Z";
+  return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+
+function foldLine(line: string): string {
+  // RFC 5545 limits a content line to 75 *octets*, not characters. Counting
+  // UTF-16 code units would let Cyrillic/Japanese summaries exceed the limit
+  // and some calendar clients reject the whole feed.
+  const encoder = new TextEncoder();
+  if (encoder.encode(line).length <= 73) return line;
+  const parts: string[] = [];
+  let current = "";
+  let bytes = 0;
+  for (const char of line) {
+    const charBytes = encoder.encode(char).length;
+    if (bytes + charBytes > 73 && current.length > 0) {
+      parts.push(current);
+      current = " " + char;
+      bytes = 1 + charBytes;
+    } else {
+      current += char;
+      bytes += charBytes;
+    }
+  }
+  if (current.length > 0) parts.push(current);
+  return parts.join("\r\n");
+}
+
+function buildIcs(db: Database.Database, userId: string): string | null {
+  const classrooms = db
+    .prepare(
+      `SELECT c.id, c.name FROM members m JOIN classrooms c ON c.id = m.classroom_id
+       WHERE m.user_id = ? ORDER BY c.name ASC`
+    )
+    .all(userId) as Array<{ id: string; name: string }>;
+  if (classrooms.length === 0) return null;
+  const ids = classrooms.map((classroom) => classroom.id);
+  const placeholders = ids.map(() => "?").join(", ");
+
+  const events = db
+    .prepare(
+      `SELECT e.id, e.classroom_id, c.name AS classroom_name, e.title, e.description,
+              e.starts_at, e.ends_at, e.sequence, e.updated_at
+       FROM events e
+       JOIN classrooms c ON c.id = e.classroom_id
+       WHERE e.classroom_id IN (${placeholders})
+         AND (
+           e.audience = 'class'
+           OR EXISTS (
+             SELECT 1 FROM event_recipients er WHERE er.event_id = e.id AND er.user_id = ?
+           )
+         )
+       ORDER BY e.starts_at ASC
+       LIMIT 5000`
+    )
+    .all(...ids, userId) as IcsEventRow[];
+
+  const cancellations = (
+    db
+      .prepare(
+        `SELECT uid, title, starts_at, ends_at, sequence, audience,
+                recipient_ids, canceled_at
+         FROM event_cancellations
+         WHERE classroom_id IN (${placeholders})
+           AND canceled_at >= ?
+         ORDER BY canceled_at ASC
+         LIMIT 2000`
+      )
+      .all(
+        ...ids,
+        new Date(Date.now() - 180 * 24 * 60 * 60 * 1000).toISOString()
+      ) as Array<{
+      uid: string;
+      title: string;
+      starts_at: string;
+      ends_at: string;
+      sequence: number;
+      audience: string;
+      recipient_ids: string;
+      canceled_at: string;
+    }>
+  ).filter(
+    (event) =>
+      event.audience !== "subgroup" || event.recipient_ids.includes(`,${userId},`)
+  );
+
+  const lines: Array<string | null> = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Interactive Calendar//RU",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "X-WR-CALNAME:Interactive Calendar",
+    "X-WR-TIMEZONE:UTC",
+  ];
+
+  for (const event of events) {
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${eventUid(event.id)}`,
+      `DTSTAMP:${utcStamp(event.updated_at)}`,
+      `DTSTART:${utcStamp(event.starts_at)}`,
+      `DTEND:${utcStamp(event.ends_at)}`,
+      `SUMMARY:${escapeIcs(event.title)}`,
+      event.description ? `DESCRIPTION:${escapeIcs(event.description)}` : null,
+      `LOCATION:${escapeIcs(event.classroom_name)}`,
+      `SEQUENCE:${Number(event.sequence) || 0}`,
+      `LAST-MODIFIED:${utcStamp(event.updated_at)}`,
+      "STATUS:CONFIRMED",
+      "END:VEVENT"
+    );
+  }
+
+  for (const event of cancellations) {
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${event.uid}`,
+      `DTSTAMP:${utcStamp(event.canceled_at)}`,
+      `DTSTART:${utcStamp(event.starts_at)}`,
+      `DTEND:${utcStamp(event.ends_at)}`,
+      `SUMMARY:${escapeIcs(event.title)}`,
+      `SEQUENCE:${Number(event.sequence) || 1}`,
+      "STATUS:CANCELLED",
+      "END:VEVENT"
+    );
+  }
+
+  lines.push("END:VCALENDAR");
+  return lines.filter((line): line is string => line !== null).map(foldLine).join("\r\n") + "\r\n";
+}
+
+export function createIcsRouter({ db, enableRateLimit }: CalendarRouterDeps) {
+  const router = express.Router();
+  const feedLimiter = createRateLimiter(
+    { windowMs: 60_000, max: 120 },
+    enableRateLimit,
+    (req) => req.ip || "unknown"
+  );
+
+  router.get("/:token", feedLimiter, (req, res) => {
+    const raw = req.params.token.replace(/\.ics$/i, "");
+    if (!/^[A-Za-z0-9_-]{20,80}$/.test(raw)) {
+      res.status(404).type("text/plain").send("Not found");
+      return;
+    }
+    const token = db
+      .prepare("SELECT token, user_id FROM calendar_feed_tokens WHERE token = ?")
+      .get(raw) as FeedTokenRow | undefined;
+    if (!token) {
+      res.status(404).type("text/plain").send("Not found");
+      return;
+    }
+    const ics = buildIcs(db, token.user_id);
+    if (ics === null) {
+      res.status(404).type("text/plain").send("Not found");
+      return;
+    }
+    db.prepare("UPDATE calendar_feed_tokens SET last_used_at = ? WHERE token = ?").run(
+      new Date().toISOString(),
+      raw
+    );
+    res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+    res.setHeader("Content-Disposition", 'inline; filename="interactive-calendar.ics"');
+    res.setHeader("Cache-Control", "no-store");
+    res.send(ics);
+  });
+
+  return router;
+}
