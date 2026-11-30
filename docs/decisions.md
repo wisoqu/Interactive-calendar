@@ -22,7 +22,7 @@ This document records the key engineering decisions behind the Interactive Calen
 
 ## ADR-3: Strict Classroom-Scoped Role Hierarchy (`owner` / `admin` / `member`)
 * **Decision**: Scope permissions per classroom, reserve structural settings (`name`, `description`, `is_closed`, `max_members`, role promotion/demotion, deletion) strictly to the `owner`, and prevent removing or demoting the classroom `owner`.
-* **Consequence**: Teachers or class presidents (`owner`) can safely delegate schedule maintenance (`events` and regular `member` enrollment) to class assistants (`admin`) without risking accidental closure, capacity tampering, or deletion of the group.
+* **Consequence**: Teachers or class presidents (`owner`) can safely delegate schedule maintenance (`events` and regular `member` enrollment) to class assistants (`admin`) without risking accidental closure, capacity tampering, or deletion of the group. The opt-in `members_can_create_events` flag narrows the `member` role further: members may add events, but editing and deleting still require `owner`/`admin`.
 
 ---
 
@@ -47,9 +47,9 @@ This document records the key engineering decisions behind the Interactive Calen
 ---
 
 ## ADR-7: NAT-Aware Rate Limiting Keyed by Account, User and Failure Budget
-* **Decision**: Key login attempts by `IP + username`, add a broad per-IP cap for all login attempts (`60/15 min`) and a per-IP failed-credential budget (`40/15 min`), key password-reset requests/confirmations by `IP + email` (with a broad `100/IP/15 min` anti-abuse cap), and invite-code joins by `IP + authenticated user`. Unknown logins still run PBKDF2 against a dummy hash. Provide `RATE_LIMIT_*_MAX` environment overrides.
+* **Decision**: Key login attempts by `IP + username` (20/15 min), add a broad per-IP cap for all login attempts (`600/15 min`) and a per-IP **failed-credential** budget (`200/15 min`), key password-reset requests/confirmations by `IP + email` (with a broad `100/IP/15 min` anti-abuse cap), and invite-code joins by `IP + authenticated user`. Unknown logins still run PBKDF2 against a dummy hash. Provide `RATE_LIMIT_*_MAX` environment overrides.
 * **Context**: A school class typically shares one public NAT address; a naive per-IP limit of 20 logins per 15 minutes would lock out the class during the first lesson. However, a username-scoped limit alone lets credential stuffing use a fresh username on every request.
-* **Consequence**: Individual accounts stay protected against brute force and reset-code spam, username spraying is stopped after the shared failure budget, and a few dozen different users behind one NAT can still authenticate (raise `RATE_LIMIT_LOGIN_IP_MAX` / `RATE_LIMIT_LOGIN_FAIL_MAX` for larger shared networks). A locked IP cannot log in even with a correct password until the oldest failure ages out (15 min). Counters are in-memory and reset on restart; a distributed botnet still needs an external WAF/captcha.
+* **Consequence**: Individual accounts stay protected against brute force and reset-code spam, username spraying is slowed after the shared failure budget, and a whole school behind one NAT keeps working. The policy is deliberately **soft**: a correct password always passes, even while the failure budget is exhausted; only further wrong passwords return `429` with `Retry-After`. The per-IP total cap still bounds work per network. Counters are in-memory and reset on restart; a distributed botnet still needs an external WAF/captcha.
 
 ---
 
@@ -60,7 +60,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ---
 
 ## ADR-9: Seven Client-Side Dictionaries Instead of Runtime Translation Services
-* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 290 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
+* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 353 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
 * **Context**: The application must work on an isolated VPS without third-party APIs, and switching languages must be instant and work offline. A translation service or server-side rendering would add network dependencies and complicate caching.
 * **Consequence**: No runtime translation cost and no external availability risk. The trade-off is an explicit key checklist: every new UI string must be added to all seven dictionaries, which is enforced by the dictionary audit test. Email templates and raw API `detail` strings remain RU/EN; other locales fall back to English by design.
 
@@ -83,4 +83,20 @@ This document records the key engineering decisions behind the Interactive Calen
 ## ADR-12: Transactional Schema Migrations and a Single Update Command
 * **Decision**: Track schema changes in `server/migrations.ts` with a `schema_migrations` journal, apply each migration in a transaction at startup, expose the current version at `GET /api/health/db`, and make `update.sh` the documented upgrade path (backup → `git pull --ff-only` → rebuild → healthcheck → rollback hints).
 * **Context**: Earlier releases used `CREATE TABLE IF NOT EXISTS` plus ad-hoc `ALTER TABLE` in `try/catch`. That worked for additive changes but left no record of what had been applied, and updates relied on rerunning the installer without an automatic backup.
-* **Consequence**: Upgrades are idempotent and observable, schema version 7 is verifiable from a single curl, and a failed update leaves both the previous commit and a consistent archive available for rollback. `install.sh --yes` remains only for non-git installations and infrastructure changes.
+* **Consequence**: Upgrades are idempotent and observable, schema version 8 is verifiable from a single curl, and a failed update leaves both the previous commit and a consistent archive available for rollback. `install.sh --yes` remains only for non-git installations and infrastructure changes.
+
+---
+
+## ADR-13: Six Fixed Reactions, Sender-Only Read Receipts and Throttled Presence
+* **Decision**: Support exactly six reactions (`like`, `heart`, `laugh`, `wow`, `sad`, `party`) with one row per user/message; expose read receipts only on the caller's own messages; refresh `users.last_seen_at` from any authenticated request but write at most once per 30 s.
+* **Context**: The product must stay simple and predictable, and a full emoji picker or a realtime presence service would add scope. Chat polling already exists; receipts and presence can be derived from the same small tables.
+* **Consequence**: No new service or schema churn beyond v8. Reaction attribution is visible to the group; readership is not enumerable by non-senders. Presence writes cannot be amplified by a fast-polling client. Reactions on messages older than the 100-message refresh window appear after that message is reloaded (full refresh runs every fifth 4 s poll, ~20 s).
+
+---
+
+## ADR-14: Web Push Instead of a Realtime Socket, and a Floating Notification Window
+* **Decision**: Deliver background notifications with the standard Web Push protocol (`web-push` + VAPID + `/sw.js`), keep subscriptions in SQLite, and mirror pushes into an in-app floating window that can be dragged, resized, minimised and hidden. The service worker shows a system notification with `silent: false` whenever no visible tab can accept the push; a visible tab gets the floating window and a WebAudio chime instead, so one event never produces two alerts.
+* **Context**: The user needs alerts when the tab is closed and on mobile, with sound, without running Redis, a socket server or an external SaaS. An open tab should not lose notifications behind a modal; a resizable panel lets a teacher park it away from the timetable.
+* **Consequence**: HTTPS is mandatory (except `localhost`), iOS requires an installed Home Screen web app (16.4+), and notification sound ultimately depends on the OS/browser. Push endpoints are host-allowlisted to prevent SSRF. If VAPID keys are not supplied, they are generated once into `app_settings`; rotating them invalidates every subscription.
+
+---

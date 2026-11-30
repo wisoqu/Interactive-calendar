@@ -84,6 +84,9 @@ export const CalendarPage: React.FC = () => {
 
   const canManage =
     currentClassroom?.user_role === "owner" || currentClassroom?.user_role === "admin";
+  // Creating is a separate permission: owners can let ordinary members add
+  // lessons in classroom settings. Editing/deleting stays owner/admin-only.
+  const canCreate = canManage || Boolean(currentClassroom?.members_can_create_events);
 
   const handleOpenCreateForm = () => {
     const now = new Date();
@@ -235,7 +238,7 @@ export const CalendarPage: React.FC = () => {
           </p>
         </div>
 
-        {canManage && (
+        {canCreate && (
           <button
             id="open-create-event-btn"
             type="button"
@@ -368,7 +371,7 @@ export const CalendarPage: React.FC = () => {
         <MonthGridView
           currentDate={currentDate}
           events={events}
-          canManage={canManage}
+          canManage={canCreate}
           lang={lang}
           t={t}
           onCreateForDate={(d) => handleOpenCreateFormForDate(d, 10)}
@@ -380,7 +383,7 @@ export const CalendarPage: React.FC = () => {
         <WeekGridView
           weekDays={weekDays}
           events={events}
-          canManage={canManage}
+          canManage={canCreate}
           lang={lang}
           t={t}
           onCreateForDateHour={handleOpenCreateFormForDate}

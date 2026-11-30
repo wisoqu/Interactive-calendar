@@ -15,6 +15,15 @@ import {
   requireClassroomRole,
 } from "../middleware.ts";
 import { rejectUnknownFields } from "../validation.ts";
+import { notifyClassMessage } from "../notifications.ts";
+import {
+  isReactionCode,
+  loadClassReadStates,
+  loadReactionSummaries,
+  readReceiptsForOwnMessage,
+  type ReactionSummary,
+  type ReadReceipt,
+} from "../reactions.ts";
 import type {
   AppRequest,
   ClassroomRecord,
@@ -94,7 +103,10 @@ interface ChatMessageRow {
   avatar_version: number | null;
 }
 
-function formatChatMessage(row: ChatMessageRow) {
+function formatChatMessage(
+  row: ChatMessageRow,
+  extras: { reactions?: ReactionSummary[]; read_by?: ReadReceipt[] } = {}
+) {
   return {
     id: row.id,
     classroom_id: row.classroom_id,
@@ -104,7 +116,33 @@ function formatChatMessage(row: ChatMessageRow) {
     sender_avatar_url: avatarUrlFor(row.sender_id, row.avatar_version),
     body: row.body,
     created_at: row.created_at,
+    reactions: extras.reactions || [],
+    read_by: extras.read_by || [],
   };
+}
+
+function chatExtras(
+  db: Database.Database,
+  classroomId: string,
+  rows: ChatMessageRow[],
+  viewerId: string
+) {
+  const reactions = loadReactionSummaries(db, "class", rows.map((row) => row.id), viewerId);
+  const readStates = loadClassReadStates(db, classroomId);
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      {
+        reactions: reactions.get(row.id) || [],
+        read_by: readReceiptsForOwnMessage(
+          readStates,
+          row.sender_id,
+          row.created_at,
+          viewerId
+        ),
+      },
+    ])
+  );
 }
 
 interface ClassroomRouterDeps {
@@ -130,6 +168,11 @@ export function createClassroomRouter({
   );
   const chatLimiter = createRateLimiter(
     rateLimits.chatMessage,
+    enableRateLimit,
+    (req) => (req as AppRequest).user?.id || ""
+  );
+  const reactionLimiter = createRateLimiter(
+    { windowMs: 60_000, max: 120 },
     enableRateLimit,
     (req) => (req as AppRequest).user?.id || ""
   );
@@ -369,9 +412,26 @@ export function createClassroomRouter({
     requireClassroomRole(["owner"], "Изменять настройки группы может только её владелец."),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
-      if (!rejectUnknownFields(req, res, ["name", "description", "is_closed", "max_members"])) return;
+      if (
+        !rejectUnknownFields(req, res, [
+          "name",
+          "description",
+          "is_closed",
+          "max_members",
+          "chat_enabled",
+          "members_can_create_events",
+        ])
+      )
+        return;
       const classroom = req.classroom!;
-      const { name, description, is_closed, max_members } = req.body || {};
+      const {
+        name,
+        description,
+        is_closed,
+        max_members,
+        chat_enabled,
+        members_can_create_events,
+      } = req.body || {};
 
       let nextName = classroom.name;
       if (name !== undefined) {
@@ -402,11 +462,28 @@ export function createClassroomRouter({
 
       const updatedClosed = parseBooleanFlag(is_closed, classroom.is_closed);
       const updatedCap = parseMaxMembersValue(max_members, classroom.max_members);
+      const updatedChat = parseBooleanFlag(chat_enabled, classroom.chat_enabled);
+      const updatedMemberEvents = parseBooleanFlag(
+        members_can_create_events,
+        classroom.members_can_create_events
+      );
       const nowIso = new Date().toISOString();
 
       db.prepare(
-        "UPDATE classrooms SET name = ?, description = ?, is_closed = ?, max_members = ?, updated_at = ? WHERE id = ?"
-      ).run(nextName, updatedDesc, updatedClosed, updatedCap, nowIso, classroom.id);
+        `UPDATE classrooms
+         SET name = ?, description = ?, is_closed = ?, max_members = ?,
+             chat_enabled = ?, members_can_create_events = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(
+        nextName,
+        updatedDesc,
+        updatedClosed,
+        updatedCap,
+        updatedChat,
+        updatedMemberEvents,
+        nowIso,
+        classroom.id
+      );
 
       const freshClassroom = getClassroomWithMeta(db, classroom.id) || {
         ...classroom,
@@ -414,6 +491,8 @@ export function createClassroomRouter({
         description: updatedDesc,
         is_closed: updatedClosed,
         max_members: updatedCap,
+        chat_enabled: updatedChat,
+        members_can_create_events: updatedMemberEvents,
         updated_at: nowIso,
       };
 
@@ -451,7 +530,7 @@ export function createClassroomRouter({
       .prepare(
         `SELECT m.id, m.user_id, COALESCE(u.username, 'unknown') as username,
                 COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as display_name,
-                u.avatar_version,
+                u.avatar_version, u.last_seen_at,
                 CASE WHEN ? = m.user_id THEN 'owner' ELSE m.role END as role,
                 m.created_at
          FROM members m
@@ -465,6 +544,7 @@ export function createClassroomRouter({
         username: string;
         display_name: string;
         avatar_version: number | null;
+        last_seen_at: string | null;
         role: MemberRole;
         created_at: string;
       }>;
@@ -819,8 +899,9 @@ export function createClassroomRouter({
         hasMore = desc.length === limit;
       }
 
+      const extras = chatExtras(db, classroom.id, rows, req.user!.id);
       res.json({
-        messages: rows.map(formatChatMessage),
+        messages: rows.map((row) => formatChatMessage(row, extras.get(row.id))),
         chat_enabled: true,
         has_more: hasMore,
         next_after: rows.length > 0 ? rows[rows.length - 1].id : null,
@@ -878,7 +959,92 @@ export function createClassroomRouter({
         )
         .get(id) as ChatMessageRow;
 
+      notifyClassMessage({
+        db,
+        classroomId: classroom.id,
+        classroomName: classroom.name,
+        messageId: row.id,
+        senderId: req.user!.id,
+        senderName: req.user!.display_name || req.user!.username,
+        body: row.body,
+      });
       res.status(201).json(formatChatMessage(row));
+    }
+  );
+
+  router.put(
+    "/:classroom_id/chat/messages/:message_id/reaction",
+    authenticateUser,
+    loadClassroomMember,
+    reactionLimiter,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["reaction"])) return;
+      const classroom = req.classroom!;
+      if (Number(classroom.chat_enabled) === 0) {
+        res.status(403).json({ code: "CHAT_DISABLED", detail: "Чат группы отключён." });
+        return;
+      }
+      const reaction = req.body?.reaction;
+      if (!isReactionCode(reaction)) {
+        res.status(400).json({
+          code: "INVALID_REACTION",
+          detail: "Недопустимая реакция.",
+        });
+        return;
+      }
+      const message = db
+        .prepare(
+          "SELECT id FROM messages WHERE id = ? AND classroom_id = ? AND deleted_at IS NULL"
+        )
+        .get(req.params.message_id, classroom.id) as { id: string } | undefined;
+      if (!message) {
+        res.status(404).json({ code: "MESSAGE_NOT_FOUND", detail: "Сообщение не найдено." });
+        return;
+      }
+      db.prepare(
+        `INSERT INTO class_message_reactions (message_id, user_id, reaction, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(message_id, user_id) DO UPDATE SET
+           reaction = excluded.reaction, created_at = excluded.created_at`
+      ).run(message.id, req.user!.id, reaction, new Date().toISOString());
+      const summaries = loadReactionSummaries(db, "class", [message.id], req.user!.id);
+      res.json({
+        message_id: message.id,
+        reactions: summaries.get(message.id) || [],
+      });
+    }
+  );
+
+  router.delete(
+    "/:classroom_id/chat/messages/:message_id/reaction",
+    authenticateUser,
+    loadClassroomMember,
+    reactionLimiter,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const classroom = req.classroom!;
+      if (Number(classroom.chat_enabled) === 0) {
+        res.status(403).json({ code: "CHAT_DISABLED", detail: "Чат группы отключён." });
+        return;
+      }
+      const message = db
+        .prepare(
+          "SELECT id FROM messages WHERE id = ? AND classroom_id = ? AND deleted_at IS NULL"
+        )
+        .get(req.params.message_id, classroom.id) as { id: string } | undefined;
+      if (!message) {
+        res.status(404).json({ code: "MESSAGE_NOT_FOUND", detail: "Сообщение не найдено." });
+        return;
+      }
+      db.prepare(
+        "DELETE FROM class_message_reactions WHERE message_id = ? AND user_id = ?"
+      ).run(message.id, req.user!.id);
+      const summaries = loadReactionSummaries(db, "class", [message.id], req.user!.id);
+      res.json({
+        message_id: message.id,
+        reactions: summaries.get(message.id) || [],
+      });
     }
   );
 
@@ -1106,10 +1272,17 @@ export function createClassroomRouter({
     "/:classroom_id/events",
     authenticateUser,
     loadClassroomMember,
-    requireClassroomRole(
-      ["owner", "admin"],
-      "Создавать события могут только владелец и администраторы группы."
-    ),
+    (rawReq, res, next) => {
+      const req = rawReq as AppRequest;
+      if (req.callerRole === "owner" || req.callerRole === "admin") return next();
+      if (req.callerRole === "member" && Number(req.classroom?.members_can_create_events) === 1) {
+        return next();
+      }
+      res.status(403).json({
+        code: "FORBIDDEN",
+        detail: "Создавать события могут только владелец и администраторы группы.",
+      });
+    },
     (rawReq, res) => {
       const req = rawReq as AppRequest;
       if (!rejectUnknownFields(req, res, ["title", "description", "starts_at", "ends_at", "color"]))

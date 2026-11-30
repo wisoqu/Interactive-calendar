@@ -18,19 +18,33 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import type { ChatMessage, ClassMember, DirectConversation, DirectMessage } from "../types.ts";
+import type {
+  ChatMessage,
+  ClassMember,
+  DirectConversation,
+  DirectMessage,
+  ReactionCode,
+  ReactionSummary,
+} from "../types.ts";
 import { apiClient, ApiError } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage, type Language } from "../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../i18n/languages.ts";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { displayNameOf } from "../utils/displayName.ts";
+import { isOnline } from "../utils/presence.ts";
+import { mergeMessageWindow, optimisticReactions } from "../utils/reactions.ts";
 import { Avatar } from "./Avatar.tsx";
+import { PresenceDot } from "./PresenceDot.tsx";
+import { ReactionBar } from "./chat/ReactionBar.tsx";
+import { ReadReceipt } from "./chat/ReadReceipt.tsx";
 
 interface ChatPanelProps {
   open: boolean;
   onClose: () => void;
   onUnreadChange: (count: number) => void;
+  focusPeerId?: string | null;
+  onFocusConsumed?: () => void;
 }
 
 type ChatTab = "class" | "direct";
@@ -57,6 +71,8 @@ function formatDay(iso: string, lang: Language): string {
   });
 }
 
+type AnyMessage = ChatMessage | DirectMessage;
+
 function formatConversationTime(iso: string, lang: Language): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -74,7 +90,13 @@ function formatConversationTime(iso: string, lang: Language): string {
  * to keep the Docker/Nginx deployment simple. All message bodies are rendered as
  * plain text by React, so they cannot inject markup.
  */
-export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadChange }) => {
+export const ChatPanel: React.FC<ChatPanelProps> = ({
+  open,
+  onClose,
+  onUnreadChange,
+  focusPeerId = null,
+  onFocusConsumed,
+}) => {
   const { currentClassroom, user, refreshClassrooms } = useAuth();
   const { lang, t } = useThemeLanguage();
 
@@ -124,6 +146,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
   const skipDmTrimRef = useRef(false);
   const latestClassIdRef = useRef<string | null>(null);
   const latestDmIdRef = useRef<string | null>(null);
+  const classPollTickRef = useRef(0);
+  const dmPollTickRef = useRef(0);
+  const reactionBusyRef = useRef<Set<string>>(new Set());
 
   const classroomId = currentClassroom?.id || "";
   const role = currentClassroom?.user_role || "member";
@@ -192,6 +217,54 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       await refreshDirectUnread();
     } catch {
       // Best-effort.
+    }
+  };
+
+  const toggleReaction = async (
+    scope: "class" | "direct",
+    message: AnyMessage,
+    code: ReactionCode
+  ) => {
+    if (!user) return;
+    const busyKey = `${scope}:${message.id}`;
+    if (reactionBusyRef.current.has(busyKey)) return;
+    reactionBusyRef.current.add(busyKey);
+    const previous = message.reactions || [];
+    const next = optimisticReactions(previous, code, {
+      id: user.id,
+      display_name: user.display_name || user.username,
+      avatar_url: user.avatar_url,
+    });
+    const apply = (reactions: ReactionSummary[]) => {
+      if (scope === "class") {
+        setClassMessages((prev) =>
+          prev.map((item) => (item.id === message.id ? { ...item, reactions } : item))
+        );
+      } else {
+        setDmMessages((prev) =>
+          prev.map((item) => (item.id === message.id ? { ...item, reactions } : item))
+        );
+      }
+    };
+    apply(next);
+    const mineBefore = previous.find((summary) => summary.me)?.reaction;
+    try {
+      const result =
+        scope === "class"
+          ? mineBefore === code
+            ? await apiClient.clearChatReaction(classroomId, message.id)
+            : await apiClient.setChatReaction(classroomId, message.id, code)
+          : mineBefore === code
+          ? await apiClient.clearDirectReaction(activePeer?.user_id || "", message.id)
+          : await apiClient.setDirectReaction(activePeer?.user_id || "", message.id, code);
+      apply(result.reactions);
+    } catch (err) {
+      apply(previous);
+      const text = getLocalizedApiError(err, lang, t.chat_error);
+      if (scope === "class") setClassError(text);
+      else setDmError(text);
+    } finally {
+      reactionBusyRef.current.delete(busyKey);
     }
   };
 
@@ -322,21 +395,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       const controller = new AbortController();
       classPollControllerRef.current = controller;
       try {
+        // Every fifth tick refreshes the visible window so reactions and read
+        // receipts on already-loaded messages are picked up too (an `after`
+        // cursor alone would miss them forever).
+        const fullRefresh = classPollTickRef.current++ % 5 === 4;
         const data = await apiClient.listChatMessages(classroomId, {
-          after: latestClassIdRef.current || undefined,
+          after: fullRefresh ? undefined : latestClassIdRef.current || undefined,
           limit: 100,
           signal: controller.signal,
         });
         if (data.messages.length > 0) {
-          setClassMessages((prev) => {
-            const known = new Set(prev.map((message) => message.id));
-            const fresh = data.messages.filter((message) => !known.has(message.id));
-            return fresh.length > 0 ? [...prev, ...fresh] : prev;
-          });
+          setClassMessages((prev) => mergeMessageWindow(prev, data.messages));
           latestClassIdRef.current =
             data.messages[data.messages.length - 1]?.id || latestClassIdRef.current;
-          scrollToBottomIfNear();
-          await markClassRead();
+          if (!fullRefresh) {
+            scrollToBottomIfNear();
+            await markClassRead();
+          }
         }
       } catch (err) {
         if (err instanceof ApiError && err.code === "CHAT_DISABLED") {
@@ -358,6 +433,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, classroomId, tab, chatEnabled]);
+
+  // A Web Push notification carries the peer id. Open that exact thread as
+  // soon as the contact list has loaded; otherwise the drawer would merely show
+  // whichever conversation happened to be open before.
+  useEffect(() => {
+    if (!open || !focusPeerId) return;
+    setTab("direct");
+    const match = conversations.find((conversation) => conversation.user_id === focusPeerId);
+    if (match) {
+      setActivePeer(match);
+      onFocusConsumed?.();
+    }
+  }, [open, focusPeerId, conversations, onFocusConsumed]);
 
   // Focus the composer when a direct thread is opened.
   useEffect(() => {
@@ -467,21 +555,30 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
       const controller = new AbortController();
       dmPollControllerRef.current = controller;
       try {
+        const fullRefresh = dmPollTickRef.current++ % 5 === 4;
         const data = await apiClient.listDirectMessages(peerId, {
-          after: latestDmIdRef.current || undefined,
+          after: fullRefresh ? undefined : latestDmIdRef.current || undefined,
           limit: 100,
           signal: controller.signal,
         });
         if (data.messages.length > 0) {
-          setDmMessages((prev) => {
-            const known = new Set(prev.map((message) => message.id));
-            const fresh = data.messages.filter((message) => !known.has(message.id));
-            return fresh.length > 0 ? [...prev, ...fresh] : prev;
-          });
+          setDmMessages((prev) => mergeMessageWindow(prev, data.messages));
           latestDmIdRef.current =
             data.messages[data.messages.length - 1]?.id || latestDmIdRef.current;
-          scrollToBottomIfNear();
-          await markDirectRead(peerId);
+          if (!fullRefresh) {
+            scrollToBottomIfNear();
+            await markDirectRead(peerId);
+          }
+        }
+        if (fullRefresh) {
+          setActivePeer((prev) =>
+            prev && prev.user_id === peerId
+              ? {
+                  ...prev,
+                  last_seen_at: data.peer.last_seen_at ?? prev.last_seen_at,
+                }
+              : prev
+          );
         }
       } catch {
         // Polling failures are silent; the open thread remains usable.
@@ -781,6 +878,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
   };
 
   const peerBlocked = Boolean(activePeer?.blocked || activePeer?.blocked_by_peer);
+  const onlineCount = members.filter((member) => isOnline(member.last_seen_at)).length;
 
   let lastDay = "";
 
@@ -834,7 +932,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
               <p className="mt-1 truncate text-[11px] font-semibold text-zinc-300">
                 {activePeer && tab === "direct"
                   ? `${displayNameOf(activePeer)} · ${t.chat_tab_direct.toLowerCase()}`
-                  : `${currentClassroom.name} · ${t.chat_subtitle}`}
+                  : `${currentClassroom.name} · ${t.online_count.replace(
+                      "{n}",
+                      String(onlineCount)
+                    )}`}
               </p>
             </div>
             <button
@@ -955,12 +1056,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                       : `${displayNameOf(member)} · ${t.chat_direct_start}`
                   }
                 >
-                  <Avatar
-                    username={displayNameOf(member)}
-                    url={member.avatar_url}
-                    size="sm"
-                    className="rounded-full ring-2 ring-white/80 transition group-hover:ring-zinc-900/10 dark:ring-zinc-800"
-                  />
+                  <span className="relative">
+                    <Avatar
+                      username={displayNameOf(member)}
+                      url={member.avatar_url}
+                      size="sm"
+                      className="rounded-full ring-2 ring-white/80 transition group-hover:ring-zinc-900/10 dark:ring-zinc-800"
+                    />
+                    <PresenceDot
+                      lastSeenAt={member.last_seen_at}
+                      className="absolute -bottom-0.5 -end-0.5"
+                    />
+                  </span>
                   <span className="w-full truncate text-center text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
                     {displayNameOf(member)}
                   </span>
@@ -1056,12 +1163,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
-            <Avatar
-              username={displayNameOf(activePeer)}
-              url={activePeer.avatar_url}
-              size="xs"
-              className="rounded-full"
-            />
+            <span className="relative">
+              <Avatar
+                username={displayNameOf(activePeer)}
+                url={activePeer.avatar_url}
+                size="xs"
+                className="rounded-full"
+              />
+              <PresenceDot
+                lastSeenAt={activePeer.last_seen_at}
+                className="absolute -bottom-0.5 -end-0.5"
+              />
+            </span>
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
                 <span className="truncate">{displayNameOf(activePeer)}</span>
@@ -1075,7 +1188,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                   ? t.chat_blocked_by_peer
                   : activePeer.muted
                   ? t.chat_muted
-                  : t.chat_tab_direct}
+                  : ""}
+                {!activePeer.blocked &&
+                  !activePeer.blocked_by_peer &&
+                  !activePeer.muted && (
+                    <PresenceDot
+                      lastSeenAt={activePeer.last_seen_at}
+                      withLabel
+                    />
+                  )}
               </p>
             </div>
             <div className="relative ms-auto shrink-0">
@@ -1197,7 +1318,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                       return (
                         <React.Fragment key={message.id}>
                           {renderDay(message.created_at)}
-                          <div className={`mb-1.5 flex gap-2 ${mine ? "justify-end" : "justify-start"}`}>
+                          <div
+                          className={`group mb-1.5 flex gap-2 ${
+                            mine ? "justify-end" : "justify-start"
+                          }`}
+                        >
                             {!mine && (
                               <Avatar
                                 username={displayNameOf({
@@ -1229,13 +1354,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                               >
                                 {message.body}
                               </div>
-                              <span
-                                className={`mt-1 text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500 ${
-                                  mine ? "pr-1" : "pl-1"
-                                }`}
+                              <ReactionBar
+                                reactions={message.reactions}
+                                mine={mine}
+                                onToggle={(code) => toggleReaction("class", message, code)}
+                                t={t}
+                              />
+                              <div
+                                className={`mt-0.5 flex items-center gap-1.5 ${mine ? "pr-1" : "pl-1"}`}
                               >
-                                {formatTime(message.created_at, lang)}
-                              </span>
+                                <span className="text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                                  {formatTime(message.created_at, lang)}
+                                </span>
+                                {mine && (
+                                  <ReadReceipt
+                                    readBy={message.read_by}
+                                    total={Math.max(1, members.length - 1)}
+                                    createdAt={message.created_at}
+                                    lang={lang}
+                                    t={t}
+                                  />
+                                )}
+                              </div>
                             </div>
                           </div>
                         </React.Fragment>
@@ -1261,12 +1401,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                     onClick={() => openDirect(conversation)}
                     className="flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition hover:bg-white/80 dark:hover:bg-zinc-800/70"
                   >
-                    <Avatar
-                      username={displayNameOf(conversation)}
-                      url={conversation.avatar_url}
-                      size="md"
-                      className="rounded-full"
-                    />
+                    <span className="relative">
+                      <Avatar
+                        username={displayNameOf(conversation)}
+                        url={conversation.avatar_url}
+                        size="md"
+                        className="rounded-full"
+                      />
+                      <PresenceDot
+                        lastSeenAt={conversation.last_seen_at}
+                        className="absolute -bottom-0.5 -end-0.5"
+                      />
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-1 truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
@@ -1338,7 +1484,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                     return (
                       <React.Fragment key={message.id}>
                         {renderDay(message.created_at)}
-                        <div className={`mb-1.5 flex gap-2 ${mine ? "justify-end" : "justify-start"}`}>
+                        <div
+                          className={`group mb-1.5 flex gap-2 ${
+                            mine ? "justify-end" : "justify-start"
+                          }`}
+                        >
                           {!mine && (
                             <Avatar
                               username={displayNameOf({
@@ -1370,13 +1520,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ open, onClose, onUnreadCha
                             >
                               {message.body}
                             </div>
-                            <span
-                              className={`mt-1 text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500 ${
-                                mine ? "pr-1" : "pl-1"
-                              }`}
+                            <ReactionBar
+                              reactions={message.reactions}
+                              mine={mine}
+                              onToggle={(code) => toggleReaction("direct", message, code)}
+                              t={t}
+                            />
+                            <div
+                              className={`mt-0.5 flex items-center gap-1.5 ${mine ? "pr-1" : "pl-1"}`}
                             >
-                              {formatTime(message.created_at, lang)}
-                            </span>
+                              <span className="text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                                {formatTime(message.created_at, lang)}
+                              </span>
+                              {mine && (
+                                <ReadReceipt
+                                  readBy={message.read_by}
+                                  total={1}
+                                  createdAt={message.created_at}
+                                  lang={lang}
+                                  t={t}
+                                />
+                              )}
+                            </div>
                           </div>
                         </div>
                       </React.Fragment>

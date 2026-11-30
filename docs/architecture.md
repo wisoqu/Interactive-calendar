@@ -35,7 +35,7 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
 │  users · classrooms · members · events · sessions · codes   │
 │  messages · chat_read_state · direct_messages · DM read     │
 │  state · DM preferences · class_chat_mutes                  │
-│                    schema_migrations (v7)                   │
+│                    schema_migrations (v8)                   │
 │        Persisted in ./data/calendar_db.sqlite + avatars/    │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -50,12 +50,14 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `src/utils/calendarDate.ts`: Pure date/time helpers for multi-day event overlap detection, dynamic week grid hour expansion, month/week grid generation, and conflict detection.
    * `src/utils/eventColors.ts`: Static six-colour palette (graphite, blue, green, amber, rose, violet) shared by the editor, month/week grids, list and event card. Colour is presentation-only and validated again by the API.
    * `src/components/calendar/*`: Modular calendar subcomponents (`MonthGridView`, `WeekGridView`, `EventListView`, `EventEditorModal`, `EventViewModal`, `AnalogClockPicker`) plus shared `ConfirmModal` and `NoticeModal`. `AnalogClockPicker` provides draggable hour/minute hands, hour/minute modes and a numeric fallback; Russian uses a 24-hour dial without AM/PM, while the other six languages use a 12-hour dial with an AM/PM switch. Its geometry (including `angleToHour24` / `hourToAngle24`) lives in `src/utils/clock.ts`.
-   * `src/i18n/*`: Seven dictionaries (Russian, English, Korean, Japanese, Chinese, French, Arabic), 290 keys each, the language catalogue in `languages.ts`, and `resolveLanguage()` for safe fallback. Arabic switches the document to `dir="rtl"`.
+   * `src/i18n/*`: Seven dictionaries (Russian, English, Korean, Japanese, Chinese, French, Arabic), 353 keys each, the language catalogue in `languages.ts`, and `resolveLanguage()` for safe fallback. Arabic switches the document to `dir="rtl"`.
    * `src/store/AuthContext.tsx`: Restores active user session via `GET /api/auth/me`, deduplicates concurrent classroom refreshes, and preserves sessions on transient network blips.
    * `src/store/ThemeLanguageContext.tsx`: Manages the selected language (`<html lang>`, `<html dir>`, date formatting), Light/Dark theme state, and persistence in `localStorage`. All seven languages are first-class; there is no RU↔EN toggle.
    * `src/components/LanguagePicker.tsx`: Accessible popup listing all seven languages — changing the language opens a dialog rather than flipping a binary switch.
    * `src/App.tsx`: Synchronizes application views with URL hash navigation (`#/home`, `#/classroom/:id/:tab`) for Back/Forward and reload support; hosts the account modal and chat drawer.
    * `src/components/AccountModal.tsx`, `AvatarCropModal.tsx`, `ChatPanel.tsx`, `Avatar.tsx`: profile editing with an in-browser crop/zoom dialog, group chat plus private messages with polling, per-sender mutes and reversible DM block/mute, and avatar rendering with an initials fallback. `ChatPanel` keeps a bounded message window (400) and aborts in-flight requests when the thread changes.
+   * `src/components/{PresenceDot,NotificationWindow}.tsx` and `src/components/chat/*`: online/last-seen labels, the drag/resize/minimise/hide notification panel, the six-reaction picker and sender-only read receipts. `src/utils/{weekLayout,reactions,presence,push}.ts` hold the pure geometry, optimistic reaction merge, presence windows and service-worker/VAPID client logic.
+   * `public/sw.js` + `public/manifest.webmanifest`: dependency-free service worker for Web Push, system notifications only when no tab is visible, and a standalone installable manifest with 192/512 px icons.
 
 2. **Application & API Layer (`/server.ts` + `/server/*`)**
    * `server.ts`: Slim composition root exposing `createServerApp()`, dynamically loading Vite only in development mode, handling JSON 404/413/400 for API routes, running hourly cleanup of expired sessions/OTPs, executing graceful `SIGTERM`/`SIGINT` shutdown, and honoring `PORT`, `LISTEN_HOST` and `TRUST_PROXY`.
@@ -67,7 +69,8 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `server/avatar.ts`: PNG/JPEG magic-byte and dimension validation for uploaded avatars.
    * `server/middleware.ts`: Security headers (HSTS on HTTPS, production CSP, COOP/CORP), same-origin `Origin`/`Referer` policy for all API routes, proxy-aware secure-cookie detection, sliding-window IP/counter-key rate limiters, per-IP failed-login gate, cookie session management, production static-path guard (`server.cjs` / `*.map` / dotfiles), and `createAuthenticateUser` / `createLoadClassroomMember` / `requireClassroomRole` guards.
    * `server/mailer.ts`: Nodemailer SMTP wrapper with explicit socket timeouts, connection cleanup, and localized RU/EN email templates.
-   * `server/routes/auth.ts`, `server/routes/classrooms.ts` & `server/routes/directMessages.ts`: REST route handlers with strict payload validation, partial `PATCH` updates, SQL-sorted and date-range-filtered event listing, classroom chat, direct-message threads, read cursors, per-sender mutes, and reversible `muted`/`blocked` preferences. Session tokens are stored as SHA-256 digests and legacy plaintext rows upgrade on use. All responses use structured error codes.
+   * `server/presence.ts`, `server/reactions.ts`, `server/push.ts` & `server/notifications.ts`: throttled presence writes, reaction/read-receipt aggregation, VAPID key management with a push-host allowlist, and fire-and-forget notifications that respect per-sender mutes and DM blocks.
+   * `server/routes/auth.ts`, `server/routes/classrooms.ts`, `server/routes/directMessages.ts` & `server/routes/push.ts`: REST route handlers with strict payload validation, partial `PATCH` updates, SQL-sorted and date-range-filtered event listing, classroom chat with reactions, direct-message threads, read cursors, per-sender mutes, reversible `muted`/`blocked` preferences, presence heartbeat and push subscriptions. Session tokens are stored as SHA-256 digests and legacy plaintext rows upgrade on use. All responses use structured error codes.
 
 3. **Persistence Layer (`better-sqlite3`)**
    * Runs inside the Node.js process with `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout = 5000`, `PRAGMA foreign_keys = ON`, and indexed foreign keys, eliminating network round-trips and external DBMS overhead.
@@ -85,6 +88,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 37 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v7, registration hardening/modes, avatars, account settings, group chat, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
+* `tests/verify.ts` – 40 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v8, registration hardening/modes, avatars, account settings, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
+* `tests/frontend.tsx` – 6 jsdom DOM checks for presence labels, the six-reaction picker, read receipts, the floating notification window, and proportional week/month event heights.
 * `tests/install-sim.sh` – 89 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.

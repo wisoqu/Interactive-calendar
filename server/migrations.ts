@@ -302,6 +302,68 @@ const migrations: Migration[] = [
       ).run();
     },
   },
+  {
+    version: 8,
+    name: "presence_reactions_push",
+    up: (db) => {
+      addColumnIfMissing(db, "users", "last_seen_at", "TEXT");
+      addColumnIfMissing(
+        db,
+        "classrooms",
+        "members_can_create_events",
+        "INTEGER NOT NULL DEFAULT 0"
+      );
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS class_message_reactions (
+          message_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          reaction TEXT NOT NULL CHECK (reaction IN ('like','heart','laugh','wow','sad','party')),
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (message_id, user_id),
+          FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS direct_message_reactions (
+          message_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          reaction TEXT NOT NULL CHECK (reaction IN ('like','heart','laugh','wow','sad','party')),
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (message_id, user_id),
+          FOREIGN KEY (message_id) REFERENCES direct_messages(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          endpoint TEXT NOT NULL UNIQUE,
+          p256dh TEXT NOT NULL,
+          auth TEXT NOT NULL,
+          user_agent TEXT,
+          created_at TEXT NOT NULL,
+          last_used_at TEXT,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS app_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_class_reactions_message
+          ON class_message_reactions(message_id);
+        CREATE INDEX IF NOT EXISTS idx_direct_reactions_message
+          ON direct_message_reactions(message_id);
+        CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user
+          ON push_subscriptions(user_id);
+        CREATE INDEX IF NOT EXISTS idx_users_last_seen
+          ON users(last_seen_at);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

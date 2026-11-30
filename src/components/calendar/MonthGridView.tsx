@@ -94,10 +94,20 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                   )}
                 </div>
 
-                <div className="flex-1 overflow-y-auto max-h-[84px] pt-1 space-y-1">
+                <div className="flex-1 pt-1 space-y-1">
                   {dayEvents.map((ev) => {
                     const colorStyle = eventColorOption(ev.color);
                     const startsOnThisDay = isSameLocalDay(new Date(ev.starts_at), cell.date);
+                    const durationMinutes = Math.max(
+                      1,
+                      Math.round(
+                        (new Date(ev.ends_at).getTime() - new Date(ev.starts_at).getTime()) / 60_000
+                      )
+                    );
+                    // Visual weight follows duration: a 30-minute slot is a thin
+                    // chip, a 2-hour lesson is noticeably taller. The scale is
+                    // compressed for a month cell but stays legible at 14 px.
+                    const blockHeight = Math.max(14, Math.min(72, Math.round(durationMinutes * 0.5)));
                     const timeLabel = startsOnThisDay
                       ? new Date(ev.starts_at).toLocaleTimeString([], {
                           hour: "2-digit",
@@ -113,18 +123,29 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                           e.stopPropagation();
                           onSelectEvent(ev);
                         }}
-                        className={`w-full truncate rounded-md border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-0.5 text-left text-[11px] font-semibold text-zinc-900 transition-colors hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
-                        style={{ borderLeftColor: colorStyle.hex }}
+                        className={`flex w-full flex-col justify-center overflow-hidden rounded-md border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-0.5 text-left text-[11px] font-semibold leading-tight text-zinc-900 transition-colors hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
+                        style={{ borderLeftColor: colorStyle.hex, minHeight: blockHeight }}
                         title={`${ev.title} (${new Date(ev.starts_at).toLocaleString(
                           locale
                         )} — ${new Date(ev.ends_at).toLocaleString(locale)})`}
                       >
-                        <div className="flex items-center justify-between gap-1 w-full">
+                        <div className="flex w-full items-center justify-between gap-1">
                           <span className="truncate">{ev.title}</span>
                           <span className="text-[10px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
                             {timeLabel}
                           </span>
                         </div>
+                        {blockHeight >= 30 && (
+                          <span className="mt-0.5 truncate text-[9px] font-medium text-zinc-500 dark:text-zinc-400">
+                            {durationMinutes >= 60
+                              ? durationMinutes % 60
+                                ? t.duration_hm
+                                    .replace("{h}", String(Math.floor(durationMinutes / 60)))
+                                    .replace("{m}", String(durationMinutes % 60))
+                                : t.duration_h.replace("{h}", String(durationMinutes / 60))
+                              : t.duration_m.replace("{m}", String(durationMinutes))}
+                          </span>
+                        )}
                       </button>
                     );
                   })}

@@ -16,6 +16,7 @@ Represents an individual who can authenticate and participate in shared groups.
 * `email`: optional email address (enforced via `UNIQUE` index on `LOWER(email)` when set). Required for email password recovery.
 * `password_hash`: PBKDF2-SHA256 salted password hash (`pbkdf2_sha256$100000$<salt>$<hash>`). Raw password length is restricted to 6–128 characters.
 * `avatar_version`: integer incremented on each avatar upload; `0` means no uploaded avatar. The image itself is stored in `data/avatars/` under the persistent Docker volume; `avatar_url` is derived only for authenticated requests.
+* `last_seen_at`: UTC ISO-8601 timestamp of the last authenticated request, written at most once every 30 s. Clients treat the last 90 s as online.
 * `created_at`: UTC ISO-8601 timestamp of account creation.
 
 ### Classroom (`classrooms`)
@@ -28,6 +29,7 @@ An academic class, club, or school group containing events and members.
 * `is_closed`: boolean flag (`0` / `1` in SQLite). When enabled, joining via invite code is blocked.
 * `max_members`: integer capacity limit (`0` = unlimited, up to `1000`). When `> 0`, new enrollments are blocked once current member count reaches `max_members`.
 * `chat_enabled`: boolean (`0` / `1`) toggled by the classroom owner or an admin. When disabled, reading and posting return `403 CHAT_DISABLED`; messages are retained and become available again after re-enabling.
+* `members_can_create_events`: boolean (`0` / `1`). When enabled, ordinary members may create events; editing and deleting remain owner/admin-only.
 * `created_at`: UTC ISO-8601 timestamp of classroom creation.
 * `updated_at`: UTC ISO-8601 timestamp of last settings update.
 
@@ -72,7 +74,7 @@ Per-user list of muted senders inside one classroom's group chat.
 
 ### SchemaMigration (`schema_migrations`)
 Service table written by `server/migrations.ts`.
-* `version`: integer primary key, current maximum is **5**.
+* `version`: integer primary key, current maximum is **8**.
 * `name`: human-readable migration name.
 * `applied_at`: UTC ISO-8601 timestamp of application.
 
@@ -80,6 +82,26 @@ Service table written by `server/migrations.ts`.
 Per-user, per-classroom read cursor used for unread counts.
 * `user_id` + `classroom_id`: composite primary key.
 * `last_read_at`: UTC ISO-8601 timestamp of the last read.
+
+### ClassMessageReaction (`class_message_reactions`)
+One row per user and group-chat message.
+* `message_id` + `user_id`: composite primary key; both foreign keys cascade.
+* `reaction`: one of `like`, `heart`, `laugh`, `wow`, `sad`, `party` (`CHECK`). Repeating the same code deletes the row; a different code replaces it.
+* `created_at`: UTC ISO-8601 timestamp.
+
+### DirectMessageReaction (`direct_message_reactions`)
+Same shape and rules as `class_message_reactions`, but the message FK points at `direct_messages(id)`.
+
+### PushSubscription (`push_subscriptions`)
+A browser push endpoint opted in by one user.
+* `id`: internal identifier (`psub_...`).
+* `user_id`: references `users(id) ON DELETE CASCADE`.
+* `endpoint`: unique HTTPS URL on an allowlisted push service (SSRF guard).
+* `p256dh`, `auth`: Web Push encryption keys supplied by the browser.
+* `user_agent`, `created_at`, `last_used_at`: diagnostics; at most 20 subscriptions per user, oldest pruned.
+
+### AppSetting (`app_settings`)
+Small key/value store for server-side settings that must survive a restart. Holds the generated VAPID key pair when `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` are not supplied via the environment.
 
 ### Event (`events`)
 A scheduled event occurring within a specific group.
@@ -118,8 +140,8 @@ One-time 6-digit email verification code for password recovery.
 ## 2. Roles (`MemberRole`)
 
 * `owner`: Full privileges over the classroom, including updating settings (`name`, `description`, `is_closed`, `max_members`), promoting/demoting `admin`s, managing events, removing members, and deleting the classroom.
-* `admin`: Event management (create, edit, delete), adding `member`s by username, and removing regular `member`s. Cannot modify classroom settings or manage `owner` / other `admin`s.
-* `member`: Read-only access to the classroom calendar, event details, and member list; can leave the classroom at any time.
+* `admin`: Event management (create, edit, delete), adding `member`s by username, removing regular `member`s, and enabling/disabling the group chat. Cannot modify other classroom settings or manage `owner` / other `admin`s.
+* `member`: Read-only access to the classroom calendar, event details, and member list; can leave the classroom at any time. May create events when the owner enables `members_can_create_events`; editing/deleting events remains owner/admin-only.
 
 ---
 
@@ -129,9 +151,9 @@ One-time 6-digit email verification code for password recovery.
 2. **Case-Insensitive Identity Uniqueness**: Two accounts cannot differ only in capitalization of `username` or `email`.
 3. **Explicit Ownership**: Every classroom has a single `owner`. The owner cannot leave or be removed from their own classroom; to disband the group, the owner deletes the classroom (which cascades via SQLite foreign keys to its events and memberships).
 4. **Strict Role Hierarchy**:
-   * `member` cannot create, edit, or delete events, members, or classroom settings.
+   * `member` cannot edit or delete events, manage members, or change classroom settings. Creation is allowed only while `members_can_create_events = 1`.
    * `admin` cannot modify classroom settings (`PATCH /api/classrooms/:id`), cannot assign the `admin` role, and cannot remove the `owner` or another `admin`.
-   * Only `owner` can modify classroom settings, change member roles (`member <-> admin`), or delete the classroom.
+   * Only `owner` can modify classroom settings (`name`, `description`, `is_closed`, `max_members`, `members_can_create_events`), change member roles (`member <-> admin`), or delete the classroom. `chat_enabled` can also be toggled by an `admin` from the chat header.
 5. **Join & Capacity Controls**:
    * When `is_closed = true`, joining via `invite_code` is rejected (`403`, `CLASSROOM_CLOSED`).
    * When `max_members > 0` and member count `>= max_members`, both code-joining and manual member addition are rejected (`403`, `CLASSROOM_FULL`).
@@ -151,8 +173,15 @@ One-time 6-digit email verification code for password recovery.
    * A classroom mute suppresses unread/badge growth only for the user who set it; it never hides messages from other members and never blocks sending.
    * A DM `muted` preference suppresses unread counting for that user; `blocked` rejects new messages in both directions with `403 DM_BLOCKED` but keeps the existing history readable.
    * Both preferences are directed and can be cleared at any time; no moderator or owner can set them on behalf of another user.
-10. **Periodic Hygiene**:
+10. **Reactions, Receipts and Presence**:
+   * A user has at most one reaction per message; reaction attribution is visible to everyone who can read the message.
+   * `read_by` is populated only on the caller's own messages, so non-senders cannot enumerate readers.
+   * Presence is derived from `users.last_seen_at`; reads are exposed only to people sharing a classroom.
+
+11. **Push Delivery**: Subscriptions are per browser and per user; a mute or DM block suppresses the push for that recipient. Push failures never fail message delivery, and unknown/dead endpoints (`404`/`410`) are pruned.
+
+12. **Periodic Hygiene**:
    * Expired/revoked sessions and expired/consumed/locked reset codes are periodically purged from SQLite at startup and every hour.
 
-11. **Session Semantics**:
+13. **Session Semantics**:
    * A login creates a new server-side session row with a random `sess_...` token (7-day TTL). Logout marks that session as revoked; a successful password reset revokes **all** sessions of the user.

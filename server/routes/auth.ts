@@ -63,6 +63,7 @@ function formatUser(user: UserRecord) {
     display_name: user.display_name || user.username,
     email: user.email || undefined,
     avatar_url: avatarUrlFor(user.id, user.avatar_version),
+    last_seen_at: user.last_seen_at || null,
   };
 }
 
@@ -282,7 +283,6 @@ export function createAuthRouter({
     "/login",
     loginIpLimiter,
     loginLimiter,
-    loginFailureGate.middleware,
     async (req, res, next) => {
       try {
         if (!rejectUnknownFields(req, res, ["username", "password"])) return;
@@ -312,6 +312,18 @@ export function createAuthRouter({
           user?.password_hash || DUMMY_PASSWORD_HASH
         );
         if (!user || !passwordMatches) {
+          // Do not punish a shared NAT for other people's typos: a correct
+          // password is already accepted above. Only wrong credentials consume
+          // and are blocked by the per-IP failure budget.
+          const retryAfter = loginFailureGate.retryAfterSeconds(req);
+          if (retryAfter > 0) {
+            res.setHeader("Retry-After", String(retryAfter));
+            res.status(429).json({
+              code: "RATE_LIMITED",
+              detail: "Слишком много неудачных попыток входа. Повторите позже.",
+            });
+            return;
+          }
           loginFailureGate.recordFailure(req);
           res.status(401).json({
             code: "INVALID_CREDENTIALS",
@@ -348,7 +360,14 @@ export function createAuthRouter({
       display_name: req.user!.display_name,
       email: req.user!.email,
       avatar_url: req.user!.avatar_url || null,
+      last_seen_at: req.user!.last_seen_at || null,
     });
+  });
+
+  // Lightweight presence heartbeat for clients that have no chat open.
+  router.post("/heartbeat", authenticateUser, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    res.json({ ok: true, last_seen_at: req.user!.last_seen_at || new Date().toISOString() });
   });
 
   const changePasswordLimiter = createRateLimiter(

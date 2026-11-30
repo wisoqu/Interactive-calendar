@@ -9,6 +9,7 @@ export interface UserRecord {
   email: string | null;
   password_hash: string;
   avatar_version: number;
+  last_seen_at: string | null;
   created_at: string;
 }
 
@@ -21,6 +22,7 @@ export interface ClassroomRecord {
   is_closed: number;
   max_members: number;
   chat_enabled: number;
+  members_can_create_events: number;
   created_at: string;
   updated_at: string;
 }
@@ -77,6 +79,7 @@ export interface AuthenticatedUser {
   display_name: string;
   email?: string;
   avatar_url?: string | null;
+  last_seen_at?: string | null;
 }
 
 export interface AppRequest extends Request {

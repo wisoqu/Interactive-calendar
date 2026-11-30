@@ -2,7 +2,7 @@
 
 > [Оглавление документации](README.md) · [README проекта](../README.md) · [API](api.md) · [Развёртывание](deployment.md)
 
-Документ фиксирует модель безопасности приложения и результат аудита от 28 ноября 2026 года по отчёту внешнего тестирования `soqu.duckdns.org`. Схема БД при этих изменениях не менялась (v7), миграции не требуются.
+Документ фиксирует модель безопасности приложения и результат аудита от 28 ноября 2026 года по отчёту внешнего тестирования `soqu.duckdns.org`. Схема БД при тех изменениях не менялась (v7); текущая версия — **v8** (реакции, прочтения, присутствие, Web Push), миграция применяется автоматически при старте.
 
 ## 1. Что проверено и изменено
 
@@ -11,7 +11,7 @@
 | **CORS / Origin** | API принципиально same-origin. Заголовок `Access-Control-Allow-Origin` не выдаётся никогда. Любой `/api/*`, `/auth/*`, `/classrooms/*`, `/dm/*`, `/health*` с чужим `Origin` получает `403 CORS_REJECTED`, включая GET и preflight `OPTIONS`. Same-origin `OPTIONS` → `204` с `Allow`, но без CORS-разрешений. | `curl -i -X OPTIONS -H 'Origin: https://evil.example' http://127.0.0.1:3000/api/auth/me` |
 | **CSRF** | `Origin` проверяется на каждом API-запросе; при его отсутствии для `POST/PATCH/PUT/DELETE` проверяется `Referer` (`403 CSRF_REJECTED`). Раньше `X-Forwarded-Host` принимался без проверки — теперь источником истины служит только `Host` + схема соединения. | Тест «Same-origin policy…» в `tests/verify.ts` |
 | **Сессионная cookie** | `HttpOnly; SameSite=Strict; Path=/`, `Secure` при HTTPS (напрямую или через доверенный `TRUST_PROXY=1`). Срок жизни 7 дней, в `sessions` хранится только `sha256$…` дайджест токена, а не сам cookie; logout/смена пароля/сброс пароля отзывают сессии. | `curl -i -X POST …/api/auth/login` |
-| **Брутфорс и credential stuffing** | Три независимых окна на 15 минут: `IP + username` — 20 попыток; все попытки с IP — 60; неуспешные пароли с IP — 40. После исчерпания бюджета ошибок IP получает `429 RATE_LIMITED` с `Retry-After`, даже если далее введён правильный пароль. | Тест «Sliding-window rate limiter…» |
+| **Брутфорс и credential stuffing** | Три независимых окна на 15 минут: `IP + username` — 20 попыток; все попытки с IP — 600; неуспешные пароли с IP — 200. После исчерпания бюджета ошибок IP получает `429 RATE_LIMITED` с `Retry-After`, но **только за неверные пароли**: правильный пароль по-прежнему проходит, чтобы одна школа за общим NAT не блокировала всех. | Тест «Sliding-window rate limiter…» |
 | **Перечисление логинов** | Для несуществующего пользователя выполняется PBKDF2-проверка по фиктивному хешу, поэтому задержка ответа не отличается от неверного пароля существующего аккаунта. Текст ошибки единый. | `tests/verify.ts`, ручной замер |
 | **Валидация входных данных** | Явные allowlist-поля, `400 UNKNOWN_FIELD` для лишних ключей, строгий JSON (`strict: true`), ограничение тела 256 КБ; все значения уходят в SQLite только через prepared statements. | `npm test` |
 | **IDOR / приватность** | Аватар доступен только владельцу и пользователям, состоящим с ним в одной группе. Чужой/несуществующий `user_id` одинаково возвращает `404 AVATAR_NOT_FOUND`. Группы, события, чат и ЛС проверяют членство/роль на сервере. | Тест «Avatar upload…» |
@@ -31,7 +31,7 @@
 ## 3. Быстрая проверка после обновления
 
 ```bash
-curl -fsS http://127.0.0.1:3000/api/health/db     # schema_version: 7
+curl -fsS http://127.0.0.1:3000/api/health/db     # schema_version: 8
 curl -sI http://127.0.0.1:3000/api/health         # Cache-Control: no-store, security headers
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/server.cjs        # 404
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/server.cjs.map    # 404
@@ -39,4 +39,4 @@ curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS \
   -H 'Origin: https://evil.example' http://127.0.0.1:3000/api/auth/me             # 403
 ```
 
-Полный набор: `npm run check` — TypeScript, **37** прикладных проверок, **89** проверок установщика и production-сборка.
+Полный набор: `npm run check` — TypeScript, **40** прикладных и **6** DOM-проверок фронтенда, **89** проверок установщика и production-сборка.

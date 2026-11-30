@@ -56,8 +56,10 @@ SMTP_SECURE=false
 | `SMTP_FROM` | localized brand | Sender address/name; placeholders with `@example.com` are replaced automatically |
 | `SMTP_SECURE` | `false` | Implicit TLS (SMTPS) |
 | `RATE_LIMIT_LOGIN_MAX` | `20` | Login attempts per `IP + username` per 15 min |
-| `RATE_LIMIT_LOGIN_IP_MAX` | `60` | All login attempts per IP per 15 min |
-| `RATE_LIMIT_LOGIN_FAIL_MAX` | `40` | Failed credentials per IP per 15 min (locks the IP until the window frees) |
+| `RATE_LIMIT_LOGIN_IP_MAX` | `600` | All login attempts per IP per 15 min |
+| `RATE_LIMIT_LOGIN_FAIL_MAX` | `200` | Failed credentials per IP per 15 min; a correct password still passes (soft NAT policy) |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | empty | Web Push signing keys. If empty, generated once into `app_settings`. Set explicitly so restoring the DB does not invalidate subscriptions |
+| `VAPID_SUBJECT` | `mailto:noreply@localhost` | Contact sent to push services (`mailto:` or `https:`) |
 | `RATE_LIMIT_REGISTER_MAX` | `50` | Registrations per IP per hour |
 | `RATE_LIMIT_RESET_REQUEST_MAX` | `5` | Reset requests per email per 15 min (plus 100/IP/15 min) |
 | `RATE_LIMIT_RESET_CONFIRM_MAX` | `15` | Reset confirmations per email per 15 min |
@@ -65,9 +67,10 @@ SMTP_SECURE=false
 
 ## 2. Docker & Persistent SQLite Volume (`Dockerfile` + `docker-compose.yml`)
 
-* **Multi-stage Alpine build (`Dockerfile`)**: installs dependencies cleanly with `npm ci`, compiles frontend static assets (`dist/`) and the Node server bundle (`dist/server.cjs`), then runs `npm prune --omit=dev` so production images contain only runtime dependencies (`better-sqlite3`, `dotenv`, `express`, `nodemailer`).
+* **Multi-stage Alpine build (`Dockerfile`)**: installs dependencies cleanly with `npm ci`, compiles frontend static assets (`dist/`) and the Node server bundle (`dist/server.cjs`), then runs `npm prune --omit=dev` so production images contain only runtime dependencies (`better-sqlite3`, `dotenv`, `express`, `nodemailer`, `web-push`).
 * **Non-root execution (`docker-entrypoint.sh`)**: ensures `/app/data` is owned by `node:node` on container boot and drops privileges via `su-exec node` so the Node.js application never runs as `root`.
 * **WAL-safe directory mount (`docker-compose.yml`)**: SQLite in `WAL` mode creates companion `-wal` and `-shm` files alongside `calendar_db.sqlite`, so `./data` is mounted as a directory to `/app/data`. The image's `healthcheck` monitors `/api/health`.
+* **Notifications**: Web Push requires HTTPS (or `localhost`). Nginx must not strip `Authorization`/`TTL`/`Content-Encoding` on same-origin API requests; no special location block is needed because the browser talks directly to the push service and the server only makes an outbound HTTPS request. iOS delivers push only to a Home Screen web app on 16.4+; Android/desktop work in a normal tab after the user enables notifications in Account settings.
 * **Operational defaults**: `init: true` (tini forwards signals), `stop_grace_period: 15s`, and JSON log rotation (`10 MB × 3`) so a small VPS disk cannot fill up with logs.
 
 ```yaml
@@ -177,10 +180,10 @@ After any upgrade, verify both liveness and the applied schema version:
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health/db
-# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":7}
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":8}
 ```
 
-A `schema_version` below 7 means the old image is still running; rebuild with
+A `schema_version` below 8 means the old image is still running; rebuild with
 `docker compose up -d --build`. See [UPDATING.md](UPDATING.md) for migrations and rollback.
 
 ## 5. Manual Docker Deployment (without `install.sh`)
@@ -204,7 +207,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 37 integration/unit checks, включая CORS/same-origin и brute-force бюджеты
+npm test              # 40 integration/unit checks + 6 DOM checks, включая CORS/same-origin и brute-force бюджеты
 npm run test:install  # 89 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```

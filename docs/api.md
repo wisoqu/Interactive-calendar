@@ -14,8 +14,8 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
 * **Same-origin & CSRF**: every `/api/*`, `/auth/*`, `/classrooms/*`, `/dm/*` and `/health*` request that carries `Origin` must match the request scheme + `Host`; mismatches return `403 CORS_REJECTED`. Cross-origin preflights are rejected, same-origin `OPTIONS` returns `204` without any CORS allow headers. State-changing requests without `Origin` fall back to a same-origin `Referer` check (`403 CSRF_REJECTED`). The cookie is also `SameSite=Strict` as defense in depth.
 * **Rate Limiting**: Sliding-window limits return `429 Too Many Requests` with `code: "RATE_LIMITED"` and a `Retry-After` header. Keys are scoped so a shared school NAT does not lock out an entire class:
   * login — `IP + username`, 20 / 15 min;
-  * login from one IP — all attempts, 60 / 15 min;
-  * login from one IP — failed credentials only, 40 / 15 min (also blocks a later correct password until the window frees up);
+  * login from one IP — all attempts, 600 / 15 min;
+  * login from one IP — **failed credentials only**, 200 / 15 min. A correct password is always accepted, so one mistyping student cannot lock out a whole school NAT; after the failure budget is exhausted, only further wrong passwords receive `429`;
   * registration — `IP`, 50 / hour;
   * password-reset request — `IP + email`, 5 / 15 min (plus a 100 / 15 min per-IP anti-abuse cap);
   * password-reset confirm — `IP + email`, 15 / 15 min;
@@ -60,9 +60,11 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "username": "ivan_petrov",
     "display_name": "Иван Петров",
     "email": "ivan@school42.ru",
-    "avatar_url": null
+    "avatar_url": null,
+    "last_seen_at": "2026-11-28T10:15:00.000Z"
   }
   ```
+* `last_seen_at` is refreshed (at most once every 30 s) by any authenticated request. `POST /api/auth/heartbeat` returns `{ ok, last_seen_at }` for clients that are not polling chat. Presence is only exposed to people who share a group.
 
 ### Login
 * **Path**: `POST /api/auth/login` (alias: `POST /auth/login`)
@@ -81,9 +83,11 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "username": "ivan_petrov",
     "display_name": "Иван Петров",
     "email": "ivan@school42.ru",
-    "avatar_url": null
+    "avatar_url": null,
+    "last_seen_at": "2026-11-28T10:15:00.000Z"
   }
   ```
+* `last_seen_at` is refreshed (at most once every 30 s) by any authenticated request. `POST /api/auth/heartbeat` returns `{ ok, last_seen_at }` for clients that are not polling chat. Presence is only exposed to people who share a group.
 
 ### Current User (`Me`)
 * **Path**: `GET /api/auth/me` (alias: `GET /auth/me`)
@@ -95,9 +99,11 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "username": "ivan_petrov",
     "display_name": "Иван Петров",
     "email": "ivan@school42.ru",
-    "avatar_url": null
+    "avatar_url": null,
+    "last_seen_at": "2026-11-28T10:15:00.000Z"
   }
   ```
+* `last_seen_at` is refreshed (at most once every 30 s) by any authenticated request. `POST /api/auth/heartbeat` returns `{ ok, last_seen_at }` for clients that are not polling chat. Presence is only exposed to people who share a group.
 
 ### Logout
 * **Path**: `POST /api/auth/logout` (alias: `POST /auth/logout`)
@@ -196,6 +202,8 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
       "is_closed": false,
       "max_members": 30,
       "member_count": 12,
+      "chat_enabled": true,
+      "members_can_create_events": false,
       "created_at": "2026-09-01T08:00:00.000Z"
     }
   ]
@@ -234,7 +242,9 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "name": "10 «А» класс (профиль)",
     "description": "Обновленное описание группы",
     "is_closed": true,
-    "max_members": 28
+    "max_members": 28,
+    "chat_enabled": false,
+    "members_can_create_events": true
   }
   ```
 * **Response (200 OK)**: Updated classroom object (`403` if caller is `admin` or `member`).
@@ -255,7 +265,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
 
 ### List Members
 * **Path**: `GET /api/classrooms/:classroom_id/members`
-* **Response (200 OK)**: Array of `{ id, user_id, username, display_name, avatar_url, role, created_at }`. `username` is the login handle used by "Add member"; `display_name` is the name the roster shows.
+* **Response (200 OK)**: Array of `{ id, user_id, username, display_name, avatar_url, role, last_seen_at, created_at }`. `username` is the login handle used by "Add member"; `display_name` is the name the roster shows. `last_seen_at` drives the online dot; clients treat the last 90 seconds as online.
 
 ### Add Member by Username (Owner / Admin)
 * **Path**: `POST /api/classrooms/:classroom_id/members`
@@ -298,8 +308,14 @@ Chat is tied to one classroom and is available to all of its members. Every requ
 | `PATCH` | `/api/classrooms/:id/chat` | owner/admin | `{ "enabled": false }` to disable or enable chat |
 | `GET` | `/api/classrooms/:id/chat/mutes` | member | `{ muted_user_ids }` for this user |
 | `PATCH` | `/api/classrooms/:id/chat/mutes/:user_id` | member | `{ "muted": true }` — reversible per-sender mute |
+| `PUT` | `/api/classrooms/:id/chat/messages/:message_id/reaction` | member | `{ "reaction": "like" }` — set/replace my reaction |
+| `DELETE` | `/api/classrooms/:id/chat/messages/:message_id/reaction` | member | Remove my reaction |
 
-`GET .../messages` returns `{ messages, chat_enabled, has_more, next_after, next_before }`. Each message includes `sender_username`, `sender_display_name` and `sender_avatar_url`; render `sender_display_name` (the server already falls back to the handle). `after` and `before` are opaque message IDs; only one may be sent at a time.
+`GET .../messages` returns `{ messages, chat_enabled, has_more, next_after, next_before }`. Each message includes `sender_username`, `sender_display_name`, `sender_avatar_url`, `reactions` and `read_by`; render `sender_display_name` (the server already falls back to the handle). `after` and `before` are opaque message IDs; only one may be sent at a time.
+
+**Reactions** use exactly six codes: `like`, `heart`, `laugh`, `wow`, `sad`, `party`. One row per user/message: repeating the same code removes it, a different code replaces it. A reaction response is `{ message_id, reactions }`, where each summary is `{ reaction, count, me, users: [{ user_id, display_name, avatar_url }] }` (`users` is capped at 12; `count` is exact). Invalid codes return `400 INVALID_REACTION`; messages from another classroom return `404 MESSAGE_NOT_FOUND`; disabled chat returns `403 CHAT_DISABLED`.
+
+**Read receipts** are attached only to the caller's own messages (`read_by: [{ user_id, display_name, avatar_url, read_at }]`). The sender sees who has read the message; nobody else can enumerate readers. Group receipts are derived from `chat_read_state.last_read_at >= message.created_at` and are bounded by current membership.
 
 ---
 
@@ -315,8 +331,10 @@ Private one-to-one messages between people who share at least one group. Sending
 | `POST` | `/api/dm/:user_id/messages` | shared classroom | Send `{ "body": "..." }` (1–2000 chars) |
 | `POST` | `/api/dm/:user_id/read` | shared classroom or existing history | Mark read (`{ "last_read_at": "..." }` optional) |
 | `PATCH` | `/api/dm/:user_id/preferences` | shared classroom or existing history | `{ "muted"?: boolean, "blocked"?: boolean }` — independent flags; blocking stops sending both ways |
+| `PUT` | `/api/dm/:user_id/messages/:message_id/reaction` | shared classroom or existing history | `{ "reaction": "heart" }` |
+| `DELETE` | `/api/dm/:user_id/messages/:message_id/reaction` | shared classroom or existing history | Remove my reaction |
 
-`GET .../messages` returns `{ peer, messages, has_more, next_after, next_before }`. `peer` and conversation rows include `username` (login handle) plus `display_name` (visible name), and messages include `sender_display_name`. `peer` also includes `muted`, `blocked` and `blocked_by_peer`. `after` and `before` are opaque message IDs; only one may be sent at a time. Attempts to message yourself return `400 SELF_MESSAGE`, strangers return `403 DM_FORBIDDEN`, blocked conversations return `403 DM_BLOCKED`, and unknown users return `404 PEER_NOT_FOUND`. Direct messages use the same per-user chat rate limit as the classroom chat.
+`GET .../messages` returns `{ peer, messages, has_more, next_after, next_before }`. `peer` and conversation rows include `username` (login handle) plus `display_name` (visible name) and `last_seen_at`, and messages include `sender_display_name`, `reactions` and `read_by` (a single peer receipt on the caller's own messages). `peer` also includes `muted`, `blocked` and `blocked_by_peer`. `after` and `before` are opaque message IDs; only one may be sent at a time. Attempts to message yourself return `400 SELF_MESSAGE`, strangers return `403 DM_FORBIDDEN`, blocked conversations return `403 DM_BLOCKED`, and unknown users return `404 PEER_NOT_FOUND`. Direct messages use the same per-user chat rate limit as the classroom chat.
 
 ---
 
@@ -329,7 +347,7 @@ Private one-to-one messages between people who share at least one group. Sending
   * `to`: ISO-8601 UTC timestamp — returns events overlapping `[..., to]` (`starts_at <= to`).
 * **Response (200 OK)**: Array of event objects in UTC ISO-8601 format. Events expose `creator_username` (handle) and `creator_display_name` (name to show).
 
-### Create Event (Owner / Admin Only)
+### Create Event (Owner / Admin, or Member when allowed)
 * **Path**: `POST /api/classrooms/:classroom_id/events`
 * **Request Payload**:
   ```json
@@ -341,7 +359,7 @@ Private one-to-one messages between people who share at least one group. Sending
     "color": "blue"
   }
   ```
-* **Response (201 Created)**: Created event object with `creator_username` and `creator_display_name` (`400` if `ends_at <= starts_at` or title `< 2` chars).
+* **Response (201 Created)**: Created event object with `creator_username` and `creator_display_name` (`400` if `ends_at <= starts_at` or title `< 2` chars). Members may create events only when the owner sets `members_can_create_events: true`; editing and deleting events always stay owner/admin-only.
 * **Color**: optional `color` is one of `zinc`, `blue`, `emerald`, `amber`, `rose`, `violet`; omitted or `null` means `zinc`. Invalid values return `400 INVALID_EVENT_COLOR`. The same field is accepted by `PATCH` and returned by every event endpoint.
 
 ### Get Event Details
@@ -355,10 +373,28 @@ Private one-to-one messages between people who share at least one group. Sending
 
 ---
 
-## 7. Health & Error Format
+## 7. Push Notification Endpoints
+
+Web Push is optional and self-contained: the server stores browser subscriptions in SQLite, signs requests with VAPID, and sends `POST`s only to known push services. It needs HTTPS (or `localhost`) and the service worker at `/sw.js`.
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/push/public-key` | authenticated | `{ public_key }` VAPID application server key |
+| `POST` | `/api/push/subscribe` | authenticated | `{ endpoint, keys: { p256dh, auth } }` — upsert this browser |
+| `DELETE` | `/api/push/subscribe` | authenticated | `{ endpoint }` — remove this browser |
+| `POST` | `/api/push/test` | authenticated | Send a test notification to my subscriptions (3/min) |
+
+* `endpoint` must be `https` on a known push host (`fcm.googleapis.com`, `*.push.apple.com`, `*.notify.windows.com`, `*.push.services.mozilla.com`). Anything else returns `400 INVALID_SUBSCRIPTION`; this is an SSRF guard, not a formatting preference.
+* A user may keep up to 20 devices; older subscriptions are pruned. `404`/`410` responses from the push service remove dead subscriptions automatically.
+* VAPID keys come from `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`. If absent, the server generates them once and stores them in `app_settings`; keep the database or set the env vars to survive a reset.
+* Notifications are sent for new group messages (excluding the sender and per-sender mutes) and direct messages (excluding muted/blocked peers). They include a title, body, tag and a `#/classroom/<id>/calendar` URL. The service worker displays them with sound (`silent: false`) and posts the payload to any open tab, which shows the floating notification window.
+
+---
+
+## 8. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 7 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 8 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE` (Nginx additionally caps request bodies at `1M`):
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }
