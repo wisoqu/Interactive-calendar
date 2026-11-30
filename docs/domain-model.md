@@ -95,9 +95,9 @@ A scheduled event occurring within a specific group.
 * `updated_at`: UTC ISO-8601 timestamp of last edit.
 
 ### UserSession (`sessions`)
-Represents a server-side authentication session transmitted via an `HttpOnly; SameSite=Lax` cookie.
+Represents a server-side authentication session transmitted via an `HttpOnly; SameSite=Strict` cookie.
 * `id`: unique database key (`sid_...`).
-* `session_id`: cryptographically random token (`sess_...`) stored in the `session_id` cookie.
+* `session_id`: `sha256$…` digest of the cryptographically random `sess_...` token kept in the `session_id` cookie. The raw token is never stored in SQLite.
 * `user_id`: references `users(id) ON DELETE CASCADE`.
 * `created_at`: UTC ISO-8601 login timestamp.
 * `expires_at`: UTC ISO-8601 expiration timestamp (7 days).

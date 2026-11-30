@@ -6,6 +6,7 @@ import type Database from "better-sqlite3";
 import {
   hashPassword,
   hashResetCode,
+  hashSessionToken,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
   verifyPassword,
@@ -22,6 +23,7 @@ import {
 import {
   bodyFieldKey,
   createAuthenticateUser,
+  createLoginFailureGate,
   createRateLimiter,
   extractSessionCookie,
   getCookieOptions,
@@ -38,6 +40,13 @@ const MIN_DISPLAY_NAME_LENGTH = 3;
 const MAX_DISPLAY_NAME_LENGTH = 50;
 const MAX_RESET_ATTEMPTS = 5;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+
+// A valid but intentionally unusable PBKDF2 record. Unknown logins still pay
+// the same KDF cost as existing accounts, so response time cannot be used to
+// enumerate usernames. The plaintext is random and is not stored anywhere.
+const DUMMY_PASSWORD_HASH =
+  "pbkdf2_sha256$100000$73ff59a989f24ae0ebbddf508a06e3a5$" +
+  "174f30aa96efc9b6236ccf32cbbe26174b4ea71f480a4e5817cd8f6d25a66584b9dfdbcede44cbe8484d038ea4105cfd893f83614da627afdc10b9488ea0c95f";
 
 interface AuthRouterDeps {
   db: Database.Database;
@@ -88,11 +97,37 @@ export function createAuthRouter({
   const router = express.Router();
   const authenticateUser = createAuthenticateUser(db);
 
+  /** Avatars are visible to the owner and to people in a shared classroom. */
+  const canViewAvatar = (viewerId: string, targetId: string): boolean => {
+    if (viewerId === targetId) return true;
+    const shared = db
+      .prepare(
+        `SELECT 1 AS found
+         FROM members target
+         JOIN classrooms c ON c.id = target.classroom_id
+         WHERE target.user_id = ?
+           AND (
+             c.owner_id = ?
+             OR EXISTS (
+               SELECT 1 FROM members viewer
+               WHERE viewer.classroom_id = c.id AND viewer.user_id = ?
+             )
+           )
+         LIMIT 1`
+      )
+      .get(targetId, viewerId, viewerId) as { found: number } | undefined;
+    return Boolean(shared);
+  };
+
   const loginLimiter = createRateLimiter(
     rateLimits.login,
     enableRateLimit,
     bodyFieldKey("username")
   );
+  // The username-scoped limit above is bypassable with credential stuffing;
+  // these per-IP layers count all attempts and failed credentials respectively.
+  const loginIpLimiter = createRateLimiter(rateLimits.loginIp, enableRateLimit);
+  const loginFailureGate = createLoginFailureGate(rateLimits.loginFailure, enableRateLimit);
   const registerLimiter = createRateLimiter(rateLimits.register, enableRateLimit);
   // Per-account limit (5 requests / 15 min) plus a broader per-IP anti-abuse cap so
   // one host cannot mass-mail reset codes for hundreds of accounts.
@@ -243,53 +278,67 @@ export function createAuthRouter({
     }
   });
 
-  router.post("/login", loginLimiter, async (req, res, next) => {
-    try {
-      if (!rejectUnknownFields(req, res, ["username", "password"])) return;
-      const { username, password } = req.body || {};
-      const cleanUsername = typeof username === "string" ? username.trim() : "";
+  router.post(
+    "/login",
+    loginIpLimiter,
+    loginLimiter,
+    loginFailureGate.middleware,
+    async (req, res, next) => {
+      try {
+        if (!rejectUnknownFields(req, res, ["username", "password"])) return;
+        const { username, password } = req.body || {};
+        const cleanUsername = typeof username === "string" ? username.trim() : "";
 
-      if (
-        !cleanUsername ||
-        typeof password !== "string" ||
-        password.length === 0 ||
-        password.length > MAX_PASSWORD_LENGTH
-      ) {
-        res.status(401).json({
-          code: "INVALID_CREDENTIALS",
-          detail: "Неверное имя пользователя или пароль.",
-        });
-        return;
+        if (
+          !cleanUsername ||
+          typeof password !== "string" ||
+          password.length === 0 ||
+          password.length > MAX_PASSWORD_LENGTH
+        ) {
+          res.status(401).json({
+            code: "INVALID_CREDENTIALS",
+            detail: "Неверное имя пользователя или пароль.",
+          });
+          return;
+        }
+
+        const user = db
+          .prepare("SELECT * FROM users WHERE LOWER(username) = LOWER(?)")
+          .get(cleanUsername) as UserRecord | undefined;
+
+        // Verify against a dummy hash for unknown usernames to equalize timing.
+        const passwordMatches = await verifyPassword(
+          password,
+          user?.password_hash || DUMMY_PASSWORD_HASH
+        );
+        if (!user || !passwordMatches) {
+          loginFailureGate.recordFailure(req);
+          res.status(401).json({
+            code: "INVALID_CREDENTIALS",
+            detail: "Неверное имя пользователя или пароль.",
+          });
+          return;
+        }
+
+        const id = "sid_" + crypto.randomBytes(8).toString("hex");
+        const sessionId = "sess_" + crypto.randomBytes(32).toString("hex");
+        const nowIso = new Date().toISOString();
+        const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+
+        // Keep only a one-way digest at rest; the raw token exists solely in
+        // the HttpOnly cookie. A read-only database leak cannot be replayed.
+        db.prepare(
+          "INSERT INTO sessions (id, session_id, user_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)"
+        ).run(id, hashSessionToken(sessionId), user.id, nowIso, expiresAt);
+
+        res.cookie(SESSION_COOKIE_NAME, sessionId, getCookieOptions(req, true));
+
+        res.json(formatUser(user));
+      } catch (err) {
+        next(err);
       }
-
-      const user = db
-        .prepare("SELECT * FROM users WHERE LOWER(username) = LOWER(?)")
-        .get(cleanUsername) as UserRecord | undefined;
-
-      if (!user || !(await verifyPassword(password, user.password_hash))) {
-        res.status(401).json({
-          code: "INVALID_CREDENTIALS",
-          detail: "Неверное имя пользователя или пароль.",
-        });
-        return;
-      }
-
-      const id = "sid_" + crypto.randomBytes(8).toString("hex");
-      const sessionId = "sess_" + crypto.randomBytes(32).toString("hex");
-      const nowIso = new Date().toISOString();
-      const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
-
-      db.prepare(
-        "INSERT INTO sessions (id, session_id, user_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)"
-      ).run(id, sessionId, user.id, nowIso, expiresAt);
-
-      res.cookie(SESSION_COOKIE_NAME, sessionId, getCookieOptions(req, true));
-
-      res.json(formatUser(user));
-    } catch (err) {
-      next(err);
     }
-  });
+  );
 
   router.get("/me", authenticateUser, (rawReq, res) => {
     const req = rawReq as AppRequest;
@@ -404,6 +453,14 @@ export function createAuthRouter({
   router.get("/avatar/:user_id", authenticateUser, (rawReq, res) => {
     const req = rawReq as AppRequest;
     const userId = String(req.params.user_id || "");
+
+    // Do not turn avatars into an authenticated-user directory: hide both the
+    // image and the account's existence unless there is a shared classroom.
+    if (!canViewAvatar(req.user!.id, userId)) {
+      res.status(404).json({ code: "AVATAR_NOT_FOUND", detail: "Аватар не найден." });
+      return;
+    }
+
     const user = db
       .prepare("SELECT id, avatar_version FROM users WHERE id = ?")
       .get(userId) as { id: string; avatar_version: number } | undefined;
@@ -632,8 +689,8 @@ export function createAuthRouter({
     const sessionId = extractSessionCookie(req);
     if (sessionId) {
       db.prepare(
-        "UPDATE sessions SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL"
-      ).run(new Date().toISOString(), sessionId);
+        "UPDATE sessions SET revoked_at = ? WHERE session_id IN (?, ?) AND revoked_at IS NULL"
+      ).run(new Date().toISOString(), hashSessionToken(sessionId), sessionId);
     }
     res.clearCookie(SESSION_COOKIE_NAME, getCookieOptions(req, false));
     res.json({ success: true, message: "Выход выполнен успешно." });

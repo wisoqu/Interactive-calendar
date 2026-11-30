@@ -7,8 +7,9 @@ import { getSchemaVersion } from "./server/migrations.ts";
 import { hashPassword, verifyPassword } from "./server/crypto.ts";
 import {
   cookieParserMiddleware,
-  csrfOriginCheckMiddleware,
   DEFAULT_RATE_LIMITS,
+  isSensitiveStaticPath,
+  originPolicyMiddleware,
   securityHeadersMiddleware,
 } from "./server/middleware.ts";
 import { createAuthRouter } from "./server/routes/auth.ts";
@@ -45,14 +46,15 @@ const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
  * Resolves Express "trust proxy" from TRUST_PROXY.
- * - "1" (default, backwards compatible) trusts one reverse proxy hop (Nginx).
- * - "0"/"false" disables proxy trust so a directly exposed port cannot be
- *   influenced by spoofed X-Forwarded-* headers (rate-limit / cookie abuse).
+ * - Missing/"0"/"false" (default) disables proxy trust, so a directly exposed
+ *   port cannot be influenced by spoofed X-Forwarded-* headers (rate-limit or
+ *   cookie abuse).
+ * - "1"/"true" trusts one reverse proxy hop (Nginx; set by install.sh).
  */
 function resolveTrustProxy(): number | boolean | string {
   const raw = process.env.TRUST_PROXY?.trim();
   if (!raw) {
-    return 1;
+    return false;
   }
   if (/^(false|0|no|off)$/i.test(raw)) {
     return false;
@@ -94,9 +96,10 @@ export async function createServerApp(options: ServerOptions = {}) {
   app.set("trust proxy", resolveTrustProxy());
 
   app.use(securityHeadersMiddleware);
-  app.use(express.json({ limit: "256kb" }));
+  // Reject cross-origin API traffic before spending CPU on JSON parsing.
+  app.use(originPolicyMiddleware);
+  app.use(express.json({ limit: "256kb", strict: true }));
   app.use(cookieParserMiddleware);
-  app.use(csrfOriginCheckMiddleware);
 
   // Healthcheck Endpoints
   const handleHealth = (_req: Request, res: Response) => {
@@ -203,12 +206,39 @@ export async function createServerApp(options: ServerOptions = {}) {
     } else {
       const distPath = path.join(process.cwd(), "dist");
       const indexPath = path.join(distPath, "index.html");
-      app.use(express.static(distPath));
+
+      // Never serve the Node bundle, source maps or dotfiles from the static
+      // root, even through path traversal / percent-encoded variants.
+      app.use((req, res, next) => {
+        if (isSensitiveStaticPath(req.path)) {
+          res.setHeader("Cache-Control", "no-store");
+          res.status(404).type("text/plain").send("Not found");
+          return;
+        }
+        next();
+      });
+
+      app.use(
+        express.static(distPath, {
+          dotfiles: "deny",
+          index: ["index.html"],
+          setHeaders: (res, filePath) => {
+            if (path.basename(filePath) === "index.html") {
+              res.setHeader("Cache-Control", "no-cache");
+            } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+              res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+            } else {
+              res.setHeader("Cache-Control", "public, max-age=86400");
+            }
+          },
+        })
+      );
       app.get("*", (_req, res) => {
         if (!fs.existsSync(indexPath)) {
           res.status(503).send("Frontend build (dist/index.html) not found. Run `npm run build`.");
           return;
         }
+        res.setHeader("Cache-Control", "no-cache");
         res.sendFile(indexPath);
       });
     }
@@ -233,6 +263,12 @@ async function startServer() {
   const server = instance.app.listen(DEFAULT_PORT, LISTEN_HOST, () => {
     console.log(`Workspace server running on http://${LISTEN_HOST}:${DEFAULT_PORT}`);
   });
+  // Slowloris / oversized-header protection even when the app is published
+  // directly on IP:3000 without the Nginx profile.
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 60_000;
+  server.keepAliveTimeout = 5_000;
+  server.maxHeadersCount = 100;
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {

@@ -7,6 +7,7 @@ import type { Server } from "node:http";
 import Database from "better-sqlite3";
 import { createServerApp, hashPassword, verifyPassword } from "../server.ts";
 import { cleanupExpiredAuthRecords } from "../server/db.ts";
+import { isSensitiveStaticPath } from "../server/middleware.ts";
 import { hashResetCode, verifyResetCodeHash } from "../server/crypto.ts";
 import {
   eventOverlapsDay,
@@ -281,6 +282,7 @@ async function runAllTests() {
   // Ensure SMTP env vars do not leak from host during tests
   const savedEnv = {
     NODE_ENV: process.env.NODE_ENV,
+    TRUST_PROXY: process.env.TRUST_PROXY,
     SMTP_HOST: process.env.SMTP_HOST,
     SMTP_USER: process.env.SMTP_USER,
     SMTP_PASS: process.env.SMTP_PASS,
@@ -288,6 +290,8 @@ async function runAllTests() {
   delete process.env.SMTP_HOST;
   delete process.env.SMTP_USER;
   delete process.env.SMTP_PASS;
+  // The integration server simulates the official Nginx profile.
+  process.env.TRUST_PROXY = "1";
 
   const capturedOtps: Array<{ email: string; code: string }> = [];
   let srv = await startTestServer(dbPath, {
@@ -523,6 +527,11 @@ async function runAllTests() {
       assert.equal(h.res.headers.get("x-frame-options"), "SAMEORIGIN");
       assert.equal(h.res.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
       assert.equal(h.res.headers.get("x-powered-by"), null);
+      assert.equal(h.res.headers.get("cross-origin-opener-policy"), "same-origin");
+      assert.equal(h.res.headers.get("cross-origin-resource-policy"), "same-origin");
+      assert.equal(h.res.headers.get("x-permitted-cross-domain-policies"), "none");
+      assert.match(h.res.headers.get("content-security-policy") || "", /frame-ancestors 'self'/);
+      assert.equal(h.res.headers.get("cache-control"), "no-store, max-age=0");
 
       const hdb = await apiRequest(srv.baseUrl, "GET", "/api/health/db");
       assert.equal(hdb.status, 200);
@@ -531,6 +540,70 @@ async function runAllTests() {
       const cfg = await apiRequest(srv.baseUrl, "GET", "/api/auth/config");
       assert.equal(cfg.status, 200);
       assert.equal(typeof cfg.data.smtp_configured, "boolean");
+
+      // No CORS reflection: cross-origin reads and preflights are rejected.
+      const evilRead = await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
+        headers: { Origin: "https://evil-attacker.example" },
+      });
+      assert.equal(evilRead.status, 403);
+      assert.equal(evilRead.data.code, "CORS_REJECTED");
+      assert.equal(evilRead.res.headers.get("access-control-allow-origin"), null);
+
+      const caseBypass = await apiRequest(srv.baseUrl, "POST", "/API/auth/login", {
+        headers: { Origin: "https://evil-attacker.example" },
+        body: { username: "ownerteacher", password: "Password123!" },
+      });
+      assert.equal(caseBypass.status, 403);
+      assert.equal(caseBypass.data.code, "CORS_REJECTED");
+
+      const evilPreflight = await apiRequest(srv.baseUrl, "OPTIONS", "/api/auth/me", {
+        headers: {
+          Origin: "https://evil-attacker.example",
+          "Access-Control-Request-Method": "GET",
+        },
+      });
+      assert.equal(evilPreflight.status, 403);
+      assert.equal(evilPreflight.data.code, "CORS_REJECTED");
+      assert.equal(evilPreflight.res.headers.get("access-control-allow-origin"), null);
+
+      const sameOriginPreflight = await apiRequest(srv.baseUrl, "OPTIONS", "/api/auth/me", {
+        headers: { Origin: srv.baseUrl, "Access-Control-Request-Method": "GET" },
+      });
+      assert.equal(sameOriginPreflight.status, 204);
+      assert.equal(sameOriginPreflight.res.headers.get("access-control-allow-origin"), null);
+
+      // The production static guard must hide server code, maps and dotfiles.
+      for (const blockedPath of [
+        "/server.cjs",
+        "/SERVER.CJS",
+        "/server.cjs.map",
+        "/assets/../server.cjs",
+        "/..%2Fserver.cjs",
+        "/.env",
+        "/config.json",
+        "/package.json",
+        "/assets/index.js.map",
+      ]) {
+        assert.equal(isSensitiveStaticPath(blockedPath), true, blockedPath);
+      }
+      for (const publicPath of ["/", "/assets/index.js", "/favicon.svg", "/index.html"]) {
+        assert.equal(isSensitiveStaticPath(publicPath), false, publicPath);
+      }
+      const rootIndex = fs.readFileSync(
+        path.resolve(import.meta.dirname, "..", "index.html"),
+        "utf8"
+      );
+      assert.equal(/\son[a-z]+\s*=/.test(rootIndex), false, "index.html must not use inline handlers");
+      assert.equal(rootIndex.includes('id="google-fonts"'), true);
+
+      const packageJson = JSON.parse(
+        fs.readFileSync(path.resolve(import.meta.dirname, "..", "package.json"), "utf8")
+      ) as { scripts: Record<string, string> };
+      assert.equal(
+        packageJson.scripts.build.includes("--sourcemap"),
+        false,
+        "production server bundle must not ship a source map"
+      );
     });
 
     await runStep("Unknown /api/* path returns JSON 404 (not HTML)", async () => {
@@ -602,7 +675,7 @@ async function runAllTests() {
     });
 
     await runStep(
-      "Login sets HttpOnly SameSite=Lax cookie, never leaks session_token, rejects X-Session-Token",
+      "Login sets HttpOnly SameSite=Strict cookie, never leaks session_token, rejects X-Session-Token",
       async () => {
         const loginHttp = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
           jar: ownerJar,
@@ -614,12 +687,38 @@ async function runAllTests() {
 
         const setCookie = ownerJar.lastSetCookieHeaders.join("; ");
         assert.ok(setCookie.includes("HttpOnly"));
-        assert.ok(setCookie.includes("SameSite=Lax"));
+        assert.ok(setCookie.includes("SameSite=Strict"));
         assert.equal(setCookie.includes("SameSite=None"), false);
         assert.equal(setCookie.includes("Secure"), false);
 
         const sessionCookieVal = ownerJar.get("session_id");
         assert.ok(sessionCookieVal && sessionCookieVal.startsWith("sess_"));
+
+        // The raw cookie token must never be stored in SQLite.
+        const storedSession = srv.db
+          .prepare("SELECT session_id FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 1")
+          .get(ownerId) as { session_id: string } | undefined;
+        assert.ok(storedSession);
+        assert.notEqual(storedSession.session_id, sessionCookieVal);
+        assert.ok(storedSession.session_id.startsWith("sha256$"));
+
+        // Sessions created before token hashing are upgraded on first use.
+        const legacyToken = "sess_legacy_session_token_for_upgrade_test";
+        const future = new Date(Date.now() + 60_000).toISOString();
+        srv.db
+          .prepare(
+            "INSERT INTO sessions (id, session_id, user_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)"
+          )
+          .run("sid_legacy_upgrade", legacyToken, ownerId, new Date().toISOString(), future);
+        const legacyMe = await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
+          headers: { Cookie: `session_id=${legacyToken}` },
+        });
+        assert.equal(legacyMe.status, 200);
+        const upgraded = srv.db
+          .prepare("SELECT session_id FROM sessions WHERE id = ?")
+          .get("sid_legacy_upgrade") as { session_id: string };
+        assert.notEqual(upgraded.session_id, legacyToken);
+        assert.ok(upgraded.session_id.startsWith("sha256$"));
 
         // Verify X-Session-Token header is NOT accepted without cookie
         const headerOnly = await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
@@ -627,7 +726,7 @@ async function runAllTests() {
         });
         assert.equal(headerOnly.status, 401);
 
-        // Verify HTTPS behind proxy adds Secure flag while preserving SameSite=Lax
+        // Verify HTTPS behind proxy adds Secure while preserving SameSite=Strict
         const httpsJar = new CookieJar();
         const loginHttps = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
           jar: httpsJar,
@@ -637,7 +736,7 @@ async function runAllTests() {
         assert.equal(loginHttps.status, 200);
         const httpsCookie = httpsJar.lastSetCookieHeaders.join("; ");
         assert.ok(httpsCookie.includes("HttpOnly"));
-        assert.ok(httpsCookie.includes("SameSite=Lax"));
+        assert.ok(httpsCookie.includes("SameSite=Strict"));
         assert.ok(httpsCookie.includes("Secure"));
 
         // Normal logins for other accounts
@@ -671,14 +770,14 @@ async function runAllTests() {
       }
     );
 
-    await runStep("CSRF Origin/Referer validation blocks cross-origin mutations", async () => {
+    await runStep("Same-origin policy blocks cross-origin reads, preflights and mutations", async () => {
       const evilRes = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
         jar: ownerJar,
         headers: { Origin: "https://evil-attacker.example" },
         body: { name: "Hijacked Class" },
       });
       assert.equal(evilRes.status, 403);
-      assert.equal(evilRes.data.code, "CSRF_REJECTED");
+      assert.equal(evilRes.data.code, "CORS_REJECTED");
 
       const evilReferer = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
         jar: ownerJar,
@@ -1357,6 +1456,49 @@ async function runAllTests() {
       } finally {
         await rlSrv.close();
       }
+
+      // Credential stuffing with a fresh username on every attempt must also be
+      // stopped: failures are budgeted per IP, independently of the username.
+      const failDbPath = path.join(tmpDir, "failed_login_ip_test.sqlite");
+      const failSrv = await startTestServer(failDbPath, { enableRateLimit: true });
+      try {
+        await apiRequest(failSrv.baseUrl, "POST", "/api/auth/register", {
+          body: { username: "rate_victim", password: "CorrectPassword123!" },
+        });
+
+        let failure429 = false;
+        let failureRetryAfter: string | null = null;
+        for (let i = 0; i < 45; i++) {
+          const r = await apiRequest(failSrv.baseUrl, "POST", "/api/auth/login", {
+            body: { username: `credential_${i}`, password: "wrongpassword" },
+          });
+          if (r.status === 429) {
+            assert.equal(r.data.code, "RATE_LIMITED");
+            failureRetryAfter = r.res.headers.get("retry-after");
+            failure429 = true;
+            break;
+          }
+          assert.equal(r.status, 401);
+        }
+        assert.equal(
+          failure429,
+          true,
+          "Expected 429 after the per-IP failed-credential budget was exhausted"
+        );
+        assert.ok(
+          failureRetryAfter && Number(failureRetryAfter) > 0,
+          "Expected positive Retry-After on the failure lockout"
+        );
+
+        // The lockout applies to every login from this IP, including a correct
+        // password, which is what makes distributed username spraying stop.
+        const correctWhileLocked = await apiRequest(failSrv.baseUrl, "POST", "/api/auth/login", {
+          body: { username: "rate_victim", password: "CorrectPassword123!" },
+        });
+        assert.equal(correctWhileLocked.status, 429);
+      } finally {
+        await failSrv.close();
+      }
     });
 
     console.log("\n9. Proxy Trust, HSTS, Payload Limits, Schema & NAT-friendly Rate Limits");
@@ -1390,6 +1532,19 @@ async function runAllTests() {
         );
         const httpHealth = await apiRequest(proxySrv.baseUrl, "GET", "/api/health");
         assert.equal(httpHealth.res.headers.get("strict-transport-security"), null);
+
+        // The same-origin check compares scheme + full Host, so an HTTPS
+        // Origin is accepted only when the trusted proxy says the request is HTTPS.
+        const httpsOrigin = proxySrv.baseUrl.replace("http:", "https:");
+        const securePreflight = await apiRequest(proxySrv.baseUrl, "OPTIONS", "/api/auth/me", {
+          headers: { Origin: httpsOrigin, "X-Forwarded-Proto": "https" },
+        });
+        assert.equal(securePreflight.status, 204);
+        const schemeMismatch = await apiRequest(proxySrv.baseUrl, "OPTIONS", "/api/auth/me", {
+          headers: { Origin: httpsOrigin },
+        });
+        assert.equal(schemeMismatch.status, 403);
+        assert.equal(schemeMismatch.data.code, "CORS_REJECTED");
       } finally {
         await proxySrv.close();
       }
@@ -1648,6 +1803,13 @@ async function runAllTests() {
       const anonymousAvatar = await fetch(`${srv.baseUrl}${avatar.data.avatar_url}`);
       assert.equal(anonymousAvatar.status, 401);
 
+      // Authenticated is not enough: a user outside the profile owner's groups
+      // must not be able to use the avatar endpoint as an account directory.
+      const strangerAvatar = await fetch(`${srv.baseUrl}${avatar.data.avatar_url}`, {
+        headers: { Cookie: ownerJar.header() },
+      });
+      assert.equal(strangerAvatar.status, 404);
+
       const shortDisplayName = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
         jar: profileJar,
         body: { display_name: "ab" },
@@ -1738,6 +1900,17 @@ async function runAllTests() {
       );
       assert.equal(displayMembers.data[0].username, "profile_renamed");
       assert.equal(displayMembers.data[0].display_name, "Profile Person");
+
+      // A member of a shared classroom may view the avatar.
+      const joinDisplayClass = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+        jar: ownerJar,
+        body: { invite_code: displayClass.data.invite_code },
+      });
+      assert.equal(joinDisplayClass.status, 200);
+      const sharedAvatar = await fetch(`${srv.baseUrl}${avatar.data.avatar_url}`, {
+        headers: { Cookie: ownerJar.header() },
+      });
+      assert.equal(sharedAvatar.status, 200);
 
       const start = new Date(Date.now() + 60 * 60 * 1000).toISOString();
       const end = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
@@ -2676,6 +2849,8 @@ async function runAllTests() {
     await srv.close().catch(() => {});
     if (savedEnv.NODE_ENV !== undefined) process.env.NODE_ENV = savedEnv.NODE_ENV;
     else delete process.env.NODE_ENV;
+    if (savedEnv.TRUST_PROXY !== undefined) process.env.TRUST_PROXY = savedEnv.TRUST_PROXY;
+    else delete process.env.TRUST_PROXY;
     if (savedEnv.SMTP_HOST !== undefined) process.env.SMTP_HOST = savedEnv.SMTP_HOST;
     if (savedEnv.SMTP_USER !== undefined) process.env.SMTP_USER = savedEnv.SMTP_USER;
     if (savedEnv.SMTP_PASS !== undefined) process.env.SMTP_PASS = savedEnv.SMTP_PASS;

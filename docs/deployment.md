@@ -13,7 +13,7 @@ NODE_ENV=development
 PORT=3000
 BIND_HOST=0.0.0.0
 LISTEN_HOST=0.0.0.0
-TRUST_PROXY=1
+TRUST_PROXY=0
 SQLITE_DB_PATH=./data/calendar_db.sqlite
 ```
 
@@ -49,13 +49,15 @@ SMTP_SECURE=false
 | `PORT` | `3000` | Port the Node process listens on and Docker publishes |
 | `BIND_HOST` | `0.0.0.0` | Host interface for the Docker port mapping (Compose interpolation only) |
 | `LISTEN_HOST` | `0.0.0.0` | Interface inside the Node process. Keep `0.0.0.0` in Docker |
-| `TRUST_PROXY` | `1` | Trust `X-Forwarded-*` from one proxy hop. Use `0` for direct `IP:3000` |
+| `TRUST_PROXY` | `0` | `1` trusts `X-Forwarded-*` from one proxy hop (Nginx). Keep `0` for direct `IP:3000` |
 | `SQLITE_DB_PATH` | `./data/calendar_db.sqlite` | Absolute path recommended in Docker (`/app/data/...`) |
 | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` | empty | Enable password-reset emails; all three are required |
 | `SMTP_PORT` | `587` | `465` implies `SMTP_SECURE=true` |
 | `SMTP_FROM` | localized brand | Sender address/name; placeholders with `@example.com` are replaced automatically |
 | `SMTP_SECURE` | `false` | Implicit TLS (SMTPS) |
 | `RATE_LIMIT_LOGIN_MAX` | `20` | Login attempts per `IP + username` per 15 min |
+| `RATE_LIMIT_LOGIN_IP_MAX` | `60` | All login attempts per IP per 15 min |
+| `RATE_LIMIT_LOGIN_FAIL_MAX` | `40` | Failed credentials per IP per 15 min (locks the IP until the window frees) |
 | `RATE_LIMIT_REGISTER_MAX` | `50` | Registrations per IP per hour |
 | `RATE_LIMIT_RESET_REQUEST_MAX` | `5` | Reset requests per email per 15 min (plus 100/IP/15 min) |
 | `RATE_LIMIT_RESET_CONFIRM_MAX` | `15` | Reset confirmations per email per 15 min |
@@ -202,7 +204,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 37 integration/unit checks
+npm test              # 37 integration/unit checks, включая CORS/same-origin и brute-force бюджеты
 npm run test:install  # 89 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```

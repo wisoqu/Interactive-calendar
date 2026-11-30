@@ -16,12 +16,12 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
 │  LanguagePicker (7 languages, RTL) · ChatPanel · ClockPicker│
 │  URL Hash Routing (#/home, #/classroom/:id/:tab)            │
 └──────────────────────────────┬──────────────────────────────┘
-                               │ JSON over HTTP(S) + HttpOnly SameSite=Lax Cookie
+                               │ JSON over HTTP(S) + HttpOnly SameSite=Strict Cookie
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │           Node.js 22+ + Express (server.ts + server/)       │
-│  • Security Headers incl. HSTS (HTTPS) + CSRF Origin Check  │
-│  • Account/user-scoped Sliding-Window Rate Limits           │
+│  • Security Headers incl. HSTS + same-origin API policy     │
+│  • Account/IP Sliding-Window Limits + Failed-Login Lockout  │
 │  • HttpOnly Cookie Sessions + Hourly Expired-Record Cleanup │
 │  • Async PBKDF2-SHA256 Password Hashing (server/crypto.ts)  │
 │  • Classroom-Scoped RBAC (Owner / Admin / Member)           │
@@ -65,25 +65,26 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `server/validation.ts`: explicit request-field allowlists; unknown fields return `400 UNKNOWN_FIELD`.
    * `server/registration.ts`: `open` / `invite` / `closed` registration policy; unknown mode or missing invite code fails closed.
    * `server/avatar.ts`: PNG/JPEG magic-byte and dimension validation for uploaded avatars.
-   * `server/middleware.ts`: Security headers (HSTS on HTTPS), proxy-aware secure-cookie detection, CSRF Origin/Referer verification, sliding-window IP/counter-key rate limiters, cookie session management, and `createAuthenticateUser` / `createLoadClassroomMember` / `requireClassroomRole` guards.
+   * `server/middleware.ts`: Security headers (HSTS on HTTPS, production CSP, COOP/CORP), same-origin `Origin`/`Referer` policy for all API routes, proxy-aware secure-cookie detection, sliding-window IP/counter-key rate limiters, per-IP failed-login gate, cookie session management, production static-path guard (`server.cjs` / `*.map` / dotfiles), and `createAuthenticateUser` / `createLoadClassroomMember` / `requireClassroomRole` guards.
    * `server/mailer.ts`: Nodemailer SMTP wrapper with explicit socket timeouts, connection cleanup, and localized RU/EN email templates.
-   * `server/routes/auth.ts`, `server/routes/classrooms.ts` & `server/routes/directMessages.ts`: REST route handlers with strict payload validation, partial `PATCH` updates, SQL-sorted and date-range-filtered event listing, classroom chat, direct-message threads, read cursors, per-sender mutes, and reversible `muted`/`blocked` preferences. All responses use structured error codes.
+   * `server/routes/auth.ts`, `server/routes/classrooms.ts` & `server/routes/directMessages.ts`: REST route handlers with strict payload validation, partial `PATCH` updates, SQL-sorted and date-range-filtered event listing, classroom chat, direct-message threads, read cursors, per-sender mutes, and reversible `muted`/`blocked` preferences. Session tokens are stored as SHA-256 digests and legacy plaintext rows upgrade on use. All responses use structured error codes.
 
 3. **Persistence Layer (`better-sqlite3`)**
    * Runs inside the Node.js process with `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout = 5000`, `PRAGMA foreign_keys = ON`, and indexed foreign keys, eliminating network round-trips and external DBMS overhead.
 
 ## 3. Request Security Pipeline
 
-1. `securityHeadersMiddleware` adds `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` (only over HTTPS).
-2. `express.json({ limit: "256kb" })` rejects oversized payloads with `413 PAYLOAD_TOO_LARGE`.
-3. `cookieParserMiddleware` parses the `session_id` cookie without external session middleware.
-4. `csrfOriginCheckMiddleware` rejects state-changing requests whose `Origin`/`Referer` host differs from `Host`.
-5. Route-level rate limiters run before validation/password hashing. Keys are scoped to username/email (login/reset) and to the authenticated user (invite-code joining) so a shared school NAT does not lock out a whole class.
+1. `securityHeadersMiddleware` adds `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, a focused production CSP (`script-src 'self'`, `frame-ancestors`, `base-uri`, `object-src`, `form-action`), `Cache-Control: no-store` for API responses, and `Strict-Transport-Security` (only over HTTPS).
+2. `originPolicyMiddleware` rejects cross-origin API reads and preflights with `403 CORS_REJECTED`, returns `204` for same-origin `OPTIONS`, and validates `Referer` on state-changing requests that omit `Origin`. No `Access-Control-Allow-*` header is ever emitted. It runs before JSON parsing so rejected cross-origin bodies cost no CPU.
+3. `express.json({ limit: "256kb", strict: true })` rejects oversized payloads with `413 PAYLOAD_TOO_LARGE`; the generated Nginx config caps bodies at `1M`.
+4. `cookieParserMiddleware` parses the `session_id` cookie without external session middleware.
+5. Route-level rate limiters run before validation/password hashing. Keys are scoped to username/email (login/reset) and to the authenticated user (invite-code joining) so a shared school NAT does not lock out a whole class; additional per-IP all-attempt and failed-credential login gates stop username spraying. Login uses a dummy PBKDF2 hash for unknown accounts to avoid timing enumeration.
 6. `createAuthenticateUser` resolves the server-side session and rejects revoked/expired sessions.
 7. `createLoadClassroomMember` loads the classroom, repairs the owner membership if necessary, and resolves the caller's role; `requireClassroomRole` enforces RBAC.
+8. In production, `express.static` is preceded by `isSensitiveStaticPath()` so `server.cjs`, source maps, dotfiles and traversal variants return `404`; the Node bundle is built without source maps.
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 37 integration/unit checks (crypto, calendar math, auth, CSRF, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v7, registration hardening/modes, avatars, account settings, group chat, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
+* `tests/verify.ts` – 37 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v7, registration hardening/modes, avatars, account settings, group chat, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
 * `tests/install-sim.sh` – 89 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.

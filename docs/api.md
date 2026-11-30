@@ -2,24 +2,27 @@
 
 > [Оглавление документации](README.md) · [README проекта](../README.md) · [Обновление сервера](UPDATING.md)
 
-All endpoints accept and return JSON (`application/json`). Every API route is mounted under `/api/...` (used by the React SPA client), with direct root aliases (`/auth/...`, `/classrooms/...`, `/health`) also available. Unknown `/api/*` paths return `404` JSON instead of SPA HTML.
+All endpoints accept and return JSON (`application/json`). Every API route is mounted under `/api/...` (used by the React SPA client), with direct root aliases (`/auth/...`, `/classrooms/...`, `/health`) also available. Unknown `/api/*` paths return `404` JSON instead of SPA HTML. The API is intentionally **same-origin only**: CORS is not enabled and `Access-Control-Allow-Origin` is never emitted.
 
 ### Localization
 
 The REST contract is language-neutral: errors carry a stable machine-readable `code` plus a human-readable `detail` (Russian). The SPA translates codes into its seven UI languages on the client. Email templates and `detail` strings intentionally support only Russian and English; `POST /api/auth/password-reset/request` accepts `lang: "ru" | "en"` and falls back to English for any other value. Do not build logic on `detail` — switch on `code`.
 
 ### Authentication & Security Model
-* **Sessions**: Strictly cookie-based using the `session_id` `HttpOnly` cookie (`SameSite=Lax`, 7-day `Max-Age`). The `Secure` flag is added when the request is HTTPS, either directly or via `X-Forwarded-Proto: https` **from a trusted proxy** (`TRUST_PROXY=1`, set by `install.sh` for the Nginx profile). Session tokens are **never** exposed in JSON responses and are **never** accepted from `X-Session-Token` headers.
+* **Sessions**: Strictly cookie-based using the `session_id` `HttpOnly` cookie (`SameSite=Strict`, 7-day `Max-Age`). The `Secure` flag is added when the request is HTTPS, either directly or via `X-Forwarded-Proto: https` **from a trusted proxy** (`TRUST_PROXY=1`, set by `install.sh` for the Nginx profile; the code default is `0`). Session tokens are **never** exposed in JSON responses and are **never** accepted from `X-Session-Token` headers. The SQLite `sessions.session_id` column stores only a `sha256$…` digest; the raw `sess_…` token exists only in the cookie, so a read-only database leak cannot be replayed. Legacy plaintext rows are upgraded on their next request. Logout, password change and password reset revoke server-side sessions.
 * **Transport hardening**: over HTTPS the server also sends `Strict-Transport-Security: max-age=15552000; includeSubDomains`. With `TRUST_PROXY=0` (direct `IP:3000` access) `X-Forwarded-*` headers are ignored entirely.
-* **CSRF Protection**: State-changing requests (`POST`, `PATCH`, `PUT`, `DELETE`) verify `Origin` / `Referer` against the request `Host` whenever those headers are present.
+* **Same-origin & CSRF**: every `/api/*`, `/auth/*`, `/classrooms/*`, `/dm/*` and `/health*` request that carries `Origin` must match the request scheme + `Host`; mismatches return `403 CORS_REJECTED`. Cross-origin preflights are rejected, same-origin `OPTIONS` returns `204` without any CORS allow headers. State-changing requests without `Origin` fall back to a same-origin `Referer` check (`403 CSRF_REJECTED`). The cookie is also `SameSite=Strict` as defense in depth.
 * **Rate Limiting**: Sliding-window limits return `429 Too Many Requests` with `code: "RATE_LIMITED"` and a `Retry-After` header. Keys are scoped so a shared school NAT does not lock out an entire class:
   * login — `IP + username`, 20 / 15 min;
+  * login from one IP — all attempts, 60 / 15 min;
+  * login from one IP — failed credentials only, 40 / 15 min (also blocks a later correct password until the window frees up);
   * registration — `IP`, 50 / hour;
   * password-reset request — `IP + email`, 5 / 15 min (plus a 100 / 15 min per-IP anti-abuse cap);
   * password-reset confirm — `IP + email`, 15 / 15 min;
   * invite-code join — `IP + authenticated user`, 25 / 15 min;
   * chat message — authenticated user, 30 / minute.
-  Values are tunable via `RATE_LIMIT_LOGIN_MAX`, `RATE_LIMIT_REGISTER_MAX`, `RATE_LIMIT_RESET_REQUEST_MAX`, `RATE_LIMIT_RESET_CONFIRM_MAX`, `RATE_LIMIT_JOIN_MAX`, `RATE_LIMIT_CHAT_MAX`.
+  Login always performs one PBKDF2 verification, using a dummy hash for unknown usernames, so response timing does not reveal whether an account exists. Values are tunable via `RATE_LIMIT_LOGIN_MAX`, `RATE_LIMIT_LOGIN_IP_MAX`, `RATE_LIMIT_LOGIN_FAIL_MAX`, `RATE_LIMIT_REGISTER_MAX`, `RATE_LIMIT_RESET_REQUEST_MAX`, `RATE_LIMIT_RESET_CONFIRM_MAX`, `RATE_LIMIT_JOIN_MAX`, `RATE_LIMIT_CHAT_MAX`. In-memory counters reset on restart.
+* **Caching & headers**: API responses are `Cache-Control: no-store`; production static files are served with hashed-asset caching, while `server.cjs`, `*.map` and dotfiles are never exposed.
 
 ---
 
@@ -70,7 +73,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "password": "SecurePassword123"
   }
   ```
-* **Response Headers**: Sets `session_id` (`HttpOnly; SameSite=Lax`, plus `Secure` on HTTPS).
+* **Response Headers**: Sets `session_id` (`HttpOnly; SameSite=Strict`, plus `Secure` on HTTPS).
 * **Response (200 OK)**:
   ```json
   {
@@ -354,12 +357,13 @@ Private one-to-one messages between people who share at least one group. Sending
 
 ## 7. Health & Error Format
 
-* `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }`
+* `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
 * `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 7 }` (used by Docker healthcheck and `install.sh`)
-* Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`:
+* Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE` (Nginx additionally caps request bodies at `1M`):
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }
   ```
+* Cross-origin API requests return `403 CORS_REJECTED`; cross-origin CSRF fallbacks return `403 CSRF_REJECTED`.
 * All `4xx` / `5xx` errors return structured JSON with a machine-readable `code` (translated by the SPA from RU/EN messages; other UI languages fall back to English) and a human-readable `detail`:
   ```json
   {
