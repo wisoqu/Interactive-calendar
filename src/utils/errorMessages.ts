@@ -158,6 +158,38 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     ru: "Время окончания события должно быть позже времени начала.",
     en: "Event end time must be after start time.",
   },
+  BOARD_ITEM_NOT_FOUND: {
+    ru: "Карточка хранилища не найдена. Возможно, её уже удалили.",
+    en: "The store card was not found. It may have already been deleted.",
+  },
+  BOARD_FULL: {
+    ru: "В хранилище уже 200 карточек. Удалите ненужные, чтобы добавить новые.",
+    en: "The store already has 200 cards. Delete some to add new ones.",
+  },
+  INVALID_BOARD_ITEM: {
+    ru: "Проверьте заголовок (2–140 символов) и описание (до 3000 символов).",
+    en: "Check the title (2–140 characters) and description (up to 3000 characters).",
+  },
+  INVALID_BOARD_KIND: {
+    ru: "Тип карточки должен быть note, date или event.",
+    en: "The card type must be note, date or event.",
+  },
+  INVALID_BOARD_DATE: {
+    ru: "Укажите существующую дату в формате ГГГГ-ММ-ДД.",
+    en: "Enter a valid date in YYYY-MM-DD format.",
+  },
+  INVALID_BOARD_COLOR: {
+    ru: "Выберите один из доступных цветов карточки.",
+    en: "Choose one of the available card colours.",
+  },
+  INVALID_BOARD_LAYER: {
+    ru: "Не удалось изменить слой карточки. Обновите хранилище и повторите попытку.",
+    en: "Could not change the card layer. Reload the store and try again.",
+  },
+  INVALID_BOARD_POSITION: {
+    ru: "Координаты карточки вышли за допустимые границы доски.",
+    en: "The card position is outside the allowed board bounds.",
+  },
   INVALID_DATE_RANGE: {
     ru: "Некорректный формат фильтра дат.",
     en: "Invalid date range filter format.",

@@ -136,6 +136,22 @@ A scheduled event occurring within a specific group.
 * `created_at`: UTC ISO-8601 timestamp of event creation.
 * `updated_at`: UTC ISO-8601 timestamp of last edit.
 
+### BoardItem (`class_board_items`)
+A card in the classroom's shared store. Cards are deliberately independent from calendar `events`: `kind = "event"` is a label for an important happening, not a foreign key, so a card never changes the schedule by itself.
+* `id`: unique identifier (`bi_...`).
+* `classroom_id`: references `classrooms(id) ON DELETE CASCADE`.
+* `creator_id`: references `users(id) ON DELETE CASCADE`.
+* `kind`: `note` (default), `date` or `event`; enforced by a SQLite `CHECK` constraint.
+* `title`: 2–140 characters. Required.
+* `body`: optional text, up to 3000 characters.
+* `date_at`: optional calendar date `YYYY-MM-DD`; required for `date` and `event`, `NULL` for `note`. Stored without a timezone so an important date never shifts by one day for viewers west of UTC.
+* `color`: `zinc` (default for notes), `blue` (default for events), `emerald`, `amber` (default for dates), `rose` or `violet`; presentation only.
+* `pinned`: boolean (`0` / `1`); pinned cards sort first in both views.
+* `x`, `y`: integer board coordinates in the 0–5000 range. They are only meaningful in the board view; the list ignores them.
+* `z`: integer stacking layer (1–100000). Higher layers paint above lower ones. The layer endpoint atomically renumbers all cards to `1…N` after an up/down/front move, so ties never accumulate.
+* `created_at`, `updated_at`: UTC ISO-8601 timestamps.
+* *Constraint*: at most 200 cards per classroom, enforced by the API before insert.
+
 ### UserSession (`sessions`)
 Represents a server-side authentication session transmitted via an `HttpOnly; SameSite=Strict` cookie.
 * `id`: unique database key (`sid_...`).
@@ -159,9 +175,9 @@ One-time 6-digit email verification code for password recovery.
 
 ## 2. Roles (`MemberRole`)
 
-* `owner`: Full privileges over the classroom, including updating settings (`name`, `description`, `is_closed`, `max_members`), promoting/demoting `admin`s, managing events, removing members, and deleting the classroom.
-* `admin`: Event management (create, edit, delete), adding `member`s by username, removing regular `member`s, and enabling/disabling the group chat. Cannot modify other classroom settings or manage `owner` / other `admin`s.
-* `member`: Read-only access to the classroom calendar, event details, and member list; can leave the classroom at any time. May create events when the owner enables `members_can_create_events`; editing/deleting events remains owner/admin-only.
+* `owner`: Full privileges over the classroom, including updating settings (`name`, `description`, `is_closed`, `max_members`), promoting/demoting `admin`s, managing events, removing members, managing every card in the class store, and deleting the classroom.
+* `admin`: Event management (create, edit, delete), adding `member`s by username, removing regular `member`s, enabling/disabling the group chat, and moving/pinning/deleting any class-store card. Cannot modify other classroom settings or manage `owner` / other `admin`s.
+* `member`: Read-only access to the classroom calendar, event details, member list and shared store; can create class-store cards and edit/move/delete their own cards. Can leave the classroom at any time. May create events when the owner enables `members_can_create_events`; editing/deleting events remains owner/admin-only.
 
 ---
 
@@ -169,7 +185,7 @@ One-time 6-digit email verification code for password recovery.
 
 1. **Single Enrollment per Classroom**: A user can belong to a classroom at most once (`UNIQUE(user_id, classroom_id)`).
 2. **Case-Insensitive Identity Uniqueness**: Two accounts cannot differ only in capitalization of `username` or `email`.
-3. **Explicit Ownership**: Every classroom has a single `owner`. The owner cannot leave or be removed from their own classroom; to disband the group, the owner deletes the classroom (which cascades via SQLite foreign keys to its events and memberships).
+3. **Explicit Ownership**: Every classroom has a single `owner`. The owner cannot leave or be removed from their own classroom; to disband the group, the owner deletes the classroom (which cascades via SQLite foreign keys to its events, memberships and class-store cards).
 4. **Strict Role Hierarchy**:
    * `member` cannot edit or delete events, manage members, or change classroom settings. Creation is allowed only while `members_can_create_events = 1`.
    * `admin` cannot modify classroom settings (`PATCH /api/classrooms/:id`), cannot assign the `admin` role, and cannot remove the `owner` or another `admin`.
@@ -205,3 +221,8 @@ One-time 6-digit email verification code for password recovery.
 
 13. **Session Semantics**:
    * A login creates a new server-side session row with a random `sess_...` token (7-day TTL). Logout marks that session as revoked; a successful password reset revokes **all** sessions of the user.
+
+14. **Shared Store Ownership & Limits**:
+   * Every card belongs to exactly one classroom and one author. All members can read the store and create cards; only the author, an `admin` or the `owner` can edit, move, pin, restack or delete a card.
+   * Dates are calendar dates (`YYYY-MM-DD`), validated as real dates; coordinates and layers are integer-bounded, and a classroom may hold at most 200 cards.
+   * The store is intentionally decoupled from the calendar and chat: deleting a card never deletes a calendar event, and posting in chat never changes the store.

@@ -60,7 +60,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ---
 
 ## ADR-9: Seven Client-Side Dictionaries Instead of Runtime Translation Services
-* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 391 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
+* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 437 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
 * **Context**: The application must work on an isolated VPS without third-party APIs, and switching languages must be instant and work offline. A translation service or server-side rendering would add network dependencies and complicate caching.
 * **Consequence**: No runtime translation cost and no external availability risk. The trade-off is an explicit key checklist: every new UI string must be added to all seven dictionaries, which is enforced by the dictionary audit test. Email templates and raw API `detail` strings remain RU/EN; other locales fall back to English by design.
 
@@ -83,14 +83,14 @@ This document records the key engineering decisions behind the Interactive Calen
 ## ADR-12: Transactional Schema Migrations and a Single Update Command
 * **Decision**: Track schema changes in `server/migrations.ts` with a `schema_migrations` journal, apply each migration in a transaction at startup, expose the current version at `GET /api/health/db`, and make `update.sh` the documented upgrade path (backup → `git pull --ff-only` → rebuild → healthcheck → rollback hints).
 * **Context**: Earlier releases used `CREATE TABLE IF NOT EXISTS` plus ad-hoc `ALTER TABLE` in `try/catch`. That worked for additive changes but left no record of what had been applied, and updates relied on rerunning the installer without an automatic backup.
-* **Consequence**: Upgrades are idempotent and observable, schema version 8 is verifiable from a single curl, and a failed update leaves both the previous commit and a consistent archive available for rollback. `install.sh --yes` remains only for non-git installations and infrastructure changes.
+* **Consequence**: Upgrades are idempotent and observable, schema version 10 is verifiable from a single curl, and a failed update leaves both the previous commit and a consistent archive available for rollback. `install.sh --yes` remains only for non-git installations and infrastructure changes.
 
 ---
 
 ## ADR-13: Six Fixed Reactions, Sender-Only Read Receipts and Throttled Presence
 * **Decision**: Support exactly six reactions (`like`, `heart`, `laugh`, `wow`, `sad`, `party`) with one row per user/message; expose read receipts only on the caller's own messages; refresh `users.last_seen_at` from any authenticated request but write at most once per 30 s.
 * **Context**: The product must stay simple and predictable, and a full emoji picker or a realtime presence service would add scope. Chat polling already exists; receipts and presence can be derived from the same small tables.
-* **Consequence**: No new service or schema churn beyond v9. Reaction attribution is visible to the group; readership is not enumerable by non-senders. Presence writes cannot be amplified by a fast-polling client. Reactions on messages older than the 100-message refresh window appear after that message is reloaded (full refresh runs every fifth 4 s poll, ~20 s).
+* **Consequence**: No new service or schema churn beyond v9; the class store later adds one isolated v10 table. Reaction attribution is visible to the group; readership is not enumerable by non-senders. Presence writes cannot be amplified by a fast-polling client. Reactions on messages older than the 100-message refresh window appear after that message is reloaded (full refresh runs every fifth 4 s poll, ~20 s).
 
 ---
 
@@ -100,3 +100,10 @@ This document records the key engineering decisions behind the Interactive Calen
 * **Consequence**: HTTPS is mandatory (except `localhost`), iOS requires an installed Home Screen web app (16.4+), and notification sound ultimately depends on the OS/browser. Push endpoints are host-allowlisted to prevent SSRF. If VAPID keys are not supplied, they are generated once into `app_settings`; rotating them invalidates every subscription.
 
 ---
+
+---
+
+## ADR-15: One `class_board_items` Table with Absolute Board Coordinates Instead of Chat Threads or a Relational Board Model
+* **Decision**: Model the class store as a flat, classroom-scoped set of cards in one `class_board_items` table. Each card carries its own `x`/`y`/`z`, `pinned` flag and optional calendar date, instead of using chat messages, ordered sections, or a separate table per column. The API caps a classroom at 200 cards and validates all coordinates.
+* **Context**: The request was explicitly “not just a chat”: important dates and pinned instructions must be scannable as a list and arrangeable as a board, with drag, delete, pin and stacking controlled by authors and administrators. A section/column model would add joins and migration surface without helping a class of 30; a free-form board gives the same grouping through placement and layers. Storing drag results as absolute integers also makes the client optimistic update trivial.
+* **Consequence**: One additive migration (v10), one small router and one table. Cards are independent from calendar events and chat messages, so a card cannot silently alter the schedule, and deleting it cannot delete an event. The trade-off is that the board is not responsive in the same coordinate system — the canvas has a 780 px minimum and scrolls horizontally on phones, while the list view remains the primary mobile reading surface. A future section feature can add a nullable `section_id` without rewriting existing cards.
