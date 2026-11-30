@@ -2,6 +2,8 @@ import type { Language } from "../i18n/languages.ts";
 import type {
   CalendarEvent,
   ChatMessage,
+  ReactionCode,
+  ReactionSummary,
   ClassMember,
   ClassMemberRole,
   Classroom,
@@ -46,6 +48,7 @@ export interface DirectMessagesResponse {
     username: string;
     display_name?: string;
     avatar_url?: string | null;
+    last_seen_at?: string | null;
     muted?: boolean;
     blocked?: boolean;
     blocked_by_peer?: boolean;
@@ -66,6 +69,13 @@ export interface ClassroomPatchPayload {
   description?: string;
   is_closed?: boolean;
   max_members?: number;
+  chat_enabled?: boolean;
+  members_can_create_events?: boolean;
+}
+
+export interface PushSubscriptionPayload {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
 }
 
 export class ApiError extends Error {
@@ -339,6 +349,27 @@ export const apiClient = {
     });
   },
 
+  async setChatReaction(
+    classroomId: string,
+    messageId: string,
+    reaction: ReactionCode
+  ): Promise<{ message_id: string; reactions: ReactionSummary[] }> {
+    return request<{ message_id: string; reactions: ReactionSummary[] }>(
+      `/classrooms/${classroomId}/chat/messages/${encodeURIComponent(messageId)}/reaction`,
+      { method: "PUT", body: JSON.stringify({ reaction }) }
+    );
+  },
+
+  async clearChatReaction(
+    classroomId: string,
+    messageId: string
+  ): Promise<{ message_id: string; reactions: ReactionSummary[] }> {
+    return request<{ message_id: string; reactions: ReactionSummary[] }>(
+      `/classrooms/${classroomId}/chat/messages/${encodeURIComponent(messageId)}/reaction`,
+      { method: "DELETE" }
+    );
+  },
+
   async setChatEnabled(classroomId: string, enabled: boolean): Promise<{ chat_enabled: boolean }> {
     return request<{ chat_enabled: boolean }>(`/classrooms/${classroomId}/chat`, {
       method: "PATCH",
@@ -408,6 +439,27 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ body }),
     });
+  },
+
+  async setDirectReaction(
+    peerId: string,
+    messageId: string,
+    reaction: ReactionCode
+  ): Promise<{ message_id: string; reactions: ReactionSummary[] }> {
+    return request<{ message_id: string; reactions: ReactionSummary[] }>(
+      `/dm/${encodeURIComponent(peerId)}/messages/${encodeURIComponent(messageId)}/reaction`,
+      { method: "PUT", body: JSON.stringify({ reaction }) }
+    );
+  },
+
+  async clearDirectReaction(
+    peerId: string,
+    messageId: string
+  ): Promise<{ message_id: string; reactions: ReactionSummary[] }> {
+    return request<{ message_id: string; reactions: ReactionSummary[] }>(
+      `/dm/${encodeURIComponent(peerId)}/messages/${encodeURIComponent(messageId)}/reaction`,
+      { method: "DELETE" }
+    );
   },
 
   async setDirectPreferences(
@@ -482,4 +534,33 @@ export const apiClient = {
       method: "DELETE",
     });
   },
+  // Push notifications
+  async pushPublicKey(): Promise<{ public_key: string }> {
+    return request<{ public_key: string }>("/push/public-key", { method: "GET" });
+  },
+
+  async subscribePush(payload: PushSubscriptionPayload): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>("/push/subscribe", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async unsubscribePush(endpoint: string): Promise<void> {
+    await request<void>("/push/subscribe", {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint }),
+    });
+  },
+
+  async testPush(): Promise<{ sent: number; removed: number }> {
+    return request<{ sent: number; removed: number }>("/push/test", { method: "POST" });
+  },
+
+  async heartbeat(): Promise<{ ok: boolean; last_seen_at: string }> {
+    return request<{ ok: boolean; last_seen_at: string }>("/auth/heartbeat", {
+      method: "POST",
+    });
+  },
+
 };

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  Bell,
+  BellRing,
   Camera,
   CheckCircle2,
   Loader2,
@@ -16,6 +18,13 @@ import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import type { User } from "../types.ts";
 import { displayNameOf } from "../utils/displayName.ts";
+import {
+  disablePush,
+  enablePush,
+  isPushSubscribed,
+  pushPermission,
+  pushSupported,
+} from "../utils/push.ts";
 
 interface AccountModalProps {
   open: boolean;
@@ -62,6 +71,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status>(null);
+  const [pushState, setPushState] = useState<
+    "checking" | "enabled" | "disabled" | "denied" | "unsupported"
+  >("checking");
+  const [pushBusy, setPushBusy] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -83,6 +96,30 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     setCropFile(null);
     setStatus(null);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setPushState("checking");
+    if (!pushSupported()) {
+      setPushState("unsupported");
+      return;
+    }
+    if (pushPermission() === "denied") {
+      setPushState("denied");
+      return;
+    }
+    isPushSubscribed()
+      .then((subscribed) => {
+        if (active) setPushState(subscribed ? "enabled" : "disabled");
+      })
+      .catch(() => {
+        if (active) setPushState("disabled");
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -236,13 +273,61 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       if (err instanceof ApiError && err.code === "SAME_PASSWORD") {
         setStatus({
           kind: "error",
-          text: t.error_generic,
+          text: getLocalizedApiError(err, lang, t.error_generic),
         });
       } else {
         showError(err, t.error_generic);
       }
     } finally {
       setPasswordBusy(false);
+    }
+  };
+
+  const handleTogglePush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    setStatus(null);
+    try {
+      if (pushState === "enabled") {
+        await disablePush();
+        setPushState("disabled");
+        setStatus({ kind: "success", text: t.notifications_disabled });
+      } else {
+        const result = await enablePush();
+        if (result === "enabled") {
+          setPushState("enabled");
+          setStatus({ kind: "success", text: t.notifications_enabled });
+        } else if (result === "denied") {
+          setPushState("denied");
+          setStatus({ kind: "error", text: t.notifications_denied });
+        } else if (result === "unsupported") {
+          setPushState("unsupported");
+          setStatus({ kind: "error", text: t.notifications_unsupported });
+        } else {
+          setStatus({ kind: "error", text: t.error_generic });
+        }
+      }
+    } catch (err) {
+      showError(err, t.error_generic);
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    setStatus(null);
+    try {
+      const result = await apiClient.testPush();
+      setStatus({
+        kind: "success",
+        text: result.sent > 0 ? t.notifications_test_sent : t.notifications_test_no_devices,
+      });
+    } catch (err) {
+      showError(err, t.error_generic);
+    } finally {
+      setPushBusy(false);
     }
   };
 
@@ -338,6 +423,86 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                   onChange={handleAvatarFile}
                 />
               </div>
+            </div>
+
+            <div className={`${sectionClass} space-y-3`}>
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
+                  {pushState === "enabled" ? (
+                    <BellRing className="h-4 w-4" />
+                  ) : (
+                    <Bell className="h-4 w-4" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
+                    {t.notifications_title}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    {t.notifications_desc}
+                  </p>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-extrabold ${
+                    pushState === "enabled"
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                      : pushState === "denied"
+                      ? "bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-300"
+                      : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+                  }`}
+                >
+                  {pushState === "enabled"
+                    ? t.notifications_on
+                    : pushState === "denied"
+                    ? t.notifications_denied_short
+                    : pushState === "unsupported"
+                    ? t.notifications_unsupported_short
+                    : t.notifications_off}
+                </span>
+              </div>
+
+              <div className="rounded-xl bg-zinc-50 px-3 py-2 text-[10px] leading-relaxed text-zinc-500 dark:bg-zinc-800/60 dark:text-zinc-400">
+                {t.notifications_sound_hint}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  id="account-push-toggle"
+                  type="button"
+                  disabled={pushBusy || pushState === "unsupported" || pushState === "denied"}
+                  onClick={handleTogglePush}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                    pushState === "enabled"
+                      ? "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                      : "bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                  }`}
+                >
+                  {pushBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Bell className="h-3.5 w-3.5" />
+                  )}
+                  {pushState === "enabled"
+                    ? t.notifications_disable
+                    : t.notifications_enable}
+                </button>
+                {pushState === "enabled" && (
+                  <button
+                    id="account-push-test"
+                    type="button"
+                    disabled={pushBusy}
+                    onClick={handleTestPush}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-bold text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+                  >
+                    {t.notifications_test}
+                  </button>
+                )}
+              </div>
+              {pushState === "denied" && (
+                <p className="text-[10px] leading-relaxed text-red-600 dark:text-red-400">
+                  {t.notifications_denied_help}
+                </p>
+              )}
             </div>
 
             <form onSubmit={handleProfileSubmit} noValidate className={`${sectionClass} space-y-4`}>

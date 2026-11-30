@@ -7,11 +7,14 @@ import { CalendarPage } from "./pages/CalendarPage.tsx";
 import { MembersPage } from "./pages/MembersPage.tsx";
 import { SettingsPage } from "./pages/SettingsPage.tsx";
 import { ChatPanel } from "./components/ChatPanel.tsx";
+import { NotificationWindow, type NotificationPayload } from "./components/NotificationWindow.tsx";
 import { LanguagePickerButton } from "./components/LanguagePicker.tsx";
 import { AccountModal } from "./components/AccountModal.tsx";
 import { Avatar } from "./components/Avatar.tsx";
 import { displayNameOf } from "./utils/displayName.ts";
 import type { Classroom } from "./types.ts";
+import { apiClient } from "./api/client.ts";
+import { registerServiceWorker } from "./utils/push.ts";
 import {
   Calendar,
   ChevronDown,
@@ -38,6 +41,13 @@ function parseHashRoute(): { tab: ActiveTab; classroomId: string | null } {
   return { tab: "home", classroomId: null };
 }
 
+function parseDmPeerFromHash(): string | null {
+  const query = (window.location.hash || "").split("?")[1];
+  if (!query) return null;
+  const peer = new URLSearchParams(query).get("dm");
+  return peer || null;
+}
+
 function buildHashRoute(tab: ActiveTab, classroomId: string | null): string {
   if (tab !== "home" && classroomId) {
     return `#/classroom/${encodeURIComponent(classroomId)}/${tab}`;
@@ -51,12 +61,54 @@ const ClassroomDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => parseHashRoute().tab);
   const [classDropdownOpen, setClassDropdownOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(() => parseDmPeerFromHash() !== null);
+  const [focusPeerId, setFocusPeerId] = useState<string | null>(parseDmPeerFromHash);
   const [unreadCount, setUnreadCount] = useState(0);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const handleUnreadChange = useCallback((count: number) => setUnreadCount(count), []);
-  const closeChat = useCallback(() => setChatOpen(false), []);
+  const closeChat = useCallback(() => {
+    setChatOpen(false);
+    setFocusPeerId(null);
+  }, []);
   const closeAccount = useCallback(() => setAccountOpen(false), []);
+
+  // Presence heartbeat: keeps "online / last seen" fresh even when the user is
+  // reading the timetable and never opens the chat.
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const beat = () => {
+      if (!active || document.visibilityState !== "visible") return;
+      void apiClient.heartbeat().catch(() => undefined);
+    };
+    beat();
+    const interval = window.setInterval(beat, 45_000);
+    document.addEventListener("visibilitychange", beat);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", beat);
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    void registerServiceWorker();
+  }, []);
+
+  const openNotification = useCallback(
+    (payload: NotificationPayload) => {
+      if (payload.classroom_id) {
+        const match = classrooms.find((classroom) => classroom.id === payload.classroom_id);
+        if (match) {
+          selectClassroom(match);
+          setActiveTab("calendar");
+        }
+      }
+      setFocusPeerId(payload.peer_id || null);
+      setChatOpen(true);
+    },
+    [classrooms, selectClassroom]
+  );
 
   // Close classroom dropdown on Escape or outside click
   useEffect(() => {
@@ -373,10 +425,14 @@ const ClassroomDashboard: React.FC = () => {
         <div>{t.footer_text}</div>
       </footer>
 
+      <NotificationWindow onOpen={openNotification} />
+
       <ChatPanel
         open={chatOpen}
         onClose={closeChat}
         onUnreadChange={handleUnreadChange}
+        focusPeerId={focusPeerId}
+        onFocusConsumed={() => setFocusPeerId(null)}
       />
 
       {user && (

@@ -4,6 +4,13 @@ import type Database from "better-sqlite3";
 import { avatarUrlFor } from "../db.ts";
 import { createAuthenticateUser, createRateLimiter } from "../middleware.ts";
 import { rejectUnknownFields } from "../validation.ts";
+import { notifyDirectMessage } from "../notifications.ts";
+import {
+  isReactionCode,
+  loadReactionSummaries,
+  type ReactionSummary,
+  type ReadReceipt,
+} from "../reactions.ts";
 import type { AppRequest, RateLimitConfig } from "../types.ts";
 
 export const MAX_DIRECT_MESSAGE_LENGTH = 2000;
@@ -13,6 +20,7 @@ interface PeerRow {
   username: string;
   display_name: string;
   avatar_version: number | null;
+  last_seen_at: string | null;
 }
 
 interface DirectMessageRow {
@@ -31,6 +39,7 @@ interface ConversationRow {
   username: string;
   display_name: string;
   avatar_version: number | null;
+  last_seen_at: string | null;
   last_message_at: string | null;
   last_message_body: string | null;
   last_message_sender: string | null;
@@ -51,7 +60,10 @@ interface DirectMessageRouterDeps {
   rateLimits: RateLimitConfig;
 }
 
-function formatMessage(row: DirectMessageRow) {
+function formatMessage(
+  row: DirectMessageRow,
+  extras: { reactions?: ReactionSummary[]; read_by?: ReadReceipt[] } = {}
+) {
   return {
     id: row.id,
     sender_id: row.sender_id,
@@ -61,6 +73,8 @@ function formatMessage(row: DirectMessageRow) {
     sender_avatar_url: avatarUrlFor(row.sender_id, row.avatar_version),
     body: row.body,
     created_at: row.created_at,
+    reactions: extras.reactions || [],
+    read_by: extras.read_by || [],
   };
 }
 
@@ -70,6 +84,7 @@ function formatConversation(row: ConversationRow, viewerId: string) {
     username: row.username,
     display_name: row.display_name || row.username,
     avatar_url: avatarUrlFor(row.user_id, row.avatar_version),
+    last_seen_at: row.last_seen_at,
     last_message: row.last_message_at
       ? {
           body: row.last_message_body || "",
@@ -96,9 +111,14 @@ export function createDirectMessageRouter({
     enableRateLimit,
     (req) => (req as AppRequest).user?.id || ""
   );
+  const reactionLimiter = createRateLimiter(
+    { windowMs: 60_000, max: 120 },
+    enableRateLimit,
+    (req) => (req as AppRequest).user?.id || ""
+  );
 
   const getPeer = db.prepare(
-    "SELECT id, username, COALESCE(NULLIF(display_name, ''), username) AS display_name, avatar_version FROM users WHERE id = ?"
+    "SELECT id, username, COALESCE(NULLIF(display_name, ''), username) AS display_name, avatar_version, last_seen_at FROM users WHERE id = ?"
   );
   const shareClassroomStmt = db.prepare(`
     SELECT 1 AS shared
@@ -224,7 +244,7 @@ export function createDirectMessageRouter({
         )
         SELECT u.id AS user_id, u.username,
                COALESCE(NULLIF(u.display_name, ''), u.username) AS display_name,
-               u.avatar_version,
+               u.avatar_version, u.last_seen_at,
                l.created_at AS last_message_at,
                l.body AS last_message_body,
                l.sender_id AS last_message_sender,
@@ -395,11 +415,37 @@ export function createDirectMessageRouter({
         username: peer.username,
         display_name: peer.display_name || peer.username,
         avatar_url: avatarUrlFor(peer.id, peer.avatar_version),
+        last_seen_at: peer.last_seen_at,
         muted: mine.muted === 1,
         blocked: mine.blocked === 1,
         blocked_by_peer: theirs.blocked === 1,
       },
-      messages: rows.map(formatMessage),
+      messages: (() => {
+        const reactions = loadReactionSummaries(db, "direct", rows.map((row) => row.id), me);
+        const peerRead = db
+          .prepare(
+            "SELECT last_read_at FROM direct_message_read_state WHERE user_id = ? AND peer_id = ?"
+          )
+          .get(peerId, me) as { last_read_at: string } | undefined;
+        return rows.map((row) =>
+          formatMessage(row, {
+            reactions: reactions.get(row.id) || [],
+            read_by:
+              row.sender_id === me &&
+              peerRead &&
+              peerRead.last_read_at >= row.created_at
+                ? [
+                    {
+                      user_id: peer.id,
+                      display_name: peer.display_name || peer.username,
+                      avatar_url: avatarUrlFor(peer.id, peer.avatar_version),
+                      read_at: peerRead.last_read_at,
+                    },
+                  ]
+                : [],
+          })
+        );
+      })(),
       has_more: hasMore,
       next_after: rows.length > 0 ? rows[rows.length - 1].id : null,
       next_before: rows.length > 0 ? rows[0].id : null,
@@ -475,8 +521,95 @@ export function createDirectMessageRouter({
       )
       .get(id) as DirectMessageRow;
 
+    notifyDirectMessage({
+      db,
+      recipientId: peerId,
+      senderId: me,
+      senderName: req.user!.display_name || req.user!.username,
+      body,
+      messageId: id,
+    });
     res.status(201).json(formatMessage(row));
   });
+
+  router.put(
+    "/:peer_id/messages/:message_id/reaction",
+    authenticateUser,
+    reactionLimiter,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["reaction"])) return;
+      const me = req.user!.id;
+      const peerId = req.params.peer_id;
+      if (!loadPeer(peerId)) {
+        sendPeerError(res, "PEER_NOT_FOUND", "Пользователь не найден.", 404);
+        return;
+      }
+      if (!canReadConversation(me, peerId)) {
+        sendPeerError(res, "DM_FORBIDDEN", "Личные сообщения доступны только участникам одной группы.", 403);
+        return;
+      }
+      const reaction = req.body?.reaction;
+      if (!isReactionCode(reaction)) {
+        res.status(400).json({ code: "INVALID_REACTION", detail: "Недопустимая реакция." });
+        return;
+      }
+      const message = db
+        .prepare(
+          `SELECT id FROM direct_messages
+           WHERE id = ? AND deleted_at IS NULL
+             AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))`
+        )
+        .get(req.params.message_id, me, peerId, peerId, me) as { id: string } | undefined;
+      if (!message) {
+        res.status(404).json({ code: "MESSAGE_NOT_FOUND", detail: "Сообщение не найдено." });
+        return;
+      }
+      db.prepare(
+        `INSERT INTO direct_message_reactions (message_id, user_id, reaction, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(message_id, user_id) DO UPDATE SET
+           reaction = excluded.reaction, created_at = excluded.created_at`
+      ).run(message.id, me, reaction, new Date().toISOString());
+      const summaries = loadReactionSummaries(db, "direct", [message.id], me);
+      res.json({ message_id: message.id, reactions: summaries.get(message.id) || [] });
+    }
+  );
+
+  router.delete(
+    "/:peer_id/messages/:message_id/reaction",
+    authenticateUser,
+    reactionLimiter,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const me = req.user!.id;
+      const peerId = req.params.peer_id;
+      if (!loadPeer(peerId)) {
+        sendPeerError(res, "PEER_NOT_FOUND", "Пользователь не найден.", 404);
+        return;
+      }
+      if (!canReadConversation(me, peerId)) {
+        sendPeerError(res, "DM_FORBIDDEN", "Личные сообщения доступны только участникам одной группы.", 403);
+        return;
+      }
+      const message = db
+        .prepare(
+          `SELECT id FROM direct_messages
+           WHERE id = ? AND deleted_at IS NULL
+             AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))`
+        )
+        .get(req.params.message_id, me, peerId, peerId, me) as { id: string } | undefined;
+      if (!message) {
+        res.status(404).json({ code: "MESSAGE_NOT_FOUND", detail: "Сообщение не найдено." });
+        return;
+      }
+      db.prepare(
+        "DELETE FROM direct_message_reactions WHERE message_id = ? AND user_id = ?"
+      ).run(message.id, me);
+      const summaries = loadReactionSummaries(db, "direct", [message.id], me);
+      res.json({ message_id: message.id, reactions: summaries.get(message.id) || [] });
+    }
+  );
 
   router.patch("/:peer_id/preferences", authenticateUser, (rawReq, res) => {
     const req = rawReq as AppRequest;

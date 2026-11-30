@@ -31,7 +31,7 @@ sudo bash /opt/interactive-calendar/update.sh
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health/db
-# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":7}
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":8}
 
 cd /opt/interactive-calendar
 docker compose ps
@@ -41,7 +41,7 @@ docker compose logs --tail=120
 Признаки успешного обновления:
 
 * контейнер в состоянии `healthy`;
-* `schema_version` равен **7**;
+* `schema_version` равен **8**;
 * в логах нет `SQLITE_ERROR`, `Migration failed` или циклических перезапусков;
 * существующие пользователи входят, группы и события на месте, история чата и личных сообщений доступна.
 
@@ -59,7 +59,7 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:3000/api/health/db
 ```
 
-Ожидаемый ответ содержит `"schema_version": 7`. После этого `update.sh` появится в каталоге, и все следующие обновления — одна команда.
+Ожидаемый ответ содержит `"schema_version": 8`. После этого `update.sh` появится в каталоге, и все следующие обновления — одна команда.
 
 Если в старой установке нет и `backup.sh`, сделайте архив вручную:
 
@@ -118,6 +118,9 @@ CREATE TABLE schema_migrations (
 | 5 | `direct_message_preferences` (mute/block), `class_chat_mutes` (мьюты в общем чате) |
 | 6 | `events.color` — цвет события (`zinc`, `blue`, `emerald`, `amber`, `rose`, `violet`), по умолчанию `zinc` |
 | 7 | `users.display_name` — отображаемое имя, отдельное от логина; существующие аккаунты получают значение `username` |
+| 8 | `users.last_seen_at`, `classrooms.members_can_create_events`, `class_message_reactions`, `direct_message_reactions`, `push_subscriptions`, `app_settings` — реакции, прочтения, присутствие и Web Push |
+
+Версия 8 только добавляет таблицы, колонки и индексы; сообщения, события и настройки групп сохраняются. VAPID-ключи при первом запуске генерируются в `app_settings`, если не заданы в `.env`; при восстановлении базы из бэкапа они сохраняются, при полном сбросе — создаются заново (старые push-подписки после этого нужно включить повторно).
 
 Версия 6 добавляет только колонку с значением по умолчанию: существующие события автоматически получают `zinc`, названия, время и описания не переписываются. Версия 7 добавляет `display_name` с тем же значением, что и текущий логин, поэтому после обновления никто не «теряет» имя; логин при этом не меняется. Откат кода на предыдущий коммит не требует отката базы — старое приложение просто не читает новые колонки. Полный откат данных нужен только при повреждении файла БД.
 
@@ -144,7 +147,7 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:3000/api/health/db
 ```
 
-Если `curl` показывает `"schema_version": 7`, приложение стартовало и миграции применились. Если нет:
+Если `curl` показывает `"schema_version": 8`, приложение стартовало и миграции применились. Если нет:
 
 ```bash
 docker compose ps

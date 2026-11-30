@@ -7,6 +7,8 @@ import type { Server } from "node:http";
 import Database from "better-sqlite3";
 import { createServerApp, hashPassword, verifyPassword } from "../server.ts";
 import { cleanupExpiredAuthRecords } from "../server/db.ts";
+import type { RateLimitConfig } from "../server/types.ts";
+import { isAllowedPushEndpoint } from "../server/push.ts";
 import { isSensitiveStaticPath } from "../server/middleware.ts";
 import { hashResetCode, verifyResetCodeHash } from "../server/crypto.ts";
 import {
@@ -45,7 +47,10 @@ import {
 } from "../src/utils/clock.ts";
 import { angleToHour24, hourToAngle24 } from "../src/utils/clock.ts";
 import { ApiError } from "../src/api/client.ts";
-import type { CalendarEvent } from "../src/types.ts";
+import type { CalendarEvent, ReactionSummary } from "../src/types.ts";
+import { isOnline, lastSeenMinutes } from "../src/utils/presence.ts";
+import { HOUR_HEIGHT, MIN_EVENT_HEIGHT, layoutDay } from "../src/utils/weekLayout.ts";
+import { mergeMessageWindow, optimisticReactions } from "../src/utils/reactions.ts";
 
 class CookieJar {
   private cookies = new Map<string, string>();
@@ -131,6 +136,7 @@ async function startTestServer(
   dbPath: string,
   opts?: {
     enableRateLimit?: boolean;
+    rateLimitOverrides?: Partial<RateLimitConfig>;
     onResetCodeGenerated?: (email: string, code: string) => void;
   }
 ): Promise<{
@@ -143,6 +149,7 @@ async function startTestServer(
     dbPath,
     attachFrontend: false,
     enableRateLimit: opts?.enableRateLimit ?? false,
+    rateLimitOverrides: opts?.rateLimitOverrides,
     onResetCodeGenerated: opts?.onResetCodeGenerated,
   });
   const server = await new Promise<Server>((resolve) => {
@@ -335,6 +342,132 @@ async function runAllTests() {
       assert.equal(transform.offsetY, 128);
     });
 
+    await runStep("Reaction toggles, message-window merge and proportional week layout", () => {
+      const me = { id: "u_me", display_name: "Me", avatar_url: null };
+      const other = { user_id: "u_other", display_name: "Other", avatar_url: null };
+      const base: ReactionSummary[] = [
+        {
+          reaction: "heart",
+          count: 2,
+          me: true,
+          users: [other, { user_id: me.id, display_name: me.display_name, avatar_url: null }],
+        },
+      ];
+
+      const removed = optimisticReactions(base, "heart", me);
+      assert.deepEqual(
+        removed.map((row) => [row.reaction, row.count, row.me, row.users.length]),
+        [["heart", 1, false, 1]],
+        "removing my reaction lowers the count but keeps other people's"
+      );
+      const removedLast = optimisticReactions(
+        [
+          {
+            reaction: "heart",
+            count: 1,
+            me: true,
+            users: [{ user_id: me.id, display_name: me.display_name, avatar_url: null }],
+          },
+        ],
+        "heart",
+        me
+      );
+      assert.equal(removedLast.length, 0, "the last reaction disappears entirely");
+
+      const replaced = optimisticReactions(base, "party", me);
+      assert.deepEqual(
+        replaced.map((row) => [row.reaction, row.count, row.me]),
+        [
+          ["heart", 1, false],
+          ["party", 1, true],
+        ]
+      );
+
+      const merged = mergeMessageWindow(
+        [
+          { id: "m1", created_at: "2026-01-01T10:00:00.000Z", body: "old" },
+          { id: "m2", created_at: "2026-01-01T10:01:00.000Z", body: "same" },
+        ],
+        [
+          { id: "m2", created_at: "2026-01-01T10:01:00.000Z", body: "updated" },
+          { id: "m3", created_at: "2026-01-01T10:02:00.000Z", body: "new" },
+        ]
+      );
+      assert.deepEqual(
+        merged.map((row) => [row.id, row.body]),
+        [
+          ["m1", "old"],
+          ["m2", "updated"],
+          ["m3", "new"],
+        ]
+      );
+
+      const now = Date.parse("2026-01-01T12:00:00.000Z");
+      assert.equal(isOnline(new Date(now - 30_000).toISOString(), now), true);
+      assert.equal(isOnline(new Date(now - 120_000).toISOString(), now), false);
+      assert.equal(isOnline(null, now), false);
+      assert.equal(lastSeenMinutes(new Date(now - 5 * 60_000).toISOString(), now), 5);
+
+      const day = new Date(2026, 2, 2);
+      const ev = (id: string, startHour: number, endHour: number): CalendarEvent => ({
+        id,
+        classroom_id: "c1",
+        creator_id: "u1",
+        creator_username: "u1",
+        title: id,
+        starts_at: new Date(day.getFullYear(), day.getMonth(), day.getDate(), startHour).toISOString(),
+        ends_at: new Date(day.getFullYear(), day.getMonth(), day.getDate(), endHour).toISOString(),
+        created_at: "",
+        updated_at: "",
+      });
+
+      const sequential = layoutDay(
+        [ev("one", 9, 10), ev("two", 10, 11)],
+        day,
+        8,
+        22
+      );
+      assert.equal(sequential.length, 2);
+      assert.equal(sequential[0].height, HOUR_HEIGHT, "a one-hour event is one hour tall");
+      assert.equal(sequential[1].height, HOUR_HEIGHT);
+      assert.equal(sequential[0].lanes, 1);
+      assert.equal(sequential[0].top, HOUR_HEIGHT, "09:00 is one hour below the 08:00 grid start");
+
+      const twoHours = layoutDay([ev("long", 9, 11)], day, 8, 22);
+      assert.equal(twoHours[0].height, HOUR_HEIGHT * 2, "duration drives height");
+
+      const overlapping = layoutDay(
+        [ev("a", 9, 10), { ...ev("b", 9.5, 10.5) }],
+        day,
+        8,
+        22
+      );
+      assert.equal(overlapping.length, 2);
+      assert.equal(overlapping[0].lanes, 2);
+      assert.equal(overlapping[1].lanes, 2);
+      assert.deepEqual(
+        overlapping.map((row) => row.lane),
+        [0, 1],
+        "overlapping events get side-by-side lanes"
+      );
+
+      const tiny = ev("tiny", 9, 9);
+      tiny.ends_at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9, 10).toISOString();
+      const tinyLayout = layoutDay([tiny], day, 8, 22);
+      assert.equal(tinyLayout[0].height, MIN_EVENT_HEIGHT, "very short events stay clickable");
+
+      // A multi-day event is clipped to this day and marked as a continuation.
+      const overnight: CalendarEvent = {
+        ...ev("overnight", 0, 1),
+        starts_at: new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1, 23).toISOString(),
+        ends_at: new Date(day.getFullYear(), day.getMonth(), day.getDate(), 1).toISOString(),
+      };
+      const clipped = layoutDay([overnight], day, 0, 23);
+      assert.equal(clipped[0].height, HOUR_HEIGHT);
+      assert.equal(clipped[0].startsHere, false);
+      assert.equal(clipped[0].endsHere, true);
+    });
+
     await runStep("Repository has no AI-studio traces and uses the Workspace brand", () => {
       const root = path.resolve(import.meta.dirname, "..");
       const skipped = new Set(["node_modules", ".git", "dist", "data", "coverage"]);
@@ -422,9 +555,52 @@ async function runAllTests() {
       }
     });
 
+    await runStep("PWA manifest and service worker deliver sound notifications", () => {
+      const root = path.resolve(import.meta.dirname, "..");
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(root, "public", "manifest.webmanifest"), "utf8")
+      ) as { icons: Array<{ sizes: string; src: string }>; display: string };
+      assert.equal(manifest.display, "standalone");
+      const sizes = manifest.icons.map((icon) => icon.sizes);
+      assert.ok(sizes.includes("192x192"));
+      assert.ok(sizes.includes("512x512"));
+      for (const icon of manifest.icons) {
+        assert.equal(fs.existsSync(path.join(root, "public", icon.src.replace(/^\//, ""))), true);
+      }
+
+      const sw = fs.readFileSync(path.join(root, "public", "sw.js"), "utf8");
+      assert.ok(sw.includes("showNotification"));
+      assert.ok(sw.includes("silent: false"), "notifications must not be muted by policy");
+      assert.ok(sw.includes("notificationclick"));
+      assert.ok(sw.includes("push-notification"));
+      assert.ok(sw.includes("postMessage"));
+
+      const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
+      assert.ok(index.includes('rel="manifest"'));
+      assert.ok(index.includes("apple-mobile-web-app-capable"));
+
+      const windowUi = fs.readFileSync(
+        path.join(root, "src", "components", "NotificationWindow.tsx"),
+        "utf8"
+      );
+      for (const capability of ["startDrag", "resize", "toggleMinimized", "hide"]) {
+        assert.ok(windowUi.includes(capability), `notification window must support ${capability}`);
+      }
+
+      const reactions = fs.readFileSync(
+        path.join(root, "src", "components", "chat", "ReactionBar.tsx"),
+        "utf8"
+      );
+      assert.equal(
+        (reactions.match(/code: "/g) || []).length,
+        6,
+        "exactly six reactions are exposed for now"
+      );
+    });
+
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 290);
+      assert.equal(referenceKeys.length, 353);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -1459,8 +1635,16 @@ async function runAllTests() {
 
       // Credential stuffing with a fresh username on every attempt must also be
       // stopped: failures are budgeted per IP, independently of the username.
+      // Small overridden budgets keep this test fast. The production defaults
+      // are deliberately NAT-friendly (200 failures / 600 attempts per 15 min).
       const failDbPath = path.join(tmpDir, "failed_login_ip_test.sqlite");
-      const failSrv = await startTestServer(failDbPath, { enableRateLimit: true });
+      const failSrv = await startTestServer(failDbPath, {
+        enableRateLimit: true,
+        rateLimitOverrides: {
+          loginFailure: { windowMs: 15 * 60 * 1000, max: 4 },
+          login: { windowMs: 15 * 60 * 1000, max: 1000 },
+        },
+      });
       try {
         await apiRequest(failSrv.baseUrl, "POST", "/api/auth/register", {
           body: { username: "rate_victim", password: "CorrectPassword123!" },
@@ -1468,7 +1652,7 @@ async function runAllTests() {
 
         let failure429 = false;
         let failureRetryAfter: string | null = null;
-        for (let i = 0; i < 45; i++) {
+        for (let i = 0; i < 8; i++) {
           const r = await apiRequest(failSrv.baseUrl, "POST", "/api/auth/login", {
             body: { username: `credential_${i}`, password: "wrongpassword" },
           });
@@ -1490,12 +1674,13 @@ async function runAllTests() {
           "Expected positive Retry-After on the failure lockout"
         );
 
-        // The lockout applies to every login from this IP, including a correct
-        // password, which is what makes distributed username spraying stop.
+        // Soft NAT policy: only wrong passwords exhaust the budget. A correct
+        // password from a shared school IP must still sign in even when other
+        // people on that IP have been guessing.
         const correctWhileLocked = await apiRequest(failSrv.baseUrl, "POST", "/api/auth/login", {
           body: { username: "rate_victim", password: "CorrectPassword123!" },
         });
-        assert.equal(correctWhileLocked.status, 429);
+        assert.equal(correctWhileLocked.status, 200);
       } finally {
         await failSrv.close();
       }
@@ -2700,6 +2885,389 @@ async function runAllTests() {
       );
     });
 
+    await runStep(
+      "Reactions, read receipts, presence, settings permissions & push hardening",
+      async () => {
+        const owner = new CookieJar();
+        const member = new CookieJar();
+        const outsider = new CookieJar();
+
+        for (const [name, jar] of [
+          ["feature_owner", owner],
+          ["feature_member", member],
+          ["feature_outsider", outsider],
+        ] as Array<[string, CookieJar]>) {
+          assert.equal(
+            (
+              await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+                body: { username: name, password: "Password123!" },
+              })
+            ).status,
+            201
+          );
+          assert.equal(
+            (
+              await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+                jar,
+                body: { username: name, password: "Password123!" },
+              })
+            ).status,
+            200
+          );
+        }
+
+        const ownerMe = (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: owner }))
+          .data;
+        const memberMe = (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: member }))
+          .data;
+        const outsiderMe = (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
+          jar: outsider,
+        })).data;
+        assert.ok(ownerMe.last_seen_at, "presence is recorded on authenticated requests");
+        const created = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+          jar: owner,
+          body: { name: "Feature Class" },
+        });
+        assert.equal(created.status, 201);
+        const featureClassId = created.data.id;
+        assert.equal(
+          (
+            await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+              jar: member,
+              body: { invite_code: created.data.invite_code },
+            })
+          ).status,
+          200
+        );
+
+        // --- Presence is exposed only to people in the same group -----------
+        const members = await apiRequest(
+          srv.baseUrl,
+          "GET",
+          `/api/classrooms/${featureClassId}/members`,
+          { jar: member }
+        );
+        assert.equal(members.status, 200);
+        assert.ok(
+          members.data.every((row: any) => typeof row.last_seen_at === "string"),
+          "member list carries last_seen_at"
+        );
+
+        // --- Group reactions -------------------------------------------------
+        const sentByOwner = await apiRequest(
+          srv.baseUrl,
+          "POST",
+          `/api/classrooms/${featureClassId}/chat/messages`,
+          { jar: owner, body: { body: "Reaction target" } }
+        );
+        assert.equal(sentByOwner.status, 201);
+        const messageId = sentByOwner.data.id;
+
+        const putReaction = await apiRequest(
+          srv.baseUrl,
+          "PUT",
+          `/api/classrooms/${featureClassId}/chat/messages/${messageId}/reaction`,
+          { jar: member, body: { reaction: "heart" } }
+        );
+        assert.equal(putReaction.status, 200);
+        assert.deepEqual(
+          putReaction.data.reactions.map((row: any) => [row.reaction, row.count, row.me]),
+          [["heart", 1, true]]
+        );
+
+        // A different emoji replaces the previous one; one row per user/message.
+        const replaceReaction = await apiRequest(
+          srv.baseUrl,
+          "PUT",
+          `/api/classrooms/${featureClassId}/chat/messages/${messageId}/reaction`,
+          { jar: member, body: { reaction: "party" } }
+        );
+        assert.equal(replaceReaction.status, 200);
+        assert.deepEqual(
+          replaceReaction.data.reactions.map((row: any) => [row.reaction, row.count]),
+          [["party", 1]]
+        );
+        assert.equal(
+          (
+            srv.db
+              .prepare(
+                "SELECT COUNT(*) AS count FROM class_message_reactions WHERE message_id = ? AND user_id = ?"
+              )
+              .get(messageId, memberMe.id) as { count: number }
+          ).count,
+          1
+        );
+
+        const invalidReaction = await apiRequest(
+          srv.baseUrl,
+          "PUT",
+          `/api/classrooms/${featureClassId}/chat/messages/${messageId}/reaction`,
+          { jar: member, body: { reaction: "rocket" } }
+        );
+        assert.equal(invalidReaction.status, 400);
+        assert.equal(invalidReaction.data.code, "INVALID_REACTION");
+
+        const extraReactionField = await apiRequest(
+          srv.baseUrl,
+          "PUT",
+          `/api/classrooms/${featureClassId}/chat/messages/${messageId}/reaction`,
+          { jar: member, body: { reaction: "like", role: "admin" } }
+        );
+        assert.equal(extraReactionField.status, 400);
+        assert.equal(extraReactionField.data.code, "UNKNOWN_FIELD");
+
+        const outsiderReaction = await apiRequest(
+          srv.baseUrl,
+          "PUT",
+          `/api/classrooms/${featureClassId}/chat/messages/${messageId}/reaction`,
+          { jar: outsider, body: { reaction: "like" } }
+        );
+        assert.ok(
+          outsiderReaction.status === 403 || outsiderReaction.status === 404,
+          "non-members must not learn class contents"
+        );
+
+        // --- Read receipts ---------------------------------------------------
+        const beforeRead = await apiRequest(
+          srv.baseUrl,
+          "GET",
+          `/api/classrooms/${featureClassId}/chat/messages`,
+          { jar: owner }
+        );
+        assert.deepEqual(
+          beforeRead.data.messages.find((row: any) => row.id === messageId).read_by,
+          []
+        );
+        assert.equal(
+          (
+            await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${featureClassId}/chat/read`, {
+              jar: member,
+              body: {},
+            })
+          ).status,
+          200
+        );
+        const afterRead = await apiRequest(
+          srv.baseUrl,
+          "GET",
+          `/api/classrooms/${featureClassId}/chat/messages`,
+          { jar: owner }
+        );
+        const ownerMessage = afterRead.data.messages.find((row: any) => row.id === messageId);
+        assert.equal(ownerMessage.read_by.length, 1);
+        assert.equal(ownerMessage.read_by[0].user_id, memberMe.id);
+        assert.equal(ownerMessage.reactions[0].reaction, "party");
+        assert.equal(ownerMessage.reactions[0].me, false);
+
+        const memberMessage = await apiRequest(
+          srv.baseUrl,
+          "POST",
+          `/api/classrooms/${featureClassId}/chat/messages`,
+          { jar: member, body: { body: "From member" } }
+        );
+        const memberView = await apiRequest(
+          srv.baseUrl,
+          "GET",
+          `/api/classrooms/${featureClassId}/chat/messages`,
+          { jar: member }
+        );
+        assert.deepEqual(
+          memberView.data.messages.find((row: any) => row.id === memberMessage.data.id).read_by,
+          [],
+          "only the sender sees who read a message"
+        );
+
+        // --- Direct message reactions and receipt ---------------------------
+        const dmSent = await apiRequest(
+          srv.baseUrl,
+          "POST",
+          `/api/dm/${ownerMe.id}/messages`,
+          { jar: member, body: { body: "DM reaction target" } }
+        );
+        assert.equal(dmSent.status, 201);
+        const dmId = dmSent.data.id;
+        const dmReaction = await apiRequest(
+          srv.baseUrl,
+          "PUT",
+          `/api/dm/${memberMe.id}/messages/${dmId}/reaction`,
+          { jar: owner, body: { reaction: "wow" } }
+        );
+        assert.equal(dmReaction.status, 200);
+        assert.deepEqual(
+          dmReaction.data.reactions.map((row: any) => [row.reaction, row.count]),
+          [["wow", 1]]
+        );
+        assert.equal(
+          (
+            await apiRequest(srv.baseUrl, "POST", `/api/dm/${memberMe.id}/read`, {
+              jar: owner,
+              body: {},
+            })
+          ).status,
+          200
+        );
+        const dmHistory = await apiRequest(
+          srv.baseUrl,
+          "GET",
+          `/api/dm/${ownerMe.id}/messages`,
+          { jar: member }
+        );
+        const dmRow = dmHistory.data.messages.find((row: any) => row.id === dmId);
+        assert.equal(dmRow.reactions[0].reaction, "wow");
+        assert.equal(dmRow.read_by.length, 1, "the sender sees that the peer read it");
+
+        const dmCrossTalk = await apiRequest(
+          srv.baseUrl,
+          "PUT",
+          `/api/dm/${outsiderMe.id}/messages/${dmId}/reaction`,
+          { jar: owner, body: { reaction: "like" } }
+        );
+        assert.ok(
+          dmCrossTalk.status === 403 || dmCrossTalk.status === 404,
+          "a reaction cannot escape its conversation"
+        );
+
+        // --- Flexible classroom settings ------------------------------------
+        const enableMemberEvents = await apiRequest(
+          srv.baseUrl,
+          "PATCH",
+          `/api/classrooms/${featureClassId}`,
+          { jar: owner, body: { members_can_create_events: true, chat_enabled: true } }
+        );
+        assert.equal(enableMemberEvents.status, 200);
+        assert.equal(enableMemberEvents.data.members_can_create_events, true);
+        assert.equal(enableMemberEvents.data.chat_enabled, true);
+
+        const starts = new Date(Date.now() + 3_600_000);
+        const ends = new Date(starts.getTime() + 2_700_000);
+        const memberEvent = await apiRequest(
+          srv.baseUrl,
+          "POST",
+          `/api/classrooms/${featureClassId}/events`,
+          {
+            jar: member,
+            body: {
+              title: "Member lesson",
+              starts_at: starts.toISOString(),
+              ends_at: ends.toISOString(),
+            },
+          }
+        );
+        assert.equal(memberEvent.status, 201);
+
+        const memberEdit = await apiRequest(
+          srv.baseUrl,
+          "PATCH",
+          `/api/classrooms/${featureClassId}/events/${memberEvent.data.id}`,
+          { jar: member, body: { title: "Changed by member" } }
+        );
+        assert.equal(memberEdit.status, 403, "members may create but not edit events");
+
+        assert.equal(
+          (
+            await apiRequest(srv.baseUrl, "PATCH", `/api/classrooms/${featureClassId}`, {
+              jar: owner,
+              body: { members_can_create_events: false },
+            })
+          ).status,
+          200
+        );
+        assert.equal(
+          (
+            await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${featureClassId}/events`, {
+              jar: member,
+              body: {
+                title: "Blocked lesson",
+                starts_at: starts.toISOString(),
+                ends_at: ends.toISOString(),
+              },
+            })
+          ).status,
+          403
+        );
+
+        const unknownSettingsField = await apiRequest(
+          srv.baseUrl,
+          "PATCH",
+          `/api/classrooms/${featureClassId}`,
+          { jar: owner, body: { members_can_create_events: true, role: "admin" } }
+        );
+        assert.equal(unknownSettingsField.status, 400);
+        assert.equal(unknownSettingsField.data.code, "UNKNOWN_FIELD");
+
+        // --- Push subscription hardening (SSRF + schema) ---------------------
+        assert.equal(isAllowedPushEndpoint("https://fcm.googleapis.com/wp/abc"), true);
+        assert.equal(isAllowedPushEndpoint("https://web.push.apple.com/abc"), true);
+        assert.equal(isAllowedPushEndpoint("https://evil.example/collect"), false);
+        assert.equal(isAllowedPushEndpoint("http://fcm.googleapis.com/wp/abc"), false);
+        assert.equal(isAllowedPushEndpoint("https://user:pass@fcm.googleapis.com/wp/abc"), false);
+        assert.equal(isAllowedPushEndpoint("https://fcm.googleapis.com.evil.example/x"), false);
+
+        const publicKey = await apiRequest(srv.baseUrl, "GET", "/api/push/public-key", {
+          jar: owner,
+        });
+        assert.equal(publicKey.status, 200);
+        assert.ok(publicKey.data.public_key.length > 40);
+
+        const subscribe = await apiRequest(srv.baseUrl, "POST", "/api/push/subscribe", {
+          jar: owner,
+          body: {
+            endpoint: "https://fcm.googleapis.com/wp/test-endpoint",
+            keys: { p256dh: "B".repeat(65), auth: "a".repeat(22) },
+          },
+        });
+        assert.equal(subscribe.status, 201);
+        assert.equal(
+          (
+            srv.db
+              .prepare("SELECT COUNT(*) AS count FROM push_subscriptions WHERE user_id = ?")
+              .get(ownerMe.id) as { count: number }
+          ).count,
+          1
+        );
+
+        const evilSubscribe = await apiRequest(srv.baseUrl, "POST", "/api/push/subscribe", {
+          jar: owner,
+          body: {
+            endpoint: "https://evil.example/collect",
+            keys: { p256dh: "B".repeat(65), auth: "a".repeat(22) },
+          },
+        });
+        assert.equal(evilSubscribe.status, 400);
+        assert.equal(evilSubscribe.data.code, "INVALID_SUBSCRIPTION");
+
+        const unknownSubscribeField = await apiRequest(
+          srv.baseUrl,
+          "POST",
+          "/api/push/subscribe",
+          {
+            jar: owner,
+            body: {
+              endpoint: "https://fcm.googleapis.com/wp/test-endpoint-2",
+              keys: { p256dh: "B".repeat(65), auth: "a".repeat(22) },
+              role: "admin",
+            },
+          }
+        );
+        assert.equal(unknownSubscribeField.status, 400);
+        assert.equal(unknownSubscribeField.data.code, "UNKNOWN_FIELD");
+
+        const unsubscribed = await apiRequest(srv.baseUrl, "DELETE", "/api/push/subscribe", {
+          jar: owner,
+          body: { endpoint: "https://fcm.googleapis.com/wp/test-endpoint" },
+        });
+        assert.equal(unsubscribed.status, 204);
+        assert.equal(
+          (
+            srv.db
+              .prepare("SELECT COUNT(*) AS count FROM push_subscriptions WHERE user_id = ?")
+              .get(ownerMe.id) as { count: number }
+          ).count,
+          0
+        );
+      }
+    );
+
     await runStep("Old databases upgrade to the latest schema idempotently", async () => {
       const oldDbPath = path.join(tmpDir, "old_schema.sqlite");
       const oldDb = new Database(oldDbPath);
@@ -2775,7 +3343,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 7);
+        assert.equal(version, 8);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -2837,7 +3405,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          7
+          8
         );
       } finally {
         await oldSrvAgain.close();

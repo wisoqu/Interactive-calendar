@@ -15,6 +15,7 @@ import {
 import { createAuthRouter } from "./server/routes/auth.ts";
 import { createClassroomRouter } from "./server/routes/classrooms.ts";
 import { createDirectMessageRouter } from "./server/routes/directMessages.ts";
+import { createPushRouter } from "./server/routes/push.ts";
 import type { RateLimitConfig, ServerOptions } from "./server/types.ts";
 
 export { initDatabase, hashPassword, verifyPassword };
@@ -147,6 +148,10 @@ export async function createServerApp(options: ServerOptions = {}) {
     enableRateLimit,
     rateLimits,
   });
+
+  const pushRouter = createPushRouter({ db: sqliteDb, enableRateLimit });
+  app.use("/push", pushRouter);
+  app.use("/api/push", pushRouter);
 
   app.use("/classrooms", classroomRouter);
   app.use("/api/classrooms", classroomRouter);

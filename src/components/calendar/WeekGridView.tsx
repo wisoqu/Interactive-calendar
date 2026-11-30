@@ -1,13 +1,8 @@
-import React from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
-import {
-  getEventDisplayHourForDay,
-  getEventsForDate,
-  getWeekHourSlots,
-  isSameLocalDay,
-  isTodayDate,
-} from "../../utils/calendarDate.ts";
+import { getEventsForDate, getWeekHourSlots, isTodayDate } from "../../utils/calendarDate.ts";
+import { HOUR_HEIGHT, layoutDay } from "../../utils/weekLayout.ts";
 import { localeFor } from "../../i18n/languages.ts";
 import { eventColorOption } from "../../utils/eventColors.ts";
 
@@ -21,6 +16,14 @@ interface WeekGridViewProps {
   onSelectEvent: (ev: CalendarEvent) => void;
 }
 
+function formatDuration(minutes: number, t: Translations): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours > 0 && rest > 0) return t.duration_hm.replace("{h}", String(hours)).replace("{m}", String(rest));
+  if (hours > 0) return t.duration_h.replace("{h}", String(hours));
+  return t.duration_m.replace("{m}", String(rest));
+}
+
 export const WeekGridView: React.FC<WeekGridViewProps> = ({
   weekDays,
   events,
@@ -32,13 +35,38 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
 }) => {
   const hourSlots = getWeekHourSlots(weekDays, events);
   const minHour = hourSlots[0] ?? 8;
+  const maxHour = hourSlots[hourSlots.length - 1] ?? 22;
   const locale = localeFor(lang);
+  const bodyHeight = (maxHour - minHour + 1) * HOUR_HEIGHT;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Keep the current hour in view on first render instead of starting at 08:00.
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const hour = Math.min(Math.max(now.getHours(), minHour), maxHour);
+    node.scrollTop = Math.max(0, (hour - minHour - 1) * HOUR_HEIGHT);
+  }, [minHour, maxHour]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const layouts = useMemo(
+    () =>
+      weekDays.map((day) =>
+        layoutDay(getEventsForDate(events, day), day, minHour, maxHour)
+      ),
+    [weekDays, events, minHour, maxHour]
+  );
 
   return (
     <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
-      <div className="min-w-[720px]">
-        <div className="grid grid-cols-8 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
-          <div className="py-2.5 text-center text-xs font-bold text-zinc-500 dark:text-zinc-400 border-r border-zinc-200 dark:border-zinc-700">
+      <div className="min-w-[760px]">
+        <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
+          <div className="flex items-center justify-center border-r border-zinc-200 py-2.5 text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
             {t.time}
           </div>
           {weekDays.map((day) => {
@@ -46,102 +74,143 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
             return (
               <div
                 key={day.toISOString()}
-                className={`py-2 text-center border-r last:border-r-0 border-zinc-200 dark:border-zinc-700 ${
+                className={`border-r border-zinc-200 py-2 text-center last:border-r-0 dark:border-zinc-700 ${
                   today ? "bg-zinc-200/70 dark:bg-zinc-700/60" : ""
                 }`}
               >
-                <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
                   {day.toLocaleDateString(locale, { weekday: "short" })}
                 </div>
-                <div className="text-sm font-extrabold text-zinc-900 dark:text-zinc-100 tabular-nums">
-                  {day.getDate()} {day.toLocaleDateString(locale, { month: "short" })}
+                <div
+                  className={`mt-0.5 text-sm font-extrabold tabular-nums ${
+                    today
+                      ? "mx-auto flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                      : "text-zinc-900 dark:text-zinc-100"
+                  }`}
+                >
+                  {day.getDate()}
                 </div>
               </div>
             );
           })}
         </div>
 
-        <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
-          {hourSlots.map((hour) => (
-            <div key={hour} className="grid grid-cols-8 min-h-[48px]">
-              <div className="p-1 text-center text-xs font-mono tabular-nums font-semibold text-zinc-500 dark:text-zinc-400 border-r border-zinc-200 dark:border-zinc-700 bg-zinc-50/60 dark:bg-zinc-950/40 select-none flex items-center justify-center">
-                {hour < 10 ? `0${hour}:00` : `${hour}:00`}
-              </div>
-
-              {weekDays.map((day) => {
-                const dayEvs = getEventsForDate(events, day);
-                const slotEvents = dayEvs.filter(
-                  (ev) => getEventDisplayHourForDay(ev, day, minHour) === hour
-                );
-
-                return (
-                  <div
-                    key={day.toISOString() + hour}
-                    onClick={() => {
-                      if (canManage) {
-                        onCreateForDateHour(day, hour);
-                      }
-                    }}
-                    className={`p-1 border-r last:border-r-0 border-zinc-200 dark:border-zinc-800 transition-colors space-y-1 relative group/slot ${
-                      canManage ? "hover:bg-zinc-50 dark:hover:bg-zinc-800/40 cursor-pointer" : ""
-                    }`}
-                  >
-                    {slotEvents.map((ev) => {
-                      const colorStyle = eventColorOption(ev.color);
-                      const startsOnDay = isSameLocalDay(new Date(ev.starts_at), day);
-                      const endsOnDay = isSameLocalDay(new Date(ev.ends_at), day);
-                      const timeRange = startsOnDay
-                        ? `${new Date(ev.starts_at).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                            hour12: false,
-                          })}${
-                            endsOnDay
-                              ? `–${new Date(ev.ends_at).toLocaleTimeString([], {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                  hour12: false,
-                                })}`
-                              : "→"
-                          }`
-                        : endsOnDay
-                        ? `→${new Date(ev.ends_at).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                            hour12: false,
-                          })}`
-                        : t.all_day;
-
-                      return (
-                        <button
-                          key={ev.id}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectEvent(ev);
-                          }}
-                          className={`w-full cursor-pointer rounded-sm border-y border-r border-l-[3px] border-zinc-300 p-1 text-left text-[11px] font-semibold text-zinc-900 transition hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
-                          style={{ borderLeftColor: colorStyle.hex }}
-                          title={`${ev.title} (${timeRange})`}
-                        >
-                          <div className="truncate">{ev.title}</div>
-                          <div className="text-[10px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                            {timeRange}
-                          </div>
-                        </button>
-                      );
-                    })}
-
-                    {canManage && slotEvents.length === 0 && (
-                      <span className="opacity-0 group-hover/slot:opacity-100 text-[10px] font-mono tabular-nums text-zinc-400 dark:text-zinc-600 flex items-center justify-center h-full">
-                        +{hour < 10 ? `0${hour}:00` : `${hour}:00`}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
+        <div ref={scrollRef} className="max-h-[70vh] overflow-y-auto">
+          <div className="relative grid grid-cols-[56px_repeat(7,minmax(0,1fr))]">
+            {/* Hour gutter + horizontal rules */}
+            <div className="sticky start-0 z-10 border-r border-zinc-200 bg-zinc-50/90 backdrop-blur dark:border-zinc-700 dark:bg-zinc-950/80">
+              {hourSlots.map((hour) => (
+                <div
+                  key={hour}
+                  className="flex items-start justify-center pt-1 text-[10px] font-mono font-semibold tabular-nums text-zinc-500 dark:text-zinc-400"
+                  style={{ height: HOUR_HEIGHT }}
+                >
+                  {hour < 10 ? `0${hour}:00` : `${hour}:00`}
+                </div>
+              ))}
             </div>
-          ))}
+
+            {weekDays.map((day, dayIndex) => {
+              const today = isTodayDate(day);
+              const positioned = layouts[dayIndex];
+              const nowTop =
+                ((now.getHours() * 60 + now.getMinutes() - minHour * 60) / 60) * HOUR_HEIGHT;
+              return (
+                <div
+                  key={`body-${day.toISOString()}`}
+                  className={`relative border-r border-zinc-200 last:border-r-0 dark:border-zinc-800 ${
+                    today ? "bg-amber-50/30 dark:bg-zinc-800/30" : ""
+                  }`}
+                  style={{ height: bodyHeight }}
+                  onClick={(event) => {
+                    if (!canManage) return;
+                    if ((event.target as HTMLElement).closest("button")) return;
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const offset = event.clientY - rect.top;
+                    const hour = Math.min(
+                      maxHour,
+                      minHour + Math.floor(offset / HOUR_HEIGHT)
+                    );
+                    onCreateForDateHour(day, hour);
+                  }}
+                >
+                  {hourSlots.map((hour) => (
+                    <div
+                      key={hour}
+                      className={`absolute inset-x-0 border-t ${
+                        hour === minHour
+                          ? "border-transparent"
+                          : "border-zinc-200/80 dark:border-zinc-800"
+                      }`}
+                      style={{ top: (hour - minHour) * HOUR_HEIGHT, height: HOUR_HEIGHT }}
+                    />
+                  ))}
+
+                  {today && nowTop >= 0 && nowTop <= bodyHeight && (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 z-20 border-t-2 border-red-500"
+                      style={{ top: nowTop }}
+                      aria-hidden="true"
+                    >
+                      <span className="absolute -start-1 -top-1.5 h-2.5 w-2.5 rounded-full bg-red-500" />
+                    </div>
+                  )}
+
+                  {positioned.map(({ ev, top, height, lane, lanes, startsHere, endsHere }) => {
+                    const colorStyle = eventColorOption(ev.color);
+                    const start = new Date(ev.starts_at);
+                    const end = new Date(ev.ends_at);
+                    const duration = Math.max(
+                      1,
+                      Math.round((end.getTime() - start.getTime()) / 60_000)
+                    );
+                    const time = `${start.toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    })}–${end.toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    })}`;
+                    const width = 100 / lanes;
+                    return (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onSelectEvent(ev);
+                        }}
+                        className={`absolute z-10 overflow-hidden rounded-md border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-1 text-left text-[11px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
+                        style={{
+                          top,
+                          height,
+                          left: `calc(${lane * width}% + 2px)`,
+                          width: `calc(${width}% - 4px)`,
+                          borderLeftColor: colorStyle.hex,
+                        }}
+                        title={`${ev.title} (${time})`}
+                      >
+                        <span className="block truncate leading-tight">{ev.title}</span>
+                        {height >= 36 && (
+                          <span className="mt-0.5 block truncate font-mono text-[9px] font-medium tabular-nums text-zinc-600 dark:text-zinc-300">
+                            {startsHere ? time : `→ ${time}`}
+                            {endsHere ? "" : " →"}
+                          </span>
+                        )}
+                        {height >= 58 && (
+                          <span className="mt-0.5 block truncate text-[9px] font-medium text-zinc-500 dark:text-zinc-400">
+                            {formatDuration(duration, t)}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

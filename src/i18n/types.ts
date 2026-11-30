@@ -293,6 +293,81 @@ export interface Translations {
   color_amber: string;
   color_rose: string;
   color_violet: string;
+  // Presence
+  online: string;
+  last_seen: string;
+  offline: string;
+  online_count: string;
+
+  // Reactions
+  reaction_like: string;
+  reaction_heart: string;
+  reaction_laugh: string;
+  reaction_wow: string;
+  reaction_sad: string;
+  reaction_party: string;
+  reaction_add: string;
+
+  // Read receipts
+  read_receipt_none: string;
+  read_receipt_all: string;
+  read_receipt_some: string;
+
+  // Push notifications
+  notifications_title: string;
+  notifications_desc: string;
+  notifications_enable: string;
+  notifications_disable: string;
+  notifications_enabled: string;
+  notifications_disabled: string;
+  notifications_denied: string;
+  notifications_denied_short: string;
+  notifications_denied_help: string;
+  notifications_unsupported: string;
+  notifications_unsupported_short: string;
+  notifications_test: string;
+  notifications_test_sent: string;
+  notifications_test_no_devices: string;
+  notifications_sound_hint: string;
+  notifications_show: string;
+  notifications_empty: string;
+  notifications_clear: string;
+  notifications_minimize: string;
+  notifications_expand: string;
+  notifications_hide: string;
+  notifications_on: string;
+  notifications_off: string;
+
+  // Classroom settings redesign
+  settings_general: string;
+  settings_general_desc: string;
+  settings_access: string;
+  settings_access_desc: string;
+  settings_permissions: string;
+  settings_permissions_desc: string;
+  members_can_create_events: string;
+  members_can_create_events_help: string;
+  settings_chat_label: string;
+  settings_chat_help: string;
+  settings_unsaved: string;
+  settings_reset: string;
+  settings_capacity_help: string;
+  settings_invite: string;
+  settings_invite_desc: string;
+  settings_summary: string;
+  settings_open: string;
+  settings_closed: string;
+  settings_full: string;
+  settings_members: string;
+  settings_events_role: string;
+  settings_quick_tip: string;
+  settings_saved_hint: string;
+
+  // Duration labels
+  duration_h: string;
+  duration_m: string;
+  duration_hm: string;
+
 }
 
 export type TranslationDict = Record<Language, Translations>;

@@ -2,7 +2,7 @@
 
 > [Оглавление документации](README.md) · [README проекта](../README.md) · [Обновление сервера](UPDATING.md)
 
-Документ описывает общий чат группы и личные сообщения (DM), а также результаты аудита клиентской и серверной памяти. Актуально для схемы БД **5**.
+Документ описывает общий чат группы и личные сообщения (DM), а также результаты аудита клиентской и серверной памяти. Актуально для схемы БД **8**.
 
 ---
 
@@ -38,6 +38,15 @@ SQLite (WAL): messages, direct_messages, *_read_state, *_preferences
 - `PATCH /api/classrooms/:id/chat` — владелец/админ включает или выключает чат.
 - `GET /api/classrooms/:id/chat/mutes` — кого пользователь заглушил в общем чате.
 - `PATCH /api/classrooms/:id/chat/mutes/:user_id` — `{ muted: true|false }`.
+- `PUT /api/classrooms/:id/chat/messages/:message_id/reaction` — `{ reaction }`; `DELETE` снимает реакцию.
+- `PUT /api/dm/:peer_id/messages/:message_id/reaction` / `DELETE` — то же для личных сообщений.
+
+### Реакции, прочтения и присутствие
+
+- Набор реакций фиксирован: `like`, `heart`, `laugh`, `wow`, `sad`, `party`. Одна реакция на пользователя и сообщение: повторное нажатие снимает, другая эмоция заменяет. Ответ содержит `reactions: [{ reaction, count, me, users }]`, где `users` ограничен 12 именами, а `count` точный.
+- `read_by` отдаётся **только для собственных сообщений** отправителя: в группе это список участников, у которых `chat_read_state.last_read_at >= created_at`, в личке — один собеседник. Чужие сообщения не раскрывают, кто их прочитал.
+- Присутствие обновляется на любом аутентифицированном запросе (`users.last_seen_at`), но не чаще раза в 30 секунд на пользователя. Список участников и контакты DM отдают `last_seen_at`; клиент считает онлайн, если прошло меньше 90 секунд.
+- Старые реакции и прочтения подтягиваются каждым пятым опросом (примерно раз в 20 секунд): клиент запрашивает последние 100 сообщений без `after` и обновляет уже загруженные элементы. Курсор `after` сам по себе их бы не увидел.
 - `GET /api/dm/conversations`, `GET /api/dm/summary` — контакты и общий счётчик.
 - `GET|POST /api/dm/:user_id/messages`, `POST /api/dm/:user_id/read`.
 - `PATCH /api/dm/:user_id/preferences` — `{ muted?, blocked? }`.
@@ -75,6 +84,8 @@ SQLite (WAL): messages, direct_messages, *_read_state, *_preferences
 | 3 | Polling «залипает» после быстрого закрытия/открытия | `classPollBusyRef` мог остаться `true` | ✅ Сбрасывается в cleanup и `finally` |
 | 4 | Массив сообщений растёт, пока панель открыта часами | Не было ограничения | ✅ Окно **400** последних сообщений; старые доступны через `before`; `loadOlder` не обрезается сразу |
 | 5 | Дубли сообщений при polling | Дедупликация по `id` | ✅ Без изменений |
+| 6 | Рост массива реакций при долгом опросе | Окно 400 сообщений + слияние по `id` с обновлением полей | ✅ Тест `mergeMessageWindow` |
+| 7 | Утечка подписок push | Уникальный `endpoint`, лимит 20 устройств на пользователя, удаление при 404/410 | ✅ Схема v8 |
 | 6 | Слушатели `keydown` / блокировка `body.overflow` | Удалялись и восстанавливались | ✅ Без изменений; тот же паттерн в модалке языка |
 | 7 | Object URL для аватарок | `URL.revokeObjectURL` в `finally` | ✅ Утечки нет |
 | 8 | Серверные кэши сообщений в RAM | Нет кэша; SQLite + prepared statements | ✅ Утечки нет |
@@ -99,7 +110,7 @@ SQLite (WAL): messages, direct_messages, *_read_state, *_preferences
 
 ```bash
 npm run lint     # типы
-npm test         # 37 проверок, включая mute/block, same-origin policy и схему 7
+npm test         # 40 проверок API + 6 DOM, включая mute/block, реакции, same-origin policy и схему 8
 npm run build    # production-сборка
 ```
 

@@ -3,6 +3,7 @@ import type { CookieOptions, NextFunction, Request, RequestHandler, Response } f
 import type Database from "better-sqlite3";
 import { avatarUrlFor, ensureOwnerMembership, getClassroomWithMeta } from "./db.ts";
 import { hashSessionToken } from "./crypto.ts";
+import { touchPresence } from "./presence.ts";
 import type {
   AppRequest,
   MemberRecord,
@@ -32,10 +33,12 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   // A username-scoped limit alone can be bypassed with credential stuffing
   // (one password, thousands of different logins). These two caps are per IP:
   // one counts every attempt, the other only failed credentials.
-  loginIp: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_LOGIN_IP_MAX", 60) },
+  // NAT-friendly ceilings: a school normally has hundreds of legitimate
+  // attempts per 15 minutes. Targeted per-account protection stays at 20.
+  loginIp: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_LOGIN_IP_MAX", 600) },
   loginFailure: {
     windowMs: 15 * 60 * 1000,
-    max: envPositiveInt("RATE_LIMIT_LOGIN_FAIL_MAX", 40),
+    max: envPositiveInt("RATE_LIMIT_LOGIN_FAIL_MAX", 200),
   },
   register: { windowMs: 60 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_REGISTER_MAX", 50) },
   resetRequest: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_RESET_REQUEST_MAX", 5) },
@@ -350,6 +353,8 @@ export function createRateLimiter(
  */
 export interface LoginFailureGate {
   middleware: RequestHandler;
+  /** Seconds until the failure budget frees up, or 0 when not blocked. */
+  retryAfterSeconds(req: Request): number;
   recordFailure(req: Request): void;
 }
 
@@ -402,6 +407,15 @@ export function createLoginFailureGate(
 
   return {
     middleware,
+    retryAfterSeconds(req: Request): number {
+      if (!enabled) return 0;
+      const now = Date.now();
+      const recent = (failures.get(clientIp(req)) || []).filter(
+        (timestamp) => timestamp > now - rule.windowMs
+      );
+      if (recent.length < rule.max) return 0;
+      return Math.max(1, Math.ceil((recent[0] + rule.windowMs - now) / 1000));
+    },
     recordFailure(req: Request) {
       if (!enabled) return;
       const now = Date.now();
@@ -485,6 +499,7 @@ export function createAuthenticateUser(db: Database.Database): RequestHandler {
       return;
     }
 
+    const presence = touchPresence(db, user.id);
     req.sessionId = session.session_id;
     req.user = {
       id: user.id,
@@ -492,6 +507,7 @@ export function createAuthenticateUser(db: Database.Database): RequestHandler {
       display_name: user.display_name || user.username,
       email: user.email || undefined,
       avatar_url: avatarUrlFor(user.id, user.avatar_version),
+      last_seen_at: presence || user.last_seen_at || null,
     };
     next();
   };

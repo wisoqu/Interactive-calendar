@@ -21,6 +21,7 @@ export interface Classroom {
   max_members?: number;
   member_count?: number;
   chat_enabled?: boolean;
+  members_can_create_events?: boolean;
   created_at: string;
 }
 
@@ -31,7 +32,30 @@ export interface ClassMember {
   display_name?: string;
   avatar_url?: string | null;
   role: ClassMemberRole;
+  last_seen_at?: string | null;
   created_at: string;
+}
+
+export type ReactionCode = "like" | "heart" | "laugh" | "wow" | "sad" | "party";
+
+export interface ReactionUser {
+  user_id: string;
+  display_name: string;
+  avatar_url?: string | null;
+}
+
+export interface ReactionSummary {
+  reaction: ReactionCode;
+  count: number;
+  me: boolean;
+  users: ReactionUser[];
+}
+
+export interface ReadReceipt {
+  user_id: string;
+  display_name: string;
+  avatar_url?: string | null;
+  read_at: string;
 }
 
 export interface ChatMessage {
@@ -43,6 +67,8 @@ export interface ChatMessage {
   sender_avatar_url?: string | null;
   body: string;
   created_at: string;
+  reactions?: ReactionSummary[];
+  read_by?: ReadReceipt[];
 }
 
 export interface DirectMessage {
@@ -54,6 +80,8 @@ export interface DirectMessage {
   sender_avatar_url?: string | null;
   body: string;
   created_at: string;
+  reactions?: ReactionSummary[];
+  read_by?: ReadReceipt[];
 }
 
 export interface DirectConversation {
@@ -61,6 +89,7 @@ export interface DirectConversation {
   username: string;
   display_name?: string;
   avatar_url?: string | null;
+  last_seen_at?: string | null;
   last_message: {
     body: string;
     created_at: string;
