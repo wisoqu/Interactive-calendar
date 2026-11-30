@@ -2,7 +2,7 @@
 
 > [Оглавление документации](README.md) · [README проекта](../README.md) · [API](api.md) · [Развёртывание](deployment.md)
 
-Документ фиксирует модель безопасности приложения и результат аудита от 28 ноября 2026 года по отчёту внешнего тестирования `soqu.duckdns.org`. Схема БД при тех изменениях не менялась (v7); текущая версия — **v8** (реакции, прочтения, присутствие, Web Push), миграция применяется автоматически при старте.
+Документ фиксирует модель безопасности приложения и результат аудита от 28 ноября 2026 года по отчёту внешнего тестирования `soqu.duckdns.org`. Схема БД при тех изменениях не менялась (v7); текущая версия — **v9** (реакции, прочтения, присутствие, Web Push, типы событий, адресные подгруппы, напоминания и ICS-подписка), миграция применяется автоматически при старте.
 
 ## 1. Что проверено и изменено
 
@@ -15,6 +15,7 @@
 | **Перечисление логинов** | Для несуществующего пользователя выполняется PBKDF2-проверка по фиктивному хешу, поэтому задержка ответа не отличается от неверного пароля существующего аккаунта. Текст ошибки единый. | `tests/verify.ts`, ручной замер |
 | **Валидация входных данных** | Явные allowlist-поля, `400 UNKNOWN_FIELD` для лишних ключей, строгий JSON (`strict: true`), ограничение тела 256 КБ; все значения уходят в SQLite только через prepared statements. | `npm test` |
 | **IDOR / приватность** | Аватар доступен только владельцу и пользователям, состоящим с ним в одной группе. Чужой/несуществующий `user_id` одинаково возвращает `404 AVATAR_NOT_FOUND`. Группы, события, чат и ЛС проверяют членство/роль на сервере. | Тест «Avatar upload…» |
+| **Публичная ICS-подписка** | Ссылка `/ics/:token.ics` — это bearer-секрет из 24 случайных байт (`base64url`), привязанный к одному пользователю. Неизвестный токен и пользователь без групп дают одинаковый `404`; ответ `Cache-Control: no-store`; ссылку можно обновить или удалить, старый токен сразу перестаёт работать. В фид попадают только события групп пользователя и адресованные ему подгруппы. | Тест «ICS feed keeps stable UIDs…» |
 | **Утечка исходников** | Production-сервер отдаёт только `dist`: `server.cjs`, `server.cjs.map`, любые `*.map`, dotfiles, `config.json`/`package.json`/Docker-файлы и traversal-варианты (`/assets/../server.cjs`, `%2e%2e`) возвращают `404`. Node-бандл теперь собирается без source map. | `curl -i http://127.0.0.1:3000/server.cjs` |
 | **DDoS / размер запроса** | Express JSON — 256 КБ; Node — `headersTimeout` 15 с, `requestTimeout` 60 с, не более 100 заголовков; Nginx в `install.sh` — `client_max_body_size 1M`, таймауты тела/заголовков 15 с. Rate-limit-хранилища ограничены 20 000 ключами и периодически чистятся. | `tests/install-sim.sh`, `tests/verify.ts` |
 | **Заголовки** | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `X-Permitted-Cross-Domain-Policies: none`, HSTS только по HTTPS. CSP в production: `script-src 'self'`, `frame-ancestors 'self'`, `base-uri 'self'`, `object-src 'none'`, `form-action 'self'` (шрифты и стили не ограничиваются, inline-обработчиков в `index.html` нет). API-ответы — `Cache-Control: no-store`. | `curl -I …/api/health` |
@@ -31,7 +32,7 @@
 ## 3. Быстрая проверка после обновления
 
 ```bash
-curl -fsS http://127.0.0.1:3000/api/health/db     # schema_version: 8
+curl -fsS http://127.0.0.1:3000/api/health/db     # schema_version: 9
 curl -sI http://127.0.0.1:3000/api/health         # Cache-Control: no-store, security headers
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/server.cjs        # 404
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/server.cjs.map    # 404

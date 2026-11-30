@@ -1,7 +1,14 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
-import type { CalendarEvent, EventColor } from "../types.ts";
+import type {
+  CalendarEvent,
+  ClassMember,
+  EventAudience,
+  EventColor,
+  EventType,
+  RsvpStatus,
+} from "../types.ts";
 import { ApiError, apiClient } from "../api/client.ts";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { formatLocalInput, getMonthName, getWeekDays } from "../utils/calendarDate.ts";
@@ -11,10 +18,14 @@ import { EventEditorModal } from "../components/calendar/EventEditorModal.tsx";
 import { localeFor } from "../i18n/languages.ts";
 import { MonthGridView } from "../components/calendar/MonthGridView.tsx";
 import { WeekGridView } from "../components/calendar/WeekGridView.tsx";
+import { WeekAgendaView } from "../components/calendar/WeekAgendaView.tsx";
+import { CalendarFeedCard } from "../components/calendar/CalendarFeedCard.tsx";
 import { EventListView } from "../components/calendar/EventListView.tsx";
+import { EVENT_TYPE_OPTIONS } from "../utils/eventTypes.ts";
 import {
   Calendar as CalendarIcon,
   CalendarDays,
+  CalendarRange,
   ChevronLeft,
   ChevronRight,
   Layers,
@@ -29,16 +40,41 @@ interface EditorDraft {
   startsAt: string;
   endsAt: string;
   color: EventColor;
+  eventType: EventType;
+  audience: EventAudience;
+  recipientIds: string[];
+  reminderMinutes: number | null;
+  reminderChannels: Array<"push" | "email">;
+}
+
+type ViewMode = "grid" | "week" | "agenda" | "list";
+
+function emptyDraft(startsAt: string, endsAt: string): EditorDraft {
+  return {
+    editingEventId: null,
+    title: "",
+    desc: "",
+    startsAt,
+    endsAt,
+    color: "zinc",
+    eventType: "general",
+    audience: "class",
+    recipientIds: [],
+    reminderMinutes: null,
+    reminderChannels: ["push"],
+  };
 }
 
 export const CalendarPage: React.FC = () => {
   const { currentClassroom, refreshClassrooms } = useAuth();
   const { lang, t } = useThemeLanguage();
   const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [members, setMembers] = useState<ClassMember[]>([]);
   const [pageError, setPageError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const [viewMode, setViewMode] = useState<"grid" | "week" | "list">("grid");
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [typeFilter, setTypeFilter] = useState<EventType | "all">("all");
   const [currentDate, setCurrentDate] = useState(new Date());
 
   const [editorDraft, setEditorDraft] = useState<EditorDraft | null>(null);
@@ -54,19 +90,16 @@ export const CalendarPage: React.FC = () => {
         const list = await apiClient.listEvents(currentClassroom.id, { signal });
         if (!signal?.aborted) {
           setEvents(list);
+          setViewingEvent((previous) =>
+            previous ? list.find((event) => event.id === previous.id) || previous : previous
+          );
         }
       } catch (err: unknown) {
         if ((err as { name?: string })?.name === "AbortError") return;
         if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
           await refreshClassrooms();
         }
-        setPageError(
-          getLocalizedApiError(
-            err,
-            lang,
-            t.error_generic
-          )
-        );
+        setPageError(getLocalizedApiError(err, lang, t.error_generic));
       } finally {
         if (!signal?.aborted) {
           setLoading(false);
@@ -82,6 +115,22 @@ export const CalendarPage: React.FC = () => {
     return () => controller.abort();
   }, [fetchEvents]);
 
+  useEffect(() => {
+    if (!editorDraft || !currentClassroom) return;
+    let active = true;
+    apiClient
+      .listMembers(currentClassroom.id)
+      .then((list) => {
+        if (active) setMembers(list);
+      })
+      .catch(() => {
+        if (active) setMembers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [editorDraft !== null, currentClassroom?.id]);
+
   const canManage =
     currentClassroom?.user_role === "owner" || currentClassroom?.user_role === "admin";
   // Creating is a separate permission: owners can let ordinary members add
@@ -92,27 +141,17 @@ export const CalendarPage: React.FC = () => {
     const now = new Date();
     now.setMinutes(0, 0, 0);
     const future = new Date(now.getTime() + 60 * 60 * 1000);
-    setEditorDraft({
-      editingEventId: null,
-      title: "",
-      desc: "",
-      startsAt: formatLocalInput(now.toISOString()),
-      endsAt: formatLocalInput(future.toISOString()),
-      color: "zinc",
-    });
+    setEditorDraft(
+      emptyDraft(formatLocalInput(now.toISOString()), formatLocalInput(future.toISOString()))
+    );
   };
 
   const handleOpenCreateFormForDate = (date: Date, defaultHour = 10) => {
     const target = new Date(date.getFullYear(), date.getMonth(), date.getDate(), defaultHour, 0);
     const future = new Date(target.getTime() + 60 * 60 * 1000);
-    setEditorDraft({
-      editingEventId: null,
-      title: "",
-      desc: "",
-      startsAt: formatLocalInput(target.toISOString()),
-      endsAt: formatLocalInput(future.toISOString()),
-      color: "zinc",
-    });
+    setEditorDraft(
+      emptyDraft(formatLocalInput(target.toISOString()), formatLocalInput(future.toISOString()))
+    );
   };
 
   const handleOpenEditForm = (ev: CalendarEvent) => {
@@ -123,6 +162,14 @@ export const CalendarPage: React.FC = () => {
       startsAt: formatLocalInput(ev.starts_at),
       endsAt: formatLocalInput(ev.ends_at),
       color: ev.color ?? "zinc",
+      eventType: ev.event_type ?? "general",
+      audience: ev.audience ?? "class",
+      recipientIds: ev.recipient_ids ?? [],
+      reminderMinutes: ev.reminder_minutes ?? null,
+      reminderChannels:
+        ev.reminder_channels && ev.reminder_channels.length > 0
+          ? ev.reminder_channels
+          : ["push"],
     });
   };
 
@@ -140,26 +187,30 @@ export const CalendarPage: React.FC = () => {
     startsAtIso: string;
     endsAtIso: string;
     color: EventColor;
+    eventType: EventType;
+    audience: EventAudience;
+    recipientIds: string[];
+    reminderMinutes: number | null;
+    reminderChannels: Array<"push" | "email">;
   }) => {
     if (!currentClassroom) return;
+    const body = {
+      title: payload.title,
+      description: payload.description,
+      starts_at: payload.startsAtIso,
+      ends_at: payload.endsAtIso,
+      color: payload.color,
+      event_type: payload.eventType,
+      audience: payload.audience,
+      recipient_ids: payload.audience === "subgroup" ? payload.recipientIds : [],
+      reminder_minutes: payload.reminderMinutes,
+      reminder_channels: payload.reminderChannels,
+    };
     try {
       if (editorDraft?.editingEventId) {
-        await apiClient.updateEvent(currentClassroom.id, editorDraft.editingEventId, {
-          title: payload.title,
-          description: payload.description,
-          starts_at: payload.startsAtIso,
-          ends_at: payload.endsAtIso,
-          color: payload.color,
-        });
+        await apiClient.updateEvent(currentClassroom.id, editorDraft.editingEventId, body);
       } else {
-        await apiClient.createEvent(
-          currentClassroom.id,
-          payload.title,
-          payload.description,
-          payload.startsAtIso,
-          payload.endsAtIso,
-          payload.color
-        );
+        await apiClient.createEvent(currentClassroom.id, body);
       }
 
       setEditorDraft(null);
@@ -168,13 +219,7 @@ export const CalendarPage: React.FC = () => {
       if (err instanceof ApiError && err.status === 403) {
         await refreshClassrooms();
       }
-      throw new Error(
-        getLocalizedApiError(
-          err,
-          lang,
-          t.error_generic
-        )
-      );
+      throw new Error(getLocalizedApiError(err, lang, t.error_generic));
     }
   };
 
@@ -189,22 +234,42 @@ export const CalendarPage: React.FC = () => {
         try {
           await apiClient.deleteEvent(currentClassroom.id, eventId);
           setEditorDraft(null);
+          setViewingEvent(null);
           await fetchEvents();
         } catch (err) {
           if (err instanceof ApiError && err.status === 403) {
             await refreshClassrooms();
           }
-          setPageError(
-            getLocalizedApiError(
-              err,
-              lang,
-              t.error_generic
-            )
-          );
+          setPageError(getLocalizedApiError(err, lang, t.error_generic));
         }
       },
     });
   };
+
+  const handleRsvp = async (status: RsvpStatus | null) => {
+    if (!currentClassroom || !viewingEvent) return;
+    const result = await apiClient.setEventRsvp(currentClassroom.id, viewingEvent.id, status);
+    const updated = {
+      ...viewingEvent,
+      going_count: result.going_count,
+      not_going_count: result.not_going_count,
+      my_rsvp: result.my_rsvp,
+    };
+    setViewingEvent(updated);
+    setEvents((previous) =>
+      previous.map((event) => (event.id === updated.id ? { ...event, ...updated } : event))
+    );
+  };
+
+  const weekDays = getWeekDays(currentDate);
+  const locale = localeFor(lang);
+  const filteredEvents = useMemo(
+    () =>
+      typeFilter === "all"
+        ? events
+        : events.filter((event) => (event.event_type || "general") === typeFilter),
+    [events, typeFilter]
+  );
 
   if (!currentClassroom) {
     return (
@@ -218,19 +283,22 @@ export const CalendarPage: React.FC = () => {
     );
   }
 
-  const weekDays = getWeekDays(currentDate);
-  const locale = localeFor(lang);
+  const viewButtonClass = (mode: ViewMode) =>
+    `flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+      viewMode === mode
+        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+        : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+    }`;
 
   return (
     <div id="calendar-view-container" className="space-y-6 py-2">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-zinc-200 dark:border-zinc-800 pb-5">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 flex items-center gap-2.5">
+      <div className="flex flex-col gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-3xl">
             <CalendarIcon className="h-6 w-6 shrink-0" />
             <span>{t.classroom_events}</span>
           </h1>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
             {t.sorted_schedules}{" "}
             <span className="font-bold text-zinc-900 dark:text-zinc-100">
               {currentClassroom.name}
@@ -243,7 +311,7 @@ export const CalendarPage: React.FC = () => {
             id="open-create-event-btn"
             type="button"
             onClick={handleOpenCreateForm}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer focus:outline-none whitespace-nowrap"
+            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 focus:outline-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
             <Plus className="h-4 w-4" />
             <span>{t.add_event}</span>
@@ -260,42 +328,21 @@ export const CalendarPage: React.FC = () => {
         </div>
       )}
 
-      {/* View Mode & Date Navigation Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="inline-flex rounded-full border border-zinc-200 bg-white p-1 shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
-          <button
-            type="button"
-            onClick={() => setViewMode("grid")}
-            className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-              viewMode === "grid"
-                ? "rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex max-w-full overflow-x-auto rounded-full border border-zinc-200 bg-white p-1 shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
+          <button type="button" onClick={() => setViewMode("grid")} className={viewButtonClass("grid")}>
             <CalendarDays className="h-3.5 w-3.5" />
             <span>{t.month}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("week")}
-            className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-              viewMode === "week"
-                ? "rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
+          <button type="button" onClick={() => setViewMode("week")} className={viewButtonClass("week")}>
             <Layers className="h-3.5 w-3.5" />
             <span>{t.week}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("list")}
-            className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-              viewMode === "list"
-                ? "rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            }`}
-          >
+          <button type="button" onClick={() => setViewMode("agenda")} className={viewButtonClass("agenda")}>
+            <CalendarRange className="h-3.5 w-3.5" />
+            <span>{t.agenda}</span>
+          </button>
+          <button type="button" onClick={() => setViewMode("list")} className={viewButtonClass("list")}>
             <List className="h-3.5 w-3.5" />
             <span>{t.list}</span>
           </button>
@@ -318,7 +365,7 @@ export const CalendarPage: React.FC = () => {
                   );
                 }
               }}
-              className="rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
+              className="cursor-pointer rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
               title={t.previous}
             >
               <ChevronLeft className="h-4 w-4" />
@@ -338,7 +385,7 @@ export const CalendarPage: React.FC = () => {
                   );
                 }
               }}
-              className="rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
+              className="cursor-pointer rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
               title={t.next}
             >
               <ChevronRight className="h-4 w-4" />
@@ -346,12 +393,12 @@ export const CalendarPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setCurrentDate(new Date())}
-              className="rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer whitespace-nowrap"
+              className="cursor-pointer whitespace-nowrap rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
             >
               {t.today}
             </button>
 
-            <span className="text-sm font-extrabold tracking-tight text-zinc-900 dark:text-zinc-100 px-2 tabular-nums">
+            <span className="px-1 text-sm font-extrabold tracking-tight text-zinc-900 tabular-nums dark:text-zinc-100">
               {viewMode === "grid"
                 ? getMonthName(currentDate, lang)
                 : `${weekDays[0].toLocaleDateString(locale, {
@@ -367,10 +414,40 @@ export const CalendarPage: React.FC = () => {
         )}
       </div>
 
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t.filter_type}>
+        <button
+          type="button"
+          onClick={() => setTypeFilter("all")}
+          aria-pressed={typeFilter === "all"}
+          className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
+            typeFilter === "all"
+              ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+              : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+          }`}
+        >
+          {t.all_types}
+        </button>
+        {EVENT_TYPE_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => setTypeFilter(option.value)}
+            aria-pressed={typeFilter === option.value}
+            className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
+              typeFilter === option.value
+                ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+            }`}
+          >
+            {t[option.labelKey]}
+          </button>
+        ))}
+      </div>
+
       {viewMode === "grid" && (
         <MonthGridView
           currentDate={currentDate}
-          events={events}
+          events={filteredEvents}
           canManage={canCreate}
           lang={lang}
           t={t}
@@ -382,7 +459,7 @@ export const CalendarPage: React.FC = () => {
       {viewMode === "week" && (
         <WeekGridView
           weekDays={weekDays}
-          events={events}
+          events={filteredEvents}
           canManage={canCreate}
           lang={lang}
           t={t}
@@ -391,9 +468,21 @@ export const CalendarPage: React.FC = () => {
         />
       )}
 
+      {viewMode === "agenda" && (
+        <WeekAgendaView
+          weekDays={weekDays}
+          events={filteredEvents}
+          canManage={canCreate}
+          lang={lang}
+          t={t}
+          onCreateForDate={(date) => handleOpenCreateFormForDate(date, 10)}
+          onSelectEvent={handleSelectEventItem}
+        />
+      )}
+
       {viewMode === "list" && (
         <EventListView
-          events={events}
+          events={filteredEvents}
           loading={loading}
           canManage={canManage}
           lang={lang}
@@ -403,11 +492,14 @@ export const CalendarPage: React.FC = () => {
         />
       )}
 
+      <CalendarFeedCard collapsible />
+
       <EventViewModal
         event={viewingEvent}
         lang={lang}
         t={t}
         onClose={() => setViewingEvent(null)}
+        onRsvp={handleRsvp}
       />
 
       <EventEditorModal
@@ -418,6 +510,12 @@ export const CalendarPage: React.FC = () => {
         initialStartsAt={editorDraft?.startsAt ?? ""}
         initialEndsAt={editorDraft?.endsAt ?? ""}
         initialColor={editorDraft?.color ?? "zinc"}
+        initialEventType={editorDraft?.eventType ?? "general"}
+        initialAudience={editorDraft?.audience ?? "class"}
+        initialRecipientIds={editorDraft?.recipientIds ?? []}
+        initialReminderMinutes={editorDraft?.reminderMinutes ?? null}
+        initialReminderChannels={editorDraft?.reminderChannels ?? ["push"]}
+        members={members}
         existingEvents={events}
         lang={lang}
         t={t}

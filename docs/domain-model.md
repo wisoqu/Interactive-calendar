@@ -103,6 +103,21 @@ A browser push endpoint opted in by one user.
 ### AppSetting (`app_settings`)
 Small key/value store for server-side settings that must survive a restart. Holds the generated VAPID key pair when `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` are not supplied via the environment.
 
+### EventRecipient (`event_recipients`)
+One row per selected member of a subgroup event. `event_id` and `user_id` are unique together and cascade with the event/classroom.
+
+### EventRsvp (`event_rsvps`)
+`event_id`, `user_id`, `status` (`going` / `not_going`), `updated_at`; one answer per member and event.
+
+### EventReminderDelivery (`event_reminder_deliveries`)
+Delivery ledger keyed by `(event_id, user_id, offset_minutes, channel)`. The primary key makes the reminder engine idempotent across restarts and offset changes.
+
+### EventCancellation (`event_cancellations`)
+Stable ICS `uid`, title, original times and `sequence` of a deleted event, retained for 180 days so subscribed calendars receive `STATUS:CANCELLED`. `audience` and the comma-wrapped `recipient_ids` snapshot keep subgroup cancellations visible only to their recipients in ICS feeds.
+
+### CalendarFeedToken (`calendar_feed_tokens`)
+Per-user secret for the public ICS URL (`token` primary key, `user_id` unique). Rotating replaces the token; deleting the row revokes the URL immediately.
+
 ### Event (`events`)
 A scheduled event occurring within a specific group.
 * `id`: unique identifier (`ev_...`).
@@ -113,6 +128,11 @@ A scheduled event occurring within a specific group.
 * `starts_at`: UTC ISO-8601 timestamp of event start.
 * `ends_at`: UTC ISO-8601 timestamp of event end.
 * `color`: one of `zinc` (default), `blue`, `emerald`, `amber`, `rose`, `violet`; a presentation hint chosen by the event editor, never used for access control.
+* `event_type`: `general` (default), `test`, `deadline` or `meeting`; supplies a default colour and the filter chips.
+* `audience`: `class` (default) or `subgroup`; subgroup visibility is resolved through `event_recipients`.
+* `sequence`: revision counter used by ICS clients to replace an event after an edit.
+* `reminder_minutes`: minutes before the start (`1…10080`), `NULL` when reminders are off.
+* `reminder_channels`: comma-separated subset of `push` and `email`.
 * `created_at`: UTC ISO-8601 timestamp of event creation.
 * `updated_at`: UTC ISO-8601 timestamp of last edit.
 

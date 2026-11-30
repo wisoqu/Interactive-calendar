@@ -114,3 +114,68 @@ export async function sendResetEmail(
     transporter.close();
   }
 }
+
+export async function sendEventReminderEmail(
+  toEmail: string,
+  username: string,
+  classroomName: string,
+  eventTitle: string,
+  startsAt: string,
+  minutesBefore: number
+): Promise<boolean> {
+  if (!isSmtpConfigured()) return false;
+
+  const host = process.env.SMTP_HOST!.trim();
+  const port = parseSmtpPort(process.env.SMTP_PORT);
+  const user = process.env.SMTP_USER!.trim();
+  const pass = process.env.SMTP_PASS!.trim();
+  const rawFrom = process.env.SMTP_FROM?.trim();
+  const secure = process.env.SMTP_SECURE === "true" || port === 465;
+  const from =
+    rawFrom && !rawFrom.includes("@example.com")
+      ? rawFrom
+      : `"Рабочее пространство" <${user}>`;
+
+  const when = new Date(startsAt);
+  const whenLabel = Number.isNaN(when.getTime())
+    ? startsAt
+    : `${when.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const safeTitle = escapeHtml(eventTitle);
+  const safeClassroom = escapeHtml(classroomName);
+  const safeUsername = escapeHtml(username);
+
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+  });
+
+  try {
+    await transporter.sendMail({
+      from,
+      to: toEmail,
+      subject: `Напоминание: ${eventTitle} — ${classroomName}`,
+      text: `Здравствуйте, ${username}!\n\nНапоминаем: «${eventTitle}» в группе «${classroomName}» начнётся ${whenLabel} (через ${minutesBefore} мин.).\n\nInteractive Calendar`,
+      html: `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; padding: 24px; background-color: #f4f4f5; color: #18181b;">
+          <div style="max-width: 480px; margin: 0 auto; background: #ffffff; border: 2px solid #18181b; padding: 28px;">
+            <h2 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 800;">Напоминание о событии</h2>
+            <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5;">Здравствуйте, <strong>${safeUsername}</strong>!</p>
+            <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5;">Событие <strong>«${safeTitle}»</strong> в группе <strong>«${safeClassroom}»</strong> начнётся <strong>${escapeHtml(whenLabel)}</strong> — через ${minutesBefore} мин.</p>
+            <p style="margin: 16px 0 0 0; font-size: 12px; color: #71717a;">Interactive Calendar</p>
+          </div>
+        </div>
+      `,
+    });
+    return true;
+  } catch (err) {
+    console.error("[SMTP ERROR] Не удалось отправить напоминание:", err);
+    return false;
+  } finally {
+    transporter.close();
+  }
+}

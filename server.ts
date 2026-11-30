@@ -16,6 +16,8 @@ import { createAuthRouter } from "./server/routes/auth.ts";
 import { createClassroomRouter } from "./server/routes/classrooms.ts";
 import { createDirectMessageRouter } from "./server/routes/directMessages.ts";
 import { createPushRouter } from "./server/routes/push.ts";
+import { createCalendarFeedRouter, createIcsRouter } from "./server/routes/calendar.ts";
+import { startReminderScheduler } from "./server/reminders.ts";
 import type { RateLimitConfig, ServerOptions } from "./server/types.ts";
 
 export { initDatabase, hashPassword, verifyPassword };
@@ -153,6 +155,16 @@ export async function createServerApp(options: ServerOptions = {}) {
   app.use("/push", pushRouter);
   app.use("/api/push", pushRouter);
 
+  const calendarFeedRouter = createCalendarFeedRouter({ db: sqliteDb, enableRateLimit });
+  app.use("/api/calendar", calendarFeedRouter);
+  const icsRouter = createIcsRouter({ db: sqliteDb, enableRateLimit });
+  app.use("/ics", icsRouter);
+
+  const stopReminderScheduler =
+    options.enableReminderScheduler === false
+      ? () => undefined
+      : startReminderScheduler(sqliteDb);
+
   app.use("/classrooms", classroomRouter);
   app.use("/api/classrooms", classroomRouter);
   app.use("/dm", directMessageRouter);
@@ -254,6 +266,7 @@ export async function createServerApp(options: ServerOptions = {}) {
     sqliteDb,
     close: () => {
       clearInterval(cleanupTimer);
+      stopReminderScheduler();
       try {
         sqliteDb.close();
       } catch {

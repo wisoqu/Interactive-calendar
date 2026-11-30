@@ -9,7 +9,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { CalendarEvent, EventColor } from "../../types.ts";
+import type {
+  CalendarEvent,
+  ClassMember,
+  EventAudience,
+  EventColor,
+  EventType,
+} from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
 import {
@@ -20,6 +26,7 @@ import {
 } from "../../utils/calendarDate.ts";
 import { AnalogClockPicker } from "./AnalogClockPicker.tsx";
 import { EVENT_COLOR_OPTIONS } from "../../utils/eventColors.ts";
+import { EVENT_TYPE_OPTIONS, REMINDER_OPTIONS, colorForEventType } from "../../utils/eventTypes.ts";
 
 interface EventEditorModalProps {
   open: boolean;
@@ -29,6 +36,12 @@ interface EventEditorModalProps {
   initialStartsAt: string;
   initialEndsAt: string;
   initialColor: EventColor;
+  initialEventType: EventType;
+  initialAudience: EventAudience;
+  initialRecipientIds: string[];
+  initialReminderMinutes: number | null;
+  initialReminderChannels: Array<"push" | "email">;
+  members: ClassMember[];
   existingEvents: CalendarEvent[];
   lang: Language;
   t: Translations;
@@ -39,6 +52,11 @@ interface EventEditorModalProps {
     startsAtIso: string;
     endsAtIso: string;
     color: EventColor;
+    eventType: EventType;
+    audience: EventAudience;
+    recipientIds: string[];
+    reminderMinutes: number | null;
+    reminderChannels: Array<"push" | "email">;
   }) => Promise<void>;
   onDelete?: (eventId: string) => void;
 }
@@ -90,6 +108,12 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   initialStartsAt,
   initialEndsAt,
   initialColor,
+  initialEventType,
+  initialAudience,
+  initialRecipientIds,
+  initialReminderMinutes,
+  initialReminderChannels,
+  members,
   existingEvents,
   lang,
   t,
@@ -102,6 +126,13 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   const [startsAt, setStartsAt] = useState(initialStartsAt);
   const [endsAt, setEndsAt] = useState(initialEndsAt);
   const [color, setColor] = useState<EventColor>(initialColor);
+  const [eventType, setEventType] = useState<EventType>(initialEventType);
+  const [audience, setAudience] = useState<EventAudience>(initialAudience);
+  const [recipientIds, setRecipientIds] = useState<string[]>(initialRecipientIds);
+  const [reminderMinutes, setReminderMinutes] = useState<number | null>(initialReminderMinutes);
+  const [reminderChannels, setReminderChannels] = useState<Array<"push" | "email">>(
+    initialReminderChannels
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -118,13 +149,31 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     setStartsAt(initialStartsAt);
     setEndsAt(initialEndsAt);
     setColor(initialColor);
+    setEventType(initialEventType);
+    setAudience(initialAudience);
+    setRecipientIds(initialRecipientIds);
+    setReminderMinutes(initialReminderMinutes);
+    setReminderChannels(initialReminderChannels);
     setFormError(null);
     setSubmitting(false);
     setDateTarget(null);
     setClockTarget(null);
     const base = initialStartsAt ? new Date(initialStartsAt) : new Date();
     setPickerMonth(Number.isNaN(base.getTime()) ? new Date() : base);
-  }, [open, editingEventId, initialTitle, initialDesc, initialStartsAt, initialEndsAt, initialColor]);
+  }, [
+    open,
+    editingEventId,
+    initialTitle,
+    initialDesc,
+    initialStartsAt,
+    initialEndsAt,
+    initialColor,
+    initialEventType,
+    initialAudience,
+    initialRecipientIds,
+    initialReminderMinutes,
+    initialReminderChannels,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -287,6 +336,11 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
         startsAtIso: s.toISOString(),
         endsAtIso: ex.toISOString(),
         color,
+        eventType,
+        audience,
+        recipientIds,
+        reminderMinutes,
+        reminderChannels,
       });
     } catch (err: any) {
       setFormError(err?.message || t.error_generic);
@@ -469,6 +523,171 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
               })}
             </div>
           </div>
+
+          <div>
+            <span className="mb-1.5 block text-xs font-bold text-zinc-700 dark:text-zinc-300">
+              {t.event_type}
+            </span>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {EVENT_TYPE_OPTIONS.map((option) => {
+                const selected = option.value === eventType;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      setEventType(option.value);
+                      setColor(colorForEventType(option.value));
+                    }}
+                    className={`rounded-xl border px-2 py-2 text-[11px] font-bold transition ${
+                      selected
+                        ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                        : "border-zinc-200 bg-white/80 text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
+                    }`}
+                  >
+                    {t[option.labelKey]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-zinc-200/90 bg-white/70 p-3 dark:border-zinc-700 dark:bg-zinc-800/40">
+            <span className="mb-2 block text-xs font-bold text-zinc-700 dark:text-zinc-300">
+              {t.audience}
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                aria-pressed={audience === "class"}
+                onClick={() => setAudience("class")}
+                className={`rounded-full border px-3 py-1.5 text-[11px] font-bold ${
+                  audience === "class"
+                    ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                    : "border-zinc-200 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"
+                }`}
+              >
+                {t.audience_class}
+              </button>
+              <button
+                type="button"
+                aria-pressed={audience === "subgroup"}
+                onClick={() => setAudience("subgroup")}
+                className={`rounded-full border px-3 py-1.5 text-[11px] font-bold ${
+                  audience === "subgroup"
+                    ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                    : "border-zinc-200 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"
+                }`}
+              >
+                {t.audience_subgroup}
+              </button>
+            </div>
+
+            {audience === "subgroup" && (
+              <div className="mt-2.5">
+                <p className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {t.recipients_hint}
+                </p>
+                <div className="mt-2 max-h-36 space-y-1 overflow-y-auto rounded-xl border border-zinc-200 bg-white/80 p-1.5 dark:border-zinc-700 dark:bg-zinc-900/60">
+                  {members
+                    .filter((member) => member.user_id !== undefined)
+                    .map((member) => {
+                      const checked = recipientIds.includes(member.user_id);
+                      return (
+                        <label
+                          key={member.user_id}
+                          className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setRecipientIds((previous) =>
+                                checked
+                                  ? previous.filter((id) => id !== member.user_id)
+                                  : [...previous, member.user_id]
+                              )
+                            }
+                            className="h-3.5 w-3.5 accent-zinc-900 dark:accent-zinc-100"
+                          />
+                          <span className="truncate">
+                            {member.display_name || member.username}
+                          </span>
+                        </label>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="event-reminder-select"
+                className="mb-1.5 block text-xs font-bold text-zinc-700 dark:text-zinc-300"
+              >
+                {t.reminder}
+              </label>
+              <select
+                id="event-reminder-select"
+                value={reminderMinutes === null ? "none" : String(reminderMinutes)}
+                onChange={(event) =>
+                  setReminderMinutes(
+                    event.target.value === "none" ? null : Number(event.target.value)
+                  )
+                }
+                className="block w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+              >
+                {REMINDER_OPTIONS.map((option) => (
+                  <option
+                    key={option.minutes === null ? "none" : option.minutes}
+                    value={option.minutes === null ? "none" : String(option.minutes)}
+                  >
+                    {t[option.labelKey]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <span className="mb-1.5 block text-xs font-bold text-zinc-700 dark:text-zinc-300">
+                {t.reminder_channels}
+              </span>
+              <div className="flex flex-wrap gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-800">
+                {(["push", "email"] as const).map((channel) => {
+                  const checked = reminderChannels.includes(channel);
+                  return (
+                    <label
+                      key={channel}
+                      className={`flex items-center gap-1.5 text-[11px] font-bold ${
+                        reminderMinutes === null ? "opacity-50" : ""
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={reminderMinutes === null}
+                        onChange={() =>
+                          setReminderChannels((previous) =>
+                            checked
+                              ? previous.filter((item) => item !== channel)
+                              : [...previous, channel]
+                          )
+                        }
+                        className="h-3.5 w-3.5 accent-zinc-900 dark:accent-zinc-100"
+                      />
+                      {channel === "push" ? t.channel_push : t.channel_email}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500">
+            {t.timezone_label}: {Intl.DateTimeFormat().resolvedOptions().timeZone}
+          </p>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {renderScheduleCard("start")}

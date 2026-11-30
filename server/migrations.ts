@@ -364,6 +364,81 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 9,
+    name: "event_types_audience_reminders",
+    up: (db) => {
+      addColumnIfMissing(db, "events", "event_type", "TEXT NOT NULL DEFAULT 'general'");
+      addColumnIfMissing(db, "events", "audience", "TEXT NOT NULL DEFAULT 'class'");
+      addColumnIfMissing(db, "events", "sequence", "INTEGER NOT NULL DEFAULT 0");
+      addColumnIfMissing(db, "events", "reminder_minutes", "INTEGER");
+      addColumnIfMissing(db, "events", "reminder_channels", "TEXT NOT NULL DEFAULT 'push'");
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS event_recipients (
+          event_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (event_id, user_id),
+          FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS event_rsvps (
+          event_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('going','not_going')),
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (event_id, user_id),
+          FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS event_reminder_deliveries (
+          event_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          offset_minutes INTEGER NOT NULL,
+          channel TEXT NOT NULL,
+          sent_at TEXT NOT NULL,
+          PRIMARY KEY (event_id, user_id, offset_minutes, channel),
+          FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS event_cancellations (
+          uid TEXT PRIMARY KEY,
+          classroom_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          starts_at TEXT NOT NULL,
+          ends_at TEXT NOT NULL,
+          sequence INTEGER NOT NULL,
+          audience TEXT NOT NULL DEFAULT 'class',
+          recipient_ids TEXT NOT NULL DEFAULT '',
+          canceled_at TEXT NOT NULL,
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS calendar_feed_tokens (
+          token TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL,
+          last_used_at TEXT,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_event_recipients_user
+          ON event_recipients(user_id);
+        CREATE INDEX IF NOT EXISTS idx_event_rsvps_event
+          ON event_rsvps(event_id);
+        CREATE INDEX IF NOT EXISTS idx_event_reminder_deliveries_event
+          ON event_reminder_deliveries(event_id);
+        CREATE INDEX IF NOT EXISTS idx_event_cancellations_classroom
+          ON event_cancellations(classroom_id);
+        CREATE INDEX IF NOT EXISTS idx_events_reminder
+          ON events(starts_at, reminder_minutes);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {
