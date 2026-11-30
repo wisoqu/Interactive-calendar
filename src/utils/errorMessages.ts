@@ -78,6 +78,10 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     ru: "Запрос отклонен политикой безопасности. Обновите страницу и попробуйте снова.",
     en: "Request rejected by security policy. Please reload the page and try again.",
   },
+  CORS_REJECTED: {
+    ru: "Запрос к API отклонён: неверный источник. Откройте сайт по его обычному адресу и повторите попытку.",
+    en: "The API request was rejected because its origin is not allowed. Open the site at its usual address and try again.",
+  },
   INVALID_NAME: {
     ru: "Название группы должно содержать от 2 до 100 символов.",
     en: "Group name must be between 2 and 100 characters.",

@@ -95,6 +95,10 @@ export interface RateLimitRule {
 
 export interface RateLimitConfig {
   login: RateLimitRule;
+  /** Broad anti-abuse cap for all login attempts from one IP. */
+  loginIp: RateLimitRule;
+  /** Per-IP cap for failed credentials only (credential stuffing). */
+  loginFailure: RateLimitRule;
   register: RateLimitRule;
   resetRequest: RateLimitRule;
   resetConfirm: RateLimitRule;

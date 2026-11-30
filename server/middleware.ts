@@ -1,6 +1,8 @@
+import path from "node:path";
 import type { CookieOptions, NextFunction, Request, RequestHandler, Response } from "express";
 import type Database from "better-sqlite3";
 import { avatarUrlFor, ensureOwnerMembership, getClassroomWithMeta } from "./db.ts";
+import { hashSessionToken } from "./crypto.ts";
 import type {
   AppRequest,
   MemberRecord,
@@ -27,6 +29,14 @@ function envPositiveInt(name: string, fallback: number): number {
  */
 export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   login: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_LOGIN_MAX", 20) },
+  // A username-scoped limit alone can be bypassed with credential stuffing
+  // (one password, thousands of different logins). These two caps are per IP:
+  // one counts every attempt, the other only failed credentials.
+  loginIp: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_LOGIN_IP_MAX", 60) },
+  loginFailure: {
+    windowMs: 15 * 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_LOGIN_FAIL_MAX", 40),
+  },
   register: { windowMs: 60 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_REGISTER_MAX", 50) },
   resetRequest: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_RESET_REQUEST_MAX", 5) },
   resetConfirm: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_RESET_CONFIRM_MAX", 15) },
@@ -46,6 +56,141 @@ export function bodyFieldKey(field: string): (req: Request) => string {
     const raw = (req.body as Record<string, unknown> | undefined)?.[field];
     return typeof raw === "string" ? raw.trim().toLowerCase().slice(0, 254) : "";
   };
+}
+
+/** API namespaces (including legacy root aliases) that are same-origin only. */
+export function isApiPath(requestPath: string): boolean {
+  // Express routing is case-insensitive by default, so the guard must be too;
+  // otherwise `/API/auth/login` would bypass the origin policy. Decode percent
+  // escapes and treat malformed escapes as API (fail closed).
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(requestPath);
+  } catch {
+    return true;
+  }
+  const normalized = decoded.replace(/\\/g, "/").toLowerCase();
+  return ["/api", "/auth", "/classrooms", "/dm", "/health"].some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`)
+  );
+}
+
+function clientIp(req: Request): string {
+  return req.ip || req.socket.remoteAddress || "unknown";
+}
+
+/** Canonical `scheme://host[:port]` for the request, including a trusted proxy's scheme. */
+function requestOrigin(req: Request): string | null {
+  const host = req.get("host");
+  if (!host) return null;
+  try {
+    return new URL(`${isSecureRequest(req) ? "https:" : "http:"}//${host}`).origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function normalizedOrigin(value: string): string | null {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Same-origin policy for the JSON API. The project is a single-origin SPA and
+ * does not need CORS at all, so cross-origin reads/writes and preflights are
+ * rejected instead of being reflected in `Access-Control-Allow-Origin`.
+ *
+ * This also replaces the old CSRF-only check: `Origin` is validated on every
+ * API request (including GET/OPTIONS), while `Referer` remains a fallback for
+ * state-changing requests from older browsers.
+ */
+export const originPolicyMiddleware: RequestHandler = (req, res, next) => {
+  if (!isApiPath(req.path)) {
+    next();
+    return;
+  }
+
+  res.append("Vary", "Origin");
+  const expected = requestOrigin(req);
+  const originHeader = req.headers.origin;
+
+  if (typeof originHeader === "string" && originHeader.trim()) {
+    if (!expected || normalizedOrigin(originHeader) !== expected) {
+      res.status(403).json({
+        code: "CORS_REJECTED",
+        detail: "Запросы к API разрешены только с этого же источника.",
+      });
+      return;
+    }
+  }
+
+  if (req.method === "OPTIONS") {
+    // Same-origin preflights are harmless; cross-origin requests were rejected
+    // above. Never emit Access-Control-Allow-* headers.
+    res.setHeader("Allow", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS");
+    res.status(204).end();
+    return;
+  }
+
+  const method = req.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD") {
+    const refererHeader = req.headers.referer;
+    if (
+      !originHeader &&
+      typeof refererHeader === "string" &&
+      refererHeader.trim() &&
+      (!expected || normalizedOrigin(refererHeader) !== expected)
+    ) {
+      res.status(403).json({
+        code: "CSRF_REJECTED",
+        detail: "Запрос отклонен политикой безопасности источника (CSRF).",
+      });
+      return;
+    }
+  }
+
+  next();
+};
+
+/**
+ * Production static files must never expose the Node bundle or source maps.
+ * Normalisation catches `/assets/../server.cjs` and percent-encoded variants.
+ */
+export function isSensitiveStaticPath(requestPath: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(requestPath);
+  } catch {
+    return true;
+  }
+  const normalized = path.posix.normalize(decoded.replace(/\\/g, "/"));
+  const normalizedLower = normalized.toLowerCase();
+  if (
+    normalizedLower === "/server.cjs" ||
+    normalizedLower.startsWith("/server.cjs/") ||
+    /\.map$/i.test(normalizedLower)
+  ) {
+    return true;
+  }
+  const basename = path.posix.basename(normalizedLower);
+  if (
+    [
+      "config.json",
+      "package.json",
+      "package-lock.json",
+      "dockerfile",
+      "docker-compose.yml",
+      "docker-compose.yaml",
+    ].includes(basename)
+  ) {
+    return true;
+  }
+  return normalized.split("/").some((segment) => segment.startsWith("."));
 }
 
 /**
@@ -77,6 +222,24 @@ export const securityHeadersMiddleware: RequestHandler = (req, res, next) => {
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+  // Keep the script policy strict in production: Vite emits one external module
+  // and index.html has no inline handlers. Development keeps 'unsafe-inline'
+  // for Vite's React-refresh preamble. Styles/fonts stay open so the optional
+  // Google Fonts sheet does not need a second policy.
+  const csp = [
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "form-action 'self'",
+    ...(process.env.NODE_ENV === "production" ? ["script-src 'self'"] : []),
+  ].join("; ");
+  res.setHeader("Content-Security-Policy", csp);
+  if (isApiPath(req.path)) {
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+  }
   // Only advertise HSTS over an actual HTTPS connection (never over plain HTTP,
   // where browsers would otherwise cache the upgrade and lock users out).
   if (isSecureRequest(req)) {
@@ -109,7 +272,7 @@ export const cookieParserMiddleware: RequestHandler = (req, _res, next) => {
 export function getCookieOptions(req: Request, includeMaxAge = true): CookieOptions {
   const options: CookieOptions = {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "strict",
     secure: isSecureRequest(req),
     path: "/",
   };
@@ -121,73 +284,8 @@ export function getCookieOptions(req: Request, includeMaxAge = true): CookieOpti
   return options;
 }
 
-/**
- * Defense-in-depth CSRF protection alongside SameSite=Lax cookies:
- * verifies that browser-supplied Origin/Referer headers on mutating requests match the target Host.
- */
-export const csrfOriginCheckMiddleware: RequestHandler = (req, res, next) => {
-  const method = req.method.toUpperCase();
-  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
-    next();
-    return;
-  }
 
-  const forwardedHost = req.headers["x-forwarded-host"];
-  const rawHost =
-    (typeof forwardedHost === "string" ? forwardedHost.split(",")[0].trim() : undefined) ||
-    req.get("host");
-
-  if (!rawHost) {
-    next();
-    return;
-  }
-
-  const expectedHost = rawHost.toLowerCase();
-  const originHeader = req.headers.origin;
-  const refererHeader = req.headers.referer;
-
-  if (typeof originHeader === "string" && originHeader.trim()) {
-    try {
-      const originHost = new URL(originHeader).host.toLowerCase();
-      if (originHost !== expectedHost) {
-        res.status(403).json({
-          code: "CSRF_REJECTED",
-          detail: "Запрос отклонен политикой безопасности источника (CSRF).",
-        });
-        return;
-      }
-    } catch {
-      res.status(403).json({
-        code: "CSRF_REJECTED",
-        detail: "Некорректный заголовок Origin.",
-      });
-      return;
-    }
-    next();
-    return;
-  }
-
-  if (typeof refererHeader === "string" && refererHeader.trim()) {
-    try {
-      const refererHost = new URL(refererHeader).host.toLowerCase();
-      if (refererHost !== expectedHost) {
-        res.status(403).json({
-          code: "CSRF_REJECTED",
-          detail: "Запрос отклонен политикой безопасности источника (CSRF).",
-        });
-        return;
-      }
-    } catch {
-      res.status(403).json({
-        code: "CSRF_REJECTED",
-        detail: "Некорректный заголовок Referer.",
-      });
-      return;
-    }
-  }
-
-  next();
-};
+const MAX_TRACKED_RATE_LIMIT_KEYS = 20_000;
 
 export function createRateLimiter(
   rule: RateLimitRule,
@@ -235,7 +333,88 @@ export function createRateLimiter(
 
     recent.push(now);
     hits.set(key, recent);
+    if (hits.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
+      const oldestKey = hits.keys().next().value;
+      if (typeof oldestKey === "string" && oldestKey !== key) hits.delete(oldestKey);
+    }
     next();
+  };
+}
+
+/**
+ * Per-IP guard for failed credentials. Unlike `createRateLimiter`, it records
+ * only actual password failures, so a class behind one NAT can still log in
+ * successfully after a few typing mistakes. Once the failure budget is spent,
+ * all login attempts from that IP get 429 with `Retry-After` until the oldest
+ * failure leaves the sliding window.
+ */
+export interface LoginFailureGate {
+  middleware: RequestHandler;
+  recordFailure(req: Request): void;
+}
+
+export function createLoginFailureGate(
+  rule: RateLimitRule,
+  enabled: boolean
+): LoginFailureGate {
+  const failures = new Map<string, number[]>();
+  let lastPrune = Date.now();
+
+  const prune = (now: number) => {
+    const cutoff = now - rule.windowMs;
+    for (const [key, timestamps] of failures.entries()) {
+      const fresh = timestamps.filter((timestamp) => timestamp > cutoff);
+      if (fresh.length === 0) failures.delete(key);
+      else failures.set(key, fresh);
+    }
+    if (failures.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
+      const oldestKey = failures.keys().next().value;
+      if (typeof oldestKey === "string") failures.delete(oldestKey);
+    }
+  };
+
+  const middleware: RequestHandler = (req, res, next) => {
+    if (!enabled) {
+      next();
+      return;
+    }
+    const now = Date.now();
+    if (now - lastPrune > 60_000) {
+      prune(now);
+      lastPrune = now;
+    }
+    const key = clientIp(req);
+    const recent = (failures.get(key) || []).filter((timestamp) => timestamp > now - rule.windowMs);
+    if (recent.length >= rule.max) {
+      const retryAfterSec = Math.max(
+        1,
+        Math.ceil((recent[0] + rule.windowMs - now) / 1000)
+      );
+      res.setHeader("Retry-After", String(retryAfterSec));
+      res.status(429).json({
+        code: "RATE_LIMITED",
+        detail: "Слишком много неудачных попыток входа. Повторите позже.",
+      });
+      return;
+    }
+    next();
+  };
+
+  return {
+    middleware,
+    recordFailure(req: Request) {
+      if (!enabled) return;
+      const now = Date.now();
+      const cutoff = now - rule.windowMs;
+      const key = clientIp(req);
+      const recent = (failures.get(key) || []).filter((timestamp) => timestamp > cutoff);
+      recent.push(now);
+      failures.set(key, recent);
+      if (failures.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
+        prune(now);
+        lastPrune = now;
+      }
+    },
   };
 }
 
@@ -260,9 +439,23 @@ export function createAuthenticateUser(db: Database.Database): RequestHandler {
       return;
     }
 
-    const session = db
+    const tokenHash = hashSessionToken(sessionId);
+    let session = db
       .prepare("SELECT * FROM sessions WHERE session_id = ? AND revoked_at IS NULL")
-      .get(sessionId) as SessionRecord | undefined;
+      .get(tokenHash) as SessionRecord | undefined;
+
+    // Backward compatibility: sessions created before token hashing are
+    // upgraded transparently on their next request.
+    if (!session) {
+      const legacy = db
+        .prepare("SELECT * FROM sessions WHERE session_id = ? AND revoked_at IS NULL")
+        .get(sessionId) as SessionRecord | undefined;
+      if (legacy) {
+        db.prepare("UPDATE sessions SET session_id = ? WHERE id = ?").run(tokenHash, legacy.id);
+        legacy.session_id = tokenHash;
+        session = legacy;
+      }
+    }
 
     if (!session) {
       res.status(401).json({
@@ -292,7 +485,7 @@ export function createAuthenticateUser(db: Database.Database): RequestHandler {
       return;
     }
 
-    req.sessionId = sessionId;
+    req.sessionId = session.session_id;
     req.user = {
       id: user.id,
       username: user.username,

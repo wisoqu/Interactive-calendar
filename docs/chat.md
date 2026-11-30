@@ -57,7 +57,7 @@ SQLite (WAL): messages, direct_messages, *_read_state, *_preferences
 
 ### Безопасность
 
-- Cookie-сессия `HttpOnly` + `SameSite=Lax`, проверка Origin/Referer для изменяющих запросов.
+- Cookie-сессия `HttpOnly` + `SameSite=Strict`, same-origin проверка Origin/Referer для API.
 - Allowlist полей: неизвестные ключи → `400 UNKNOWN_FIELD`.
 - Текст сообщений React выводит как текст (`whitespace-pre-wrap`), без `dangerouslySetInnerHTML`; HTML в сообщении остаётся строкой.
 - Rate limit: 30 сообщений в минуту на пользователя.
@@ -99,7 +99,7 @@ SQLite (WAL): messages, direct_messages, *_read_state, *_preferences
 
 ```bash
 npm run lint     # типы
-npm test         # 37 проверок, включая mute/block и схему 5
+npm test         # 37 проверок, включая mute/block, same-origin policy и схему 7
 npm run build    # production-сборка
 ```
 

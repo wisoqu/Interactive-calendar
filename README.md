@@ -51,7 +51,7 @@
    - Общий чат группы и **личные сообщения** в боковой панели: список контактов из общих групп, история, счётчики непрочитанных и возможность отключить общий чат владельцу/администратору. Можно **заглушить уведомления от конкретного человека** в общем чате и **заглушить или заблокировать** личный диалог — всё обратимо. Сообщения доставляются коротким polling-запросом, без WebSocket и внешних сервисов. Устройство и аудит памяти: [`docs/chat.md`](docs/chat.md).
 5. **Безопасность и восстановление доступа**
    - Асинхронное хеширование паролей алгоритмом `PBKDF2-SHA256` (100 000 итераций, уникальная соль, ограничение длины пароля 6–128 символов — без блокировки event loop).
-   - Серверные сессии строго через `HttpOnly` + `SameSite=Lax` cookie (токен никогда не передается в JSON и не хранится в `localStorage`/`sessionStorage`), проверка `Origin`/`Referer` для защиты от CSRF, защитные HTTP-заголовки (включая HSTS при HTTPS) и rate limiting на чувствительные маршруты. Лимиты привязаны к аккаунту (логин/email) и к пользователю для вступления по коду, поэтому целая группа за одним общим NAT не блокирует друг друга; значения настраиваются через `RATE_LIMIT_*` в `.env`.
+   - Серверные сессии строго через `HttpOnly` + `SameSite=Strict` cookie (токен никогда не передается в JSON и не хранится в `localStorage`/`sessionStorage`), API принимает только same-origin запросы (без CORS-рефлексии), защитные HTTP-заголовки (включая HSTS при HTTPS) и rate limiting на чувствительные маршруты. В базе хранится только SHA-256 дайджест сессионного токена. Вход ограничен одновременно по `IP + username`, по всем попыткам с IP и по неуспешным паролям с IP; неуспешный вход для несуществующего логина считает PBKDF2 с фиктивной солью, чтобы не выдавать существование аккаунта по времени. Лимиты привязаны к аккаунту (логин/email) и к пользователю для вступления по коду, поэтому пользователи за общим NAT не делят один счётчик; при этом остаётся общий бюджет на IP, чтобы credential stuffing не обходил лимит сменой логина. Значения настраиваются через `RATE_LIMIT_*` в `.env`.
    - Режимы регистрации: `REGISTRATION_MODE=open` (по умолчанию), `invite` (нужен общий `REGISTRATION_INVITE_CODE`) или `closed` (новые аккаунты запрещены; существующие пользователи входят как обычно). Неизвестные поля вроде `role` отклоняются, а не игнорируются.
    - Восстановление забытого пароля по 6-значному одноразовому коду через электронную почту (SMTP): на сервере хранится только `SHA-256` хеш кода (срок действия — 15 минут, блокировка после 5 неудачных попыток, без раскрытия наличия email в базе), а при смене пароля все прежние сессии автоматически отзываются.
 6. **Адаптивный интерфейс**
@@ -358,12 +358,19 @@ bash /opt/interactive-calendar/install.sh --domain calendar.example.ru --email a
        listen [::]:80;
        server_name calendar.example.ru; # укажите ваш домен
 
+       server_tokens off;
+       client_max_body_size 1M;
+       client_body_timeout 15s;
+       client_header_timeout 15s;
+       send_timeout 30s;
+
        location / {
            proxy_pass http://127.0.0.1:3000;
            proxy_http_version 1.1;
            proxy_set_header Upgrade $http_upgrade;
            proxy_set_header Connection 'upgrade';
-           proxy_set_header Host $host;
+           # Preserve a non-standard :port for the same-origin Origin check.
+           proxy_set_header Host $http_host;
            proxy_set_header X-Real-IP $remote_addr;
            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
            proxy_set_header X-Forwarded-Proto $scheme;
@@ -448,6 +455,7 @@ npm start
 | [`docs/api.md`](docs/api.md) | REST API, права доступа, лимиты и коды ошибок |
 | [`docs/deployment.md`](docs/deployment.md) | Docker-образ, переменные `.env`, Nginx/Certbot, бэкапы и диагностика |
 | [`docs/chat.md`](docs/chat.md) | Polling-архитектура чата, mute/block и аудит потребления памяти |
+| [`docs/security.md`](docs/security.md) | Модель безопасности, CORS/same-origin, брутфорс, cookie и аудит статики |
 | [`docs/decisions.md`](docs/decisions.md) | ADR: почему выбраны SQLite, cookie-сессии, RBAC, Node 24 и polling |
 
 ---
@@ -478,7 +486,7 @@ Interactive-calendar/
 │   ├── db.ts                          # Инициализация SQLite (WAL, FK ON DELETE CASCADE), очистка
 │   ├── migrations.ts                  # Версионированные миграции до schema_version 7
 │   ├── mailer.ts                      # Отправка SMTP-писем (RU/EN) с таймаутами
-│   ├── middleware.ts                  # Сессии (HttpOnly + SameSite=Lax), CSRF, rate limit, RBAC
+│   ├── middleware.ts                  # Сессии (HttpOnly + SameSite=Strict), same-origin policy, rate limit, RBAC
 │   └── routes/
 │       ├── auth.ts                    # Регистрация, вход, выход, статус SMTP, сброс пароля
 │       ├── classrooms.ts              # Группы, участники, события и общий чат
@@ -495,6 +503,7 @@ Interactive-calendar/
 │   ├── domain-model.md                # Сущности, роли и инварианты
 │   ├── deployment.md                  # Docker, .env, Nginx, бэкапы
 │   ├── chat.md                        # Устройство чата и аудит памяти
+│   ├── security.md                    # Модель безопасности и результаты аудита
 │   └── decisions.md                   # Architecture Decision Records
 ├── Dockerfile                         # Многоэтапная сборка минимального non-root production-образа
 ├── docker-entrypoint.sh               # Инициализация прав /app/data и запуск от пользователя node

@@ -62,6 +62,15 @@ export function hashResetCode(code: string): string {
   return crypto.createHash("sha256").update(code).digest("hex");
 }
 
+/**
+ * Session cookies are 256-bit random tokens, so a fast one-way hash is enough
+ * to make a stolen SQLite snapshot useless for session replay. The prefix keeps
+ * old plaintext rows distinguishable during the compatibility upgrade.
+ */
+export function hashSessionToken(token: string): string {
+  return `sha256$${crypto.createHash("sha256").update(token).digest("hex")}`;
+}
+
 export function verifyResetCodeHash(code: string, storedHash: string): boolean {
   try {
     const calculatedHex = hashResetCode(code);
