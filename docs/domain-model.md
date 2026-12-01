@@ -185,7 +185,7 @@ One-time 6-digit email verification code for password recovery.
 
 1. **Single Enrollment per Classroom**: A user can belong to a classroom at most once (`UNIQUE(user_id, classroom_id)`).
 2. **Case-Insensitive Identity Uniqueness**: Two accounts cannot differ only in capitalization of `username` or `email`.
-3. **Explicit Ownership**: Every classroom has a single `owner`. The owner cannot leave or be removed from their own classroom; to disband the group, the owner deletes the classroom (which cascades via SQLite foreign keys to its events, memberships and class-store cards).
+3. **Explicit Ownership**: Every classroom has a single `owner`. The owner cannot leave or be removed from their own classroom; to disband the group, the owner deletes the classroom. Every class-scoped row (memberships, events and all event children, messages and reactions, read state, mutes and class-store cards) is removed by SQLite foreign keys; user-scoped rows (direct messages, push subscriptions, feed tokens, sessions) remain. Event cancellation tombstones are class-scoped and therefore do not survive, so deleting a group does not emit `STATUS:CANCELLED` to ICS subscribers.
 4. **Strict Role Hierarchy**:
    * `member` cannot edit or delete events, manage members, or change classroom settings. Creation is allowed only while `members_can_create_events = 1`.
    * `admin` cannot modify classroom settings (`PATCH /api/classrooms/:id`), cannot assign the `admin` role, and cannot remove the `owner` or another `admin`.

@@ -124,20 +124,33 @@ export function loadEventExtras(
     result.set(id, { recipient_ids: [], going_count: 0, not_going_count: 0, my_rsvp: null });
   }
 
+  // Only current members are recipients. A stale row must not be returned
+  // after someone leaves: the editor would otherwise prefill that removed user
+  // and the next PATCH would fail validation.
   const recipients = db
-    .prepare(`SELECT event_id, user_id FROM event_recipients WHERE event_id IN (${placeholders})`)
+    .prepare(
+      `SELECT er.event_id, er.user_id
+       FROM event_recipients er
+       JOIN events e ON e.id = er.event_id
+       JOIN members m ON m.classroom_id = e.classroom_id AND m.user_id = er.user_id
+       WHERE er.event_id IN (${placeholders})`
+    )
     .all(...ids) as Array<{ event_id: string; user_id: string }>;
   for (const row of recipients) {
     result.get(row.event_id)?.recipient_ids.push(row.user_id);
   }
 
+  // RSVP counters describe the current audience, not people who have left the
+  // classroom. This also keeps the viewer's own RSVP absent after they leave.
   const rsvps = db
     .prepare(
-      `SELECT event_id, status, COUNT(*) AS count,
-              MAX(CASE WHEN user_id = ? THEN status END) AS my_status
-       FROM event_rsvps
-       WHERE event_id IN (${placeholders})
-       GROUP BY event_id, status`
+      `SELECT r.event_id, r.status, COUNT(*) AS count,
+              MAX(CASE WHEN r.user_id = ? THEN r.status END) AS my_status
+       FROM event_rsvps r
+       JOIN events e ON e.id = r.event_id
+       JOIN members m ON m.classroom_id = e.classroom_id AND m.user_id = r.user_id
+       WHERE r.event_id IN (${placeholders})
+       GROUP BY r.event_id, r.status`
     )
     .all(viewerId, ...ids) as Array<{
     event_id: string;

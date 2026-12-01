@@ -259,6 +259,8 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "message": "Класс и все связанные записи удалены."
   }
   ```
+* **Cascade**: every class-scoped row is removed by SQLite foreign keys — memberships, events and all event children (`event_recipients`, `event_rsvps`, `event_reminder_deliveries`, `event_cancellations`), messages and their reactions, `chat_read_state`, `class_chat_mutes` and `class_board_items`. User-scoped data (direct messages, push subscriptions, calendar feed tokens, sessions) survives: deleting a classroom is not account deletion.
+* **ICS caveat**: a deleted classroom does not emit `STATUS:CANCELLED` for its events; its cancellation tombstones are deleted with the class. An existing feed URL returns `404` once the user has no remaining classrooms, and calendar clients may keep already-downloaded events until they discard the subscription. Cancel events individually before disbanding a group if subscribers need an explicit cancellation.
 
 ---
 

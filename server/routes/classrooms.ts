@@ -830,7 +830,33 @@ export function createClassroomRouter({
         return;
       }
 
-      db.prepare("DELETE FROM members WHERE id = ?").run(member_id);
+      // Removing a membership is not only a members-table operation. The
+      // user's subgroup targeting, RSVP, reminder ledger, read cursor and mute
+      // preferences are classroom-scoped state; leaving them behind would make
+      // event counters wrong and would resurrect stale state after a rejoin.
+      db.transaction(() => {
+        db.prepare(
+          `DELETE FROM event_recipients
+           WHERE user_id = ? AND event_id IN (SELECT id FROM events WHERE classroom_id = ?)`
+        ).run(targetMember.user_id, classroom.id);
+        db.prepare(
+          `DELETE FROM event_rsvps
+           WHERE user_id = ? AND event_id IN (SELECT id FROM events WHERE classroom_id = ?)`
+        ).run(targetMember.user_id, classroom.id);
+        db.prepare(
+          `DELETE FROM event_reminder_deliveries
+           WHERE user_id = ? AND event_id IN (SELECT id FROM events WHERE classroom_id = ?)`
+        ).run(targetMember.user_id, classroom.id);
+        db.prepare(
+          "DELETE FROM chat_read_state WHERE user_id = ? AND classroom_id = ?"
+        ).run(targetMember.user_id, classroom.id);
+        db.prepare(
+          `DELETE FROM class_chat_mutes
+           WHERE classroom_id = ? AND (user_id = ? OR sender_id = ?)`
+        ).run(classroom.id, targetMember.user_id, targetMember.user_id);
+        db.prepare("DELETE FROM members WHERE id = ?").run(member_id);
+      })();
+
       res.json({ success: true, message: "Участник удален из группы." });
     }
   );
@@ -838,10 +864,11 @@ export function createClassroomRouter({
   // --- Classroom Chat (group chat tied to one classroom) ---
 
   function getChatAnchor(classroomId: string, messageId: string) {
+    // A cursor may point at a message that was soft-deleted after the client
+    // loaded it. The row still defines a stable (created_at, rowid) position;
+    // the page query itself filters deleted messages out.
     return db
-      .prepare(
-        "SELECT rowid, created_at FROM messages WHERE id = ? AND classroom_id = ? AND deleted_at IS NULL"
-      )
+      .prepare("SELECT rowid, created_at FROM messages WHERE id = ? AND classroom_id = ?")
       .get(messageId, classroomId) as { rowid: number; created_at: string } | undefined;
   }
 

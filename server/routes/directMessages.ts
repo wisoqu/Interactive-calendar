@@ -361,7 +361,7 @@ export function createDirectMessageRouter({
       db
         .prepare(
           `SELECT rowid, created_at FROM direct_messages
-           WHERE id = ? AND deleted_at IS NULL
+           WHERE id = ?
              AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))`
         )
         .get(messageId, ...pairParams) as { rowid: number; created_at: string } | undefined;
