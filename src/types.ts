@@ -82,6 +82,14 @@ export interface ClassMember {
   created_at: string;
 }
 
+export interface ClassroomBan {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_url?: string | null;
+  created_at: string;
+}
+
 export type ReactionCode = "like" | "heart" | "laugh" | "wow" | "sad" | "party";
 
 export interface ReactionUser {

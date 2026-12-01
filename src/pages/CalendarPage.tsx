@@ -468,19 +468,12 @@ export const CalendarPage: React.FC = () => {
 
   return (
     <div id="calendar-view-container" className="space-y-6 py-2">
-      <div className="relative overflow-hidden rounded-[24px] border border-zinc-200/80 bg-gradient-to-br from-white via-white to-amber-50/70 p-4 shadow-sm dark:border-zinc-700/80 dark:from-zinc-900 dark:via-zinc-900 dark:to-amber-950/20 sm:rounded-[28px] sm:p-6">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-amber-300/25 blur-3xl dark:bg-amber-500/10"
-        />
-        <div className="relative flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 via-orange-400 to-amber-300 text-white shadow-lg shadow-orange-500/25">
-            <CalendarIcon className="h-6 w-6" />
-          </span>
           <div className="min-w-0">
-            <h1 className="text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-3xl">
-              {t.classroom_events}
+            <h1 className="flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-3xl">
+              <CalendarIcon className="h-6 w-6 shrink-0" />
+              <span>{t.classroom_events}</span>
             </h1>
             <p className="mt-1 line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">
               {t.sorted_schedules}{" "}
@@ -514,7 +507,6 @@ export const CalendarPage: React.FC = () => {
               <span>{t.add_event}</span>
             </button>
           )}
-        </div>
         </div>
       </div>
 

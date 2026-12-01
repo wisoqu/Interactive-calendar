@@ -139,7 +139,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "telegram_username": "ivan_petrov"
   }
   ```
-* **Behavior**: `display_name` is the visible name in groups, chats and events; it is not unique and does not affect login. It can be changed without a password. `username` is the unique login handle: changing it requires the correct `current_password`, is case-insensitively unique, and keeps sessions/memberships because they are linked by `id`. Both name values are trimmed, 3–50 characters; repeated spaces are collapsed in the display name and rejected in the username. `bio` is at most 600 characters and may be cleared with `null` or `""`; `birth_date` is a real `YYYY-MM-DD` date between 1900-01-01 and today, or `null`. `birthday_visible` is a boolean: when `true` (the default), peers in shared groups see only `MM-DD`, never the year; `false` removes the birthday from the roster and calendar. `telegram_username` is optional and may be cleared with `null` or `""`. Sending no actual change returns `400 NO_CHANGES`.
+* **Behavior**: `display_name` is the visible name in groups, chats and events; it is not unique and does not affect login. It can be changed without a password. `username` is the unique login handle: changing it requires the correct `current_password`, is case-insensitively unique, and keeps sessions/memberships because they are linked by `id`. Both name values are trimmed, 3–50 characters; repeated spaces are collapsed in the display name and rejected in the username. `bio` is at most 600 characters and may be cleared with `null` or `""`; `birth_date` is a real `YYYY-MM-DD` date between 1900-01-01 and today, or `null`. `birthday_visible` is a boolean: when `true` (the default), peers in shared groups see only `MM-DD`, never the year; `false` removes the birthday from the roster and calendar. `telegram_username` is optional and may be cleared with `null` or `""`; when present it must be `@`-prefixed on input (the `@` is stripped before storage) and match 5–32 characters starting with a Latin letter, followed by letters, digits or `_` (`400 INVALID_TELEGRAM_USERNAME`). Sending no actual change returns `400 NO_CHANGES`.
 * **Errors**: `400 INVALID_DISPLAY_NAME`, `400 INVALID_USERNAME`, `400 USERNAME_TAKEN`, `400 INVALID_CURRENT_PASSWORD`, `400 INVALID_BIO`, `400 INVALID_BIRTH_DATE`, `400 INVALID_BIRTHDAY_VISIBILITY`, `400 INVALID_TELEGRAM_USERNAME`, `400 NO_CHANGES`, `400 UNKNOWN_FIELD`.
 
 ### Complete Onboarding
@@ -175,7 +175,7 @@ Titles are 1–80 characters, `date_at` is a real `YYYY-MM-DD` between 1900 and 
   ```json
   { "image": "data:image/png;base64,..." }
   ```
-* **Behavior**: Accepts PNG/JPEG up to 300 KB decoded and max 1024×1024; the client centre-crops to 256×256. The file is stored in `data/avatars/` and served by `GET /api/auth/avatar/:user_id` only to authenticated users. Every upload increments `users.avatar_version` for cache busting.
+* **Behavior**: Accepts PNG/JPEG up to 300 KB decoded and max 1024×1024; the client centre-crops to 256×256. The file is stored in `data/avatars/` and served by `GET /api/auth/avatar/:user_id/:version` only to authenticated users who share a group with the owner. Every upload increments `users.avatar_version`, writes the new revision, and deletes the previous revision from disk. The revision is part of the path (not only a query string), so a proxy that ignores query strings cannot keep serving the old face. A request for an older revision returns `404`; the response is `private, immutable`, safe because each path is unique.
 
 ### Password Reset Request
 * **Path**: `POST /api/auth/password-reset/request`
@@ -313,7 +313,7 @@ Titles are 1–80 characters, `date_at` is a real `YYYY-MM-DD` between 1900 and 
       "user_id": "usr_902341ab12cd34ef",
       "display_name": "Иван Петров",
       "username": "ivan_petrov",
-      "avatar_url": "/api/auth/users/usr_902341ab12cd34ef/avatar?v=1",
+      "avatar_url": "/api/auth/avatar/usr_902341ab12cd34ef/1",
       "date_at": "2027-02-28",
       "month_day": "02-29"
     }
@@ -346,6 +346,12 @@ Titles are 1–80 characters, `date_at` is a real `YYYY-MM-DD` between 1900 and 
 ### Remove Member / Leave Classroom
 * **Path**: `DELETE /api/classrooms/:classroom_id/members/:member_id`
 * **Permissions**: Non-owner self-leave allowed; `owner` can remove `admin`/`member`; `admin` can remove `member`. `owner` cannot be removed (`400`, `OWNER_IMMUTABLE`).
+
+### Owner Denylist
+* **Paths**: `GET /api/classrooms/:classroom_id/bans`, `POST /api/classrooms/:classroom_id/bans`, `DELETE /api/classrooms/:classroom_id/bans/:user_id`.
+* **Permissions**: group owner only (`403 FORBIDDEN_OWNER_ONLY` for admins and members).
+* **Behavior**: a ban survives the membership row. `POST` accepts `{ "username": "maria_sidorova" }` (a leading `@` is accepted); it removes the current membership and its group-scoped RSVP/read/mute state, or stores the ban in advance for a non-member. Every join path checks the denylist: `POST /api/classrooms/join` and `POST /api/classrooms/:classroom_id/members` both return `403 CLASSROOM_BANNED`. Unbanning restores the invite-code path. The owner cannot ban themselves (`400 OWNER_IMMUTABLE`); unbanning an absent row returns `404 BAN_NOT_FOUND`.
+* **Response (200 OK)**: ban objects `{ user_id, username, display_name, avatar_url, created_at }`.
 
 ---
 
@@ -547,7 +553,7 @@ Web Push is optional and self-contained: the server stores browser subscriptions
 ## 9. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 13 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 14 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`; profile/key-date and normal chat routes keep this small limit, while photo uploads (`chat/messages` and `schedule` POST) accept up to `6mb` JSON and Nginx caps bodies at `8M`:
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }

@@ -47,6 +47,7 @@ export const Avatar: React.FC<AvatarProps> = ({ username, url, size = "md", clas
     >
       {url && !failed ? (
         <img
+          key={url}
           src={url}
           alt=""
           className="h-full w-full object-cover"

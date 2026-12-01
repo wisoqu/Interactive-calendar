@@ -254,7 +254,7 @@ export function createAuthRouter({
       if (telegramUsername === undefined) {
         res.status(400).json({
           code: "INVALID_TELEGRAM_USERNAME",
-          detail: "Укажите корректное имя пользователя Telegram (5–32 символа, буквы, цифры и _).",
+          detail: "Укажите ник Telegram через @, например @username (5–32 символа: латинские буквы, цифры и _).",
         });
         return;
       }
@@ -553,11 +553,16 @@ export function createAuthRouter({
 
       db.prepare("UPDATE users SET avatar_version = ? WHERE id = ?").run(nextVersion, current.id);
 
-      // Best-effort cleanup of the previous avatar file. The DB version is the
-      // source of truth, so an orphaned file can never be served.
+      // Best-effort cleanup of earlier revisions, including files written by
+      // releases that used `<id>.jpg` without a version. The DB revision is the
+      // source of truth, but disk space and accidental disclosure both require
+      // deleting the old bytes rather than merely ignoring them.
       try {
+        const versionPrefix = `${current.id}-`;
+        const legacyNames = new Set([`${current.id}.jpg`, `${current.id}.png`]);
         for (const entry of fs.readdirSync(avatarDir)) {
-          if (entry.startsWith(`${current.id}-`) && entry !== filename) {
+          const isSameUser = entry.startsWith(versionPrefix) || legacyNames.has(entry);
+          if (isSameUser && entry !== filename) {
             fs.rmSync(path.join(avatarDir, entry), { force: true });
           }
         }
@@ -571,9 +576,10 @@ export function createAuthRouter({
     }
   });
 
-  router.get("/avatar/:user_id", authenticateUser, (rawReq, res) => {
+  router.get("/avatar/:user_id/:version", authenticateUser, (rawReq, res) => {
     const req = rawReq as AppRequest;
     const userId = String(req.params.user_id || "");
+    const requestedVersion = String(req.params.version || "");
 
     // Do not turn avatars into an authenticated-user directory: hide both the
     // image and the account's existence unless there is a shared classroom.
@@ -582,16 +588,24 @@ export function createAuthRouter({
       return;
     }
 
-    const user = db
-      .prepare("SELECT id, avatar_version FROM users WHERE id = ?")
-      .get(userId) as { id: string; avatar_version: number } | undefined;
-
-    if (!user || Number(user.avatar_version || 0) <= 0) {
+    if (!/^[1-9]\d{0,8}$/.test(requestedVersion)) {
       res.status(404).json({ code: "AVATAR_NOT_FOUND", detail: "Аватар не найден." });
       return;
     }
 
-    const version = Number(user.avatar_version || 0);
+    const user = db
+      .prepare("SELECT id, avatar_version FROM users WHERE id = ?")
+      .get(userId) as { id: string; avatar_version: number } | undefined;
+
+    const version = Number(user?.avatar_version || 0);
+    // A URL carrying an older revision must not silently return the current
+    // photo: that is exactly how a stale, long-lived cache entry survives an
+    // avatar change. Only the current path is valid.
+    if (!user || version <= 0 || String(version) !== requestedVersion) {
+      res.status(404).json({ code: "AVATAR_NOT_FOUND", detail: "Аватар не найден." });
+      return;
+    }
+
     const base = `${user.id}-${version}`;
     const candidates = [`${base}.jpg`, `${base}.png`];
     const filename = candidates.find((entry) => fs.existsSync(path.join(avatarDir, entry)));
@@ -602,6 +616,7 @@ export function createAuthRouter({
     }
 
     const extension = filename.endsWith(".png") ? "png" : "jpeg";
+    // The revision is part of the path, so this response is genuinely immutable.
     res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
     res.type(extension);
     res.send(fs.readFileSync(path.join(avatarDir, filename)));
@@ -745,7 +760,7 @@ export function createAuthRouter({
         if (normalized === undefined) {
           res.status(400).json({
             code: "INVALID_TELEGRAM_USERNAME",
-            detail: "Укажите корректное имя пользователя Telegram (5–32 символа, буквы, цифры и _).",
+            detail: "Укажите ник Telegram через @, например @username (5–32 символа: латинские буквы, цифры и _).",
           });
           return;
         }

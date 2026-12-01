@@ -541,10 +541,10 @@ export const StorePage: React.FC = () => {
 
   return (
     <div id="store-page" className="space-y-5">
-      <section className="relative overflow-hidden rounded-[28px] border border-zinc-200 bg-gradient-to-br from-white via-zinc-50 to-amber-50/60 p-5 shadow-sm dark:border-zinc-800 dark:from-zinc-900 dark:via-zinc-900 dark:to-amber-950/20 sm:p-7">
+      <section className="relative overflow-hidden rounded-[28px] border border-zinc-200 bg-gradient-to-br from-white via-zinc-50 to-zinc-100/60 p-5 shadow-sm dark:border-zinc-800 dark:from-zinc-900 dark:via-zinc-900 dark:to-zinc-900/20 sm:p-7">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-amber-300/20 blur-3xl dark:bg-amber-500/10"
+          className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-zinc-300/20 blur-3xl dark:bg-zinc-300/10"
         />
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 items-start gap-3.5">

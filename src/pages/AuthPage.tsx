@@ -3,6 +3,7 @@ import { ApiError, apiClient } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
+import { isValidTelegramUsername, stripTelegramAt } from "../utils/telegram.ts";
 import { LanguagePickerButton } from "../components/LanguagePicker.tsx";
 import {
   AlertCircle,
@@ -15,7 +16,6 @@ import {
   Mail,
   Moon,
   RefreshCcw,
-  Send,
   Sun,
   UserPlus,
 } from "lucide-react";
@@ -118,7 +118,7 @@ export const AuthPage: React.FC = () => {
     setMessage(null);
 
     const cleanUsername = username.trim();
-    const cleanTelegram = telegramUsername.trim().replace(/^@/, "");
+    const cleanTelegram = stripTelegramAt(telegramUsername);
     const nextErrors: { username?: string; password?: string; telegram?: string } = {};
     if (cleanUsername.length < 3) {
       nextErrors.username = t.username_too_short;
@@ -130,11 +130,15 @@ export const AuthPage: React.FC = () => {
     if (password.length < 6) {
       nextErrors.password = t.new_password_hint;
     }
-    if (cleanTelegram && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(cleanTelegram)) {
+    if (cleanTelegram && !isValidTelegramUsername(telegramUsername)) {
       nextErrors.telegram = t.telegram_invalid;
     }
     setRegisterErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
+      if (nextErrors.telegram) {
+        setError(nextErrors.telegram);
+        document.getElementById("register-telegram")?.focus();
+      }
       return;
     }
 
@@ -273,6 +277,8 @@ export const AuthPage: React.FC = () => {
         {error && (
           <div
             id="auth-error-panel"
+            role="alert"
+            aria-live="assertive"
             className="rounded-2xl border border-red-300 bg-red-50 p-3.5 text-xs font-semibold text-red-700 dark:bg-red-950/50 dark:text-red-300"
           >
             {error}
@@ -384,10 +390,10 @@ export const AuthPage: React.FC = () => {
             ) : (
               <div
                 id="registration-closed"
-                className="rounded-2xl border border-amber-400/60 bg-amber-50 p-3 text-xs font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                className="rounded-2xl border border-zinc-300/60 bg-zinc-100 p-3 text-xs font-semibold text-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-200"
               >
                 <p>{t.registration_closed_notice}</p>
-                <p className="mt-1 font-medium text-amber-700 dark:text-amber-300">
+                <p className="mt-1 font-medium text-zinc-600 dark:text-zinc-300">
                   {t.registration_closed_help}
                 </p>
               </div>
@@ -399,10 +405,10 @@ export const AuthPage: React.FC = () => {
         {tab === "register" && !registration.available && (
           <div
             id="register-unavailable"
-            className="rounded-2xl border border-amber-400/60 bg-amber-50 p-4 text-xs font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+            className="rounded-2xl border border-zinc-300/60 bg-zinc-100 p-4 text-xs font-semibold text-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-200"
           >
             <p>{t.registration_closed_notice}</p>
-            <p className="mt-1 font-medium text-amber-700 dark:text-amber-300">
+            <p className="mt-1 font-medium text-zinc-600 dark:text-zinc-300">
               {t.registration_closed_help}
             </p>
             <button
@@ -493,21 +499,36 @@ export const AuthPage: React.FC = () => {
                   {t.telegram_label}
                 </label>
                 <div className="relative">
-                  <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-zinc-400 dark:text-zinc-500">
-                    <Send className="h-4 w-4" />
-                  </div>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-sm font-bold text-zinc-400 dark:text-zinc-500"
+                  >
+                    @
+                  </span>
                   <input
                     id="register-telegram"
                     type="text"
-                    maxLength={33}
+                    maxLength={32}
                     autoComplete="username"
                     value={telegramUsername}
                     aria-invalid={Boolean(registerErrors.telegram)}
                     aria-describedby="register-telegram-help"
                     onChange={(e) => {
-                      setTelegramUsername(e.target.value);
+                      setTelegramUsername(stripTelegramAt(e.target.value));
                       if (registerErrors.telegram) {
                         setRegisterErrors((current) => ({ ...current, telegram: undefined }));
+                      }
+                      if (error === t.telegram_invalid) setError(null);
+                    }}
+                    onBlur={() => {
+                      if (
+                        telegramUsername.trim() &&
+                        !isValidTelegramUsername(telegramUsername)
+                      ) {
+                        setRegisterErrors((current) => ({
+                          ...current,
+                          telegram: t.telegram_invalid,
+                        }));
                       }
                     }}
                     className={`block w-full rounded-xl border bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:outline-none focus:ring-2 dark:bg-zinc-800 dark:text-zinc-100 ${
@@ -515,11 +536,12 @@ export const AuthPage: React.FC = () => {
                         ? "border-red-500 focus:border-red-600 focus:ring-red-500/15"
                         : "border-zinc-200 focus:border-zinc-900 focus:ring-zinc-900/10 dark:border-zinc-700 dark:focus:border-zinc-300"
                     }`}
-                    placeholder={t.telegram_placeholder}
+                    placeholder="username"
                   />
                 </div>
                 <p
                   id="register-telegram-help"
+                  role={registerErrors.telegram ? "alert" : undefined}
                   className={`mt-1.5 text-[11px] leading-relaxed ${
                     registerErrors.telegram
                       ? "font-semibold text-red-700 dark:text-red-400"
@@ -637,8 +659,8 @@ export const AuthPage: React.FC = () => {
         {tab === "forgot" && (
           <form id="forgot-form" className="space-y-5" onSubmit={handleRequestReset}>
             {smtpConfigured === false && (
-              <div className="flex items-start gap-2 rounded-2xl border border-amber-400/60 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <div className="flex items-start gap-2 rounded-2xl border border-zinc-300/60 bg-zinc-100 p-3 text-xs text-zinc-800 dark:bg-zinc-900/40 dark:text-zinc-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-300 mt-0.5" />
                 <span>
                   {t.smtp_not_configured_long}
                 </span>

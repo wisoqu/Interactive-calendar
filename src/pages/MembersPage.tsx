@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
-import type { ClassMember, ClassMemberRole } from "../types.ts";
+import type { ClassMember, ClassMemberRole, ClassroomBan } from "../types.ts";
 import { ApiError, apiClient } from "../api/client.ts";
 import { NoticeModal, type NoticeModalState } from "../components/NoticeModal.tsx";
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { localeFor } from "../i18n/languages.ts";
-import { ArrowRight, Cake, ShieldAlert, UserPlus, Users, X } from "lucide-react";
+import { ArrowRight, Ban, Cake, ShieldAlert, UserPlus, Users, X } from "lucide-react";
 import { Avatar } from "../components/Avatar.tsx";
 import { displayNameOf } from "../utils/displayName.ts";
 
@@ -30,6 +30,9 @@ export const MembersPage: React.FC = () => {
 
   const [targetUsername, setTargetUsername] = useState("");
   const [targetRole, setTargetRole] = useState<"admin" | "member">("member");
+  const [bans, setBans] = useState<ClassroomBan[]>([]);
+  const [banUsername, setBanUsername] = useState("");
+  const [loadingBans, setLoadingBans] = useState(false);
 
   const fetchMembers = useCallback(
     async (signal?: AbortSignal) => {
@@ -59,16 +62,44 @@ export const MembersPage: React.FC = () => {
     [currentClassroom?.id, lang, refreshClassrooms]
   );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchMembers(controller.signal);
-    return () => controller.abort();
-  }, [fetchMembers]);
-
   const role = currentClassroom?.user_role || "member";
   const isOwner = role === "owner";
   const isAdmin = role === "admin";
   const canManage = isOwner || isAdmin;
+
+  const fetchBans = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!currentClassroom || role !== "owner") {
+        setBans([]);
+        return;
+      }
+      setLoadingBans(true);
+      try {
+        const list = await apiClient.listBans(currentClassroom.id, signal);
+        if (!signal?.aborted) setBans(list);
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+          await refreshClassrooms();
+        }
+        setNotice({
+          variant: "error",
+          title: t.error_generic,
+          message: getLocalizedApiError(err, lang, t.error_generic),
+        });
+      } finally {
+        if (!signal?.aborted) setLoadingBans(false);
+      }
+    },
+    [currentClassroom?.id, lang, refreshClassrooms, role, t.error_generic]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchMembers(controller.signal);
+    fetchBans(controller.signal);
+    return () => controller.abort();
+  }, [fetchMembers, fetchBans]);
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,6 +137,55 @@ export const MembersPage: React.FC = () => {
           message: getLocalizedApiError(err, lang, t.error_generic),
         });
       }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleBanMember = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!currentClassroom || !banUsername.trim()) return;
+    setNotice(null);
+    setMessage(null);
+    setSubmitting(true);
+    try {
+      const cleanName = banUsername.trim().replace(/^@/, "");
+      await apiClient.addBan(currentClassroom.id, cleanName);
+      setBanUsername("");
+      setMessage(t.blacklist_added);
+      await fetchBans();
+      await fetchMembers();
+      await refreshClassrooms();
+    } catch (err) {
+      const apiErr = err instanceof ApiError ? err : null;
+      if (apiErr?.status === 403) {
+        await refreshClassrooms();
+      }
+      setNotice({
+        variant: "error",
+        title: t.error_generic,
+        message: getLocalizedApiError(err, lang, t.error_generic),
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUnbanMember = async (userId: string) => {
+    if (!currentClassroom) return;
+    setNotice(null);
+    setMessage(null);
+    setSubmitting(true);
+    try {
+      await apiClient.removeBan(currentClassroom.id, userId);
+      setMessage(t.blacklist_removed);
+      await fetchBans();
+    } catch (err) {
+      setNotice({
+        variant: "error",
+        title: t.error_generic,
+        message: getLocalizedApiError(err, lang, t.error_generic),
+      });
     } finally {
       setSubmitting(false);
     }
@@ -329,7 +409,7 @@ export const MembersPage: React.FC = () => {
                           onClick={() => handleRemoveMember(m.id, displayNameOf(m))}
                           className={`inline-flex h-10 min-w-10 items-center justify-center gap-1 border px-2.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap focus:outline-none disabled:opacity-50 ${
                             isTargetSelf
-                              ? "border-amber-500 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200"
+                              ? "border-zinc-300 bg-zinc-100 dark:bg-zinc-900/40 hover:bg-zinc-100 dark:hover:bg-zinc-800/50 text-zinc-800 dark:text-zinc-200"
                               : "border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400"
                           }`}
                           title={
@@ -426,6 +506,90 @@ export const MembersPage: React.FC = () => {
                 </button>
               </form>
             </div>
+
+            {isOwner && (
+              <div
+                id="members-blacklist-card"
+                className="rounded-[28px] border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+              >
+                <div className="mb-1 flex items-center gap-2 text-sm font-extrabold text-zinc-900 dark:text-zinc-50">
+                  <Ban className="h-4 w-4 shrink-0" />
+                  <span>{t.blacklist_title}</span>
+                </div>
+                <p className="mb-4 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {t.blacklist_desc}
+                </p>
+
+                <form onSubmit={handleBanMember} className="flex flex-col gap-2 sm:flex-row">
+                  <label htmlFor="blacklist-username" className="sr-only">
+                    {t.blacklist_placeholder}
+                  </label>
+                  <input
+                    id="blacklist-username"
+                    type="text"
+                    maxLength={50}
+                    value={banUsername}
+                    onChange={(e) => setBanUsername(e.target.value)}
+                    placeholder={t.blacklist_placeholder}
+                    className="block min-h-11 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
+                  />
+                  <button
+                    id="blacklist-submit"
+                    type="submit"
+                    disabled={submitting || !banUsername.trim()}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                  >
+                    <Ban className="h-3.5 w-3.5" />
+                    <span>{t.blacklist_add}</span>
+                  </button>
+                </form>
+
+                <div className="mt-4 space-y-2">
+                  {loadingBans && bans.length === 0 ? (
+                    <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                      {t.loading_roster}
+                    </p>
+                  ) : bans.length === 0 ? (
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {t.blacklist_empty}
+                    </p>
+                  ) : (
+                    bans.map((ban) => (
+                      <div
+                        key={ban.user_id}
+                        id={`blacklist-row-${ban.user_id}`}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 px-3 py-2 dark:border-zinc-700"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Avatar
+                            username={ban.display_name || ban.username}
+                            url={ban.avatar_url}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p dir="auto" className="truncate text-xs font-bold text-zinc-900 dark:text-zinc-50">
+                              {ban.display_name || ban.username}
+                            </p>
+                            <p dir="auto" className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                              @{ban.username}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          id={`blacklist-remove-${ban.user_id}`}
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => handleUnbanMember(ban.user_id)}
+                          className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-full border border-zinc-300 px-3 text-[11px] font-bold text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                        >
+                          {t.blacklist_remove}
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-3 rounded-[28px] bg-zinc-900 p-5 text-white shadow-lg shadow-zinc-900/10 dark:bg-zinc-900">
               <div className="flex items-center gap-2">

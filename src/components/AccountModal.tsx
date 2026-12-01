@@ -21,6 +21,7 @@ import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import type { User } from "../types.ts";
 import { displayNameOf } from "../utils/displayName.ts";
+import { isValidTelegramUsername, stripTelegramAt } from "../utils/telegram.ts";
 import { KeyDatesEditor } from "./profile/KeyDatesEditor.tsx";
 import {
   disablePush,
@@ -86,13 +87,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   >("checking");
   const [pushBusy, setPushBusy] = useState(false);
 
+  const cleanTelegram = stripTelegramAt(telegramUsername);
   const isProfileDirty =
     username.trim() !== user.username ||
     displayName.trim().replace(/\s+/g, " ") !== displayNameOf(user) ||
     bio.trim() !== (user.bio || "") ||
     birthDate !== (user.birth_date || "") ||
     birthdayVisible !== (user.birthday_visible !== false) ||
-    telegramUsername.trim().replace(/^@/, "") !== (user.telegram_username || "");
+    cleanTelegram !== (user.telegram_username || "");
 
   const requestClose = () => {
     if (isProfileDirty) {
@@ -217,7 +219,6 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const bioChanged = cleanBio !== (user.bio || "");
   const birthDateChanged = birthDate !== (user.birth_date || "");
   const birthdayVisibleChanged = birthdayVisible !== (user.birthday_visible !== false);
-  const cleanTelegram = telegramUsername.trim().replace(/^@/, "");
   const telegramChanged = cleanTelegram !== (user.telegram_username || "");
 
   const validateProfile = () => {
@@ -248,9 +249,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   };
 
   const saveProfile = async (): Promise<boolean> => {
-    if (cleanTelegram && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(cleanTelegram)) {
+    if (telegramUsername.trim() && !isValidTelegramUsername(telegramUsername)) {
       setTelegramError(t.telegram_invalid);
-      setStatus(null);
+      setStatus({ kind: "error", text: t.telegram_invalid });
+      document.getElementById("account-telegram-input")?.focus();
       return false;
     }
     setTelegramError(undefined);
@@ -296,6 +298,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
         } else if (err.code === "INVALID_CURRENT_PASSWORD") {
           target = "password";
           fieldError = getLocalizedApiError(err, lang, t.current_password_required);
+        } else if (err.code === "INVALID_TELEGRAM_USERNAME") {
+          setTelegramError(t.telegram_invalid);
+          setStatus({ kind: "error", text: t.telegram_invalid });
+          document.getElementById("account-telegram-input")?.focus();
+          return false;
         }
       }
       if (target && fieldError) {
@@ -440,6 +447,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
             {status && (
               <div
                 id="account-status"
+                role={status.kind === "error" ? "alert" : "status"}
+                aria-live={status.kind === "error" ? "assertive" : "polite"}
                 className={`flex items-start gap-2 rounded-2xl border px-3.5 py-3 text-xs font-semibold shadow-sm ${
                   status.kind === "success"
                     ? "border-emerald-600/30 bg-emerald-50/80 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
@@ -618,30 +627,42 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                   <Send className="h-3.5 w-3.5" />
                   {t.telegram_label}
                 </label>
-                <input
-                  id="account-telegram-input"
-                  type="text"
-                  maxLength={33}
-                  inputMode="text"
-                  autoComplete="username"
-                  placeholder={t.telegram_placeholder}
-                  value={telegramUsername}
-                  aria-invalid={Boolean(telegramError)}
-                  aria-describedby="account-telegram-help"
-                  onChange={(event) => {
-                    setTelegramUsername(event.target.value);
-                    if (telegramError) setTelegramError(undefined);
-                  }}
-                  onBlur={() => {
-                    const value = telegramUsername.trim().replace(/^@/, "");
-                    if (value && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(value)) {
-                      setTelegramError(t.telegram_invalid);
-                    }
-                  }}
-                  className={telegramError ? fieldErrorClass : fieldClass}
-                />
+                <div className="relative">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-sm font-bold text-zinc-400 dark:text-zinc-500"
+                  >
+                    @
+                  </span>
+                  <input
+                    id="account-telegram-input"
+                    type="text"
+                    maxLength={32}
+                    inputMode="text"
+                    autoComplete="username"
+                    placeholder="username"
+                    value={telegramUsername}
+                    aria-invalid={Boolean(telegramError)}
+                    aria-describedby="account-telegram-help"
+                    onChange={(event) => {
+                      setTelegramUsername(stripTelegramAt(event.target.value));
+                      if (telegramError) setTelegramError(undefined);
+                      if (status?.kind === "error" && status.text === t.telegram_invalid) {
+                        setStatus(null);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (telegramUsername.trim() && !isValidTelegramUsername(telegramUsername)) {
+                        setTelegramError(t.telegram_invalid);
+                        setStatus({ kind: "error", text: t.telegram_invalid });
+                      }
+                    }}
+                    className={`${telegramError ? fieldErrorClass : fieldClass} pl-8`}
+                  />
+                </div>
                 <p
                   id="account-telegram-help"
+                  role={telegramError ? "alert" : undefined}
                   className={telegramError ? errorTextClass : "text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400"}
                 >
                   {telegramError ? (

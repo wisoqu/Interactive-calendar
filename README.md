@@ -4,7 +4,7 @@
 
 > **Документация:** [оглавление](docs/README.md) · [обновление сервера](docs/UPDATING.md) · [архитектура](docs/architecture.md) · [API](docs/api.md) · [модель данных](docs/domain-model.md) · [чат](docs/chat.md)
 >
-> **Текущее состояние:** схема БД **v13** · интерфейс на **7 языках** (включая RTL) · **66** автотестов (50 API + 16 DOM) и **89** проверок установщика.
+> **Текущее состояние:** схема БД **v14** · интерфейс на **7 языках** (включая RTL) · **68** автотестов (51 API + 17 DOM) и **89** проверок установщика.
 
 <details>
 <summary><b>Содержание</b></summary>
@@ -106,7 +106,7 @@
 - `class_message_reactions` / `direct_message_reactions` — по одной реакции пользователя на сообщение (шесть допустимых кодов, каскадное удаление).
 - `push_subscriptions` — Web Push-подписки браузеров (`endpoint` уникален, ключи `p256dh`/`auth`, лимит 20 устройств на пользователя).
 - `app_settings` — служебные настройки экземпляра (в частности, VAPID-ключи, если они не заданы в окружении).
-- `schema_migrations` — журнал применённых миграций (`version`, `name`, `applied_at`); текущая версия — **11**.
+- `schema_migrations` — журнал применённых миграций (`version`, `name`, `applied_at`); текущая версия — **14**.
 
 Схема обновляется версионированными миграциями из `server/migrations.ts`; журнал применённых версий хранится в `schema_migrations`, текущая версия видна в `GET /api/health/db` (`schema_version`).
 
@@ -218,7 +218,7 @@ git pull --ff-only
 docker compose up -d --build
 curl -fsS http://127.0.0.1:3000/api/health/db
 ```
-После этого `update.sh` появится в репозитории, и дальше можно обновляться одной командой. Ожидаемый `schema_version` после обновления — **11**.
+После этого `update.sh` появится в репозитории, и дальше можно обновляться одной командой. Ожидаемый `schema_version` после обновления — **14**.
 
 **Когда всё-таки нужен `install.sh`:**
 
@@ -425,7 +425,7 @@ bash /opt/interactive-calendar/install.sh --domain calendar.example.ru --email a
 ```bash
 curl -fsS https://ваш-домен/api/health
 curl -fsS https://ваш-домен/api/health/db
-# ожидается "status":"healthy" и "schema_version":13
+# ожидается "status":"healthy" и "schema_version":14
 ```
 
 ---
@@ -476,7 +476,7 @@ npm start
 | Документ | Для кого и о чём |
 | :--- | :--- |
 | [`docs/README.md`](docs/README.md) | Оглавление, актуальное состояние проекта и быстрые команды |
-| [`docs/UPDATING.md`](docs/UPDATING.md) | Обновление сервера, миграции v1→v13, откат кода и данных |
+| [`docs/UPDATING.md`](docs/UPDATING.md) | Обновление сервера, миграции v1→v14, откат кода и данных |
 | [`docs/architecture.md`](docs/architecture.md) | Слои приложения, ответственность модулей, конвейер безопасности, CI |
 | [`docs/domain-model.md`](docs/domain-model.md) | Сущности SQLite, роли, инварианты и правила чата |
 | [`docs/api.md`](docs/api.md) | REST API, права доступа, лимиты и коды ошибок |
@@ -507,7 +507,7 @@ Interactive-calendar/
 │   │       ├── WeekGridView.tsx       # Неделя: пропорциональные высоты и дорожки пересечений
 │   │       └── MonthGridView.tsx      # Месяц: чипы событий по длительности
 │   ├── pages/                         # Экраны: вход, обзор групп, календарь, хранилище, участники, настройки
-│   ├── i18n/                          # 7 словарей по 499 ключей, языки и resolveLanguage
+│   ├── i18n/                          # 7 словарей по 507 ключей, языки и resolveLanguage
 │   ├── store/                         # Контексты сессии и языка/темы (7 языков, RTL, Light/Dark)
 │   ├── utils/                         # Даты, ошибки API, геометрия, раскладка недели, реакции, push, хранилище
 │   ├── types.ts                       # Типы сущностей предметной области
@@ -517,7 +517,7 @@ Interactive-calendar/
 │   ├── types.ts                       # Общие типы запросов/ответов и ролей
 │   ├── crypto.ts                      # Асинхронный PBKDF2-SHA256, OTP-хеширование, генераторы ID
 │   ├── db.ts                          # Инициализация SQLite (WAL, FK ON DELETE CASCADE), очистка
-│   ├── migrations.ts                  # Версионированные миграции до schema_version 13
+│   ├── migrations.ts                  # Версионированные миграции до schema_version 14
 │   ├── mailer.ts                      # Отправка SMTP-писем (RU/EN) с таймаутами
 │   ├── middleware.ts                  # Сессии (HttpOnly + SameSite=Strict), same-origin policy, rate limit, RBAC
 │   ├── presence.ts                    # Присутствие с записью last_seen_at не чаще раза в 30 с
