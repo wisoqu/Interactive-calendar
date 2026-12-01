@@ -26,6 +26,9 @@ function toUser(data: User): User {
     display_name: data.display_name,
     email: data.email,
     avatar_url: data.avatar_url,
+    bio: data.bio,
+    birth_date: data.birth_date,
+    onboarding_completed: data.onboarding_completed,
   };
 }
 

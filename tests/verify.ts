@@ -8,6 +8,7 @@ import Database from "better-sqlite3";
 import { createServerApp, hashPassword, verifyPassword } from "../server.ts";
 import { cleanupExpiredAuthRecords } from "../server/db.ts";
 import { runDueReminders } from "../server/reminders.ts";
+import { cleanupExpiredImages } from "../server/images.ts";
 import type { RateLimitConfig } from "../server/types.ts";
 import { isAllowedPushEndpoint } from "../server/push.ts";
 import { isSensitiveStaticPath } from "../server/middleware.ts";
@@ -689,7 +690,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 437);
+      assert.equal(referenceKeys.length, 484);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -3592,6 +3593,276 @@ async function runAllTests() {
       assert.equal(afterDeletedCursor.data.messages.length, 3);
     });
 
+    await runStep("Registration auto-signs in; bio, birthday and key dates persist", async () => {
+      const jar = new CookieJar();
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR42u3OIQEAAAgDsKd5/0B0gRiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABD4OceasImh4AAAAASUVORK5CYII=";
+
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar,
+        body: { username: "onboarding_user", password: "Password123!" },
+      });
+      assert.equal(registered.status, 201);
+      assert.equal(registered.data.onboarding_completed, false);
+
+      // No second login call: the registration response establishes a session.
+      const me = await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar });
+      assert.equal(me.status, 200);
+      assert.equal(me.data.username, "onboarding_user");
+      assert.equal(me.data.bio, null);
+      assert.equal(me.data.birth_date, null);
+      assert.equal(me.data.onboarding_completed, false);
+
+      const updated = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar,
+        body: { bio: "  Люблю математику и походы.  ", birth_date: "2000-02-29" },
+      });
+      assert.equal(updated.status, 200);
+      assert.equal(updated.data.bio, "Люблю математику и походы.");
+      assert.equal(updated.data.birth_date, "2000-02-29");
+      assert.equal(updated.data.onboarding_completed, false);
+
+      const tooLongBio = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar,
+        body: { bio: "x".repeat(601) },
+      });
+      assert.equal(tooLongBio.status, 400);
+      assert.equal(tooLongBio.data.code, "INVALID_BIO");
+
+      const futureBirthday = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar,
+        body: { birth_date: "2999-01-01" },
+      });
+      assert.equal(futureBirthday.status, 400);
+      assert.equal(futureBirthday.data.code, "INVALID_BIRTH_DATE");
+
+      const completed = await apiRequest(srv.baseUrl, "POST", "/api/auth/me/onboarding", {
+        jar,
+      });
+      assert.equal(completed.status, 200);
+      assert.equal(completed.data.onboarding_completed, true);
+
+      const keyDate = await apiRequest(srv.baseUrl, "POST", "/api/auth/me/key-dates", {
+        jar,
+        body: { title: "  Первый экзамен  ", date_at: "2027-06-01", recurring: true },
+      });
+      assert.equal(keyDate.status, 201);
+      assert.equal(keyDate.data.title, "Первый экзамен");
+      assert.equal(keyDate.data.recurring, true);
+      const keyDateId = keyDate.data.id;
+
+      const keyDates = await apiRequest(srv.baseUrl, "GET", "/api/auth/me/key-dates", { jar });
+      assert.equal(keyDates.status, 200);
+      assert.equal(keyDates.data.length, 1);
+      assert.equal(keyDates.data[0].id, keyDateId);
+
+      const changedDate = await apiRequest(srv.baseUrl, "PATCH", `/api/auth/me/key-dates/${keyDateId}`, {
+        jar,
+        body: { title: "Выпускной", date_at: "2027-06-20", recurring: false },
+      });
+      assert.equal(changedDate.status, 200);
+      assert.equal(changedDate.data.title, "Выпускной");
+      assert.equal(changedDate.data.recurring, false);
+
+      const badDate = await apiRequest(srv.baseUrl, "POST", "/api/auth/me/key-dates", {
+        jar,
+        body: { title: "Плохая дата", date_at: "2027-02-30", recurring: true },
+      });
+      assert.equal(badDate.status, 400);
+      assert.equal(badDate.data.code, "INVALID_KEY_DATE");
+
+      const removedDate = await apiRequest(srv.baseUrl, "DELETE", `/api/auth/me/key-dates/${keyDateId}`, {
+        jar,
+      });
+      assert.equal(removedDate.status, 200);
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/auth/me/key-dates", { jar })).data.length,
+        0
+      );
+
+      // A member of a shared class sees the bio, but not the private birthday.
+      const classCreated = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar,
+        body: { name: "Profile class" },
+      });
+      assert.equal(classCreated.status, 201);
+      const viewerJar = new CookieJar();
+      await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: viewerJar,
+        body: { username: "profile_viewer", password: "Password123!" },
+      });
+      const joined = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+        jar: viewerJar,
+        body: { invite_code: classCreated.data.invite_code },
+      });
+      assert.equal(joined.status, 200);
+      const members = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classCreated.data.id}/members`,
+        { jar: viewerJar }
+      );
+      assert.equal(members.status, 200);
+      const seen = (members.data as Array<{ username: string; bio?: string; birth_date?: string }>).find(
+        (member) => member.username === "onboarding_user"
+      );
+      assert.equal(seen?.bio, "Люблю математику и походы.");
+      assert.equal(seen?.birth_date, undefined);
+
+      assert.ok(pngBase64.length > 50);
+    });
+
+    await runStep("Chat photos and daily schedules are private, expiring and cleaned up", async () => {
+      const ownerJar = new CookieJar();
+      const memberJar = new CookieJar();
+      const outsiderJar = new CookieJar();
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR42u3OIQEAAAgDsKd5/0B0gRiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABD4OceasImh4AAAAASUVORK5CYII=";
+      const image = `data:image/png;base64,${pngBase64}`;
+
+      for (const [name, jar] of [
+        ["image_owner", ownerJar],
+        ["image_member", memberJar],
+        ["image_outsider", outsiderJar],
+      ] as Array<[string, CookieJar]>) {
+        const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+          jar,
+          body: { username: name, password: "Password123!" },
+        });
+        assert.equal(registered.status, 201);
+      }
+
+      const created = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: ownerJar,
+        body: { name: "Photo class" },
+      });
+      assert.equal(created.status, 201);
+      const classId = created.data.id;
+      const joined = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+        jar: memberJar,
+        body: { invite_code: created.data.invite_code },
+      });
+      assert.equal(joined.status, 200);
+
+      const invalidChatImage = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classId}/chat/messages`,
+        { jar: ownerJar, body: { body: "bad", image: "data:image/png;base64,bm90LWFuLWltYWdl" } }
+      );
+      assert.equal(invalidChatImage.status, 400);
+      assert.equal(invalidChatImage.data.code, "INVALID_IMAGE");
+
+      const sent = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classId}/chat/messages`, {
+        jar: ownerJar,
+        body: { image },
+      });
+      assert.equal(sent.status, 201);
+      assert.equal(sent.data.body, "");
+      assert.match(sent.data.image_url, /\/chat\/messages\/msg_.*\/image$/);
+      assert.ok(sent.data.image_expires_at);
+      const chatExpiry = new Date(sent.data.image_expires_at).getTime();
+      assert.ok(chatExpiry > Date.now() + 6.9 * 24 * 60 * 60 * 1000);
+
+      const memberImage = await fetch(`${srv.baseUrl}${sent.data.image_url}`, {
+        headers: { Cookie: memberJar.header() },
+      });
+      assert.equal(memberImage.status, 200);
+      assert.equal(memberImage.headers.get("content-type"), "image/png");
+      assert.ok((await memberImage.arrayBuffer()).byteLength > 50);
+
+      const outsiderImage = await fetch(`${srv.baseUrl}${sent.data.image_url}`, {
+        headers: { Cookie: outsiderJar.header() },
+      });
+      assert.equal(outsiderImage.status, 403);
+
+      const today = new Date().toISOString().slice(0, 10);
+      const schedule = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classId}/schedule`, {
+        jar: ownerJar,
+        body: { date_at: today, image },
+      });
+      assert.equal(schedule.status, 201);
+      assert.equal(schedule.data.date_at, today);
+      assert.match(schedule.data.image_url, /\/schedule\/sch_.*\/image$/);
+      const expectedExpiry = new Date(`${today}T00:00:00.000Z`).getTime() + 24 * 60 * 60 * 1000;
+      assert.equal(new Date(schedule.data.expires_at).getTime(), expectedExpiry);
+
+      const scheduleList = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classId}/schedule?from=${today}&to=${today}`,
+        { jar: memberJar }
+      );
+      assert.equal(scheduleList.status, 200);
+      assert.equal(scheduleList.data.length, 1);
+
+      const outsiderSchedule = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classId}/schedule`,
+        { jar: outsiderJar }
+      );
+      assert.equal(outsiderSchedule.status, 403);
+
+      const memberUpload = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classId}/schedule`, {
+        jar: memberJar,
+        body: { date_at: today, image },
+      });
+      assert.equal(memberUpload.status, 403);
+
+      const scheduleImage = await fetch(`${srv.baseUrl}${schedule.data.image_url}`, {
+        headers: { Cookie: memberJar.header() },
+      });
+      assert.equal(scheduleImage.status, 200);
+      assert.equal(scheduleImage.headers.get("content-type"), "image/png");
+
+      const uploadDir = path.join(path.dirname(srv.db.name), "uploads");
+      const scheduleRow = srv.db
+        .prepare("SELECT file_path FROM class_schedule_images WHERE id = ?")
+        .get(schedule.data.id) as { file_path: string };
+      const scheduleFile = path.join(uploadDir, scheduleRow.file_path);
+      assert.equal(fs.existsSync(scheduleFile), true);
+      srv.db
+        .prepare("UPDATE class_schedule_images SET expires_at = ? WHERE id = ?")
+        .run(new Date(Date.now() - 1000).toISOString(), schedule.data.id);
+      const expiredScheduleRead = await fetch(`${srv.baseUrl}${schedule.data.image_url}`, {
+        headers: { Cookie: memberJar.header() },
+      });
+      assert.equal(expiredScheduleRead.status, 404);
+      cleanupExpiredImages(srv.db, uploadDir);
+      assert.equal(fs.existsSync(scheduleFile), false);
+      assert.equal(
+        (srv.db.prepare("SELECT COUNT(*) AS count FROM class_schedule_images WHERE id = ?").get(schedule.data.id) as { count: number }).count,
+        0
+      );
+
+      const chatRow = srv.db
+        .prepare("SELECT image_path FROM messages WHERE id = ?")
+        .get(sent.data.id) as { image_path: string };
+      const chatFile = path.join(uploadDir, chatRow.image_path);
+      assert.equal(fs.existsSync(chatFile), true);
+      srv.db
+        .prepare("UPDATE messages SET image_expires_at = ? WHERE id = ?")
+        .run(new Date(Date.now() - 1000).toISOString(), sent.data.id);
+      const expiredChatRead = await fetch(`${srv.baseUrl}${sent.data.image_url}`, {
+        headers: { Cookie: memberJar.header() },
+      });
+      assert.equal(expiredChatRead.status, 410);
+      cleanupExpiredImages(srv.db, uploadDir);
+      assert.equal(fs.existsSync(chatFile), false);
+      const afterCleanup = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classId}/chat/messages`,
+        { jar: memberJar }
+      );
+      const expiredMessage = (afterCleanup.data.messages as Array<{ id: string; image_url: string | null; image_expired: boolean }>).find(
+        (message) => message.id === sent.data.id
+      );
+      assert.equal(expiredMessage?.image_url, null);
+      assert.equal(expiredMessage?.image_expired, true);
+    });
+
     await runStep("Direct messages require a shared class, paginate and keep history private", async () => {
       const aliceJar = new CookieJar();
       const bobJar = new CookieJar();
@@ -4613,7 +4884,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 10);
+        assert.equal(version, 11);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -4686,7 +4957,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          10
+          11
         );
       } finally {
         await oldSrvAgain.close();

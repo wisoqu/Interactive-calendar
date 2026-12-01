@@ -85,7 +85,7 @@ SQLite (WAL): messages, direct_messages, *_read_state, *_preferences
 | 4 | Массив сообщений растёт, пока панель открыта часами | Не было ограничения | ✅ Окно **400** последних сообщений; старые доступны через `before`; `loadOlder` не обрезается сразу |
 | 5 | Дубли сообщений при polling | Дедупликация по `id` | ✅ Без изменений |
 | 6 | Рост массива реакций при долгом опросе | Окно 400 сообщений + слияние по `id` с обновлением полей | ✅ Тест `mergeMessageWindow` |
-| 7 | Утечка подписок push | Уникальный `endpoint`, лимит 20 устройств на пользователя, удаление при 404/410 | ✅ Схема v10 |
+| 7 | Утечка подписок push | Уникальный `endpoint`, лимит 20 устройств на пользователя, удаление при 404/410 | ✅ Схема v11 |
 | 6 | Слушатели `keydown` / блокировка `body.overflow` | Удалялись и восстанавливались | ✅ Без изменений; тот же паттерн в модалке языка |
 | 7 | Object URL для аватарок | `URL.revokeObjectURL` в `finally` | ✅ Утечки нет |
 | 8 | Серверные кэши сообщений в RAM | Нет кэша; SQLite + prepared statements | ✅ Утечки нет |
@@ -110,7 +110,7 @@ SQLite (WAL): messages, direct_messages, *_read_state, *_preferences
 
 ```bash
 npm run lint     # типы
-npm test         # 46 проверок API + 11 DOM, включая mute/block, реакции, same-origin policy и схему 10
+npm test         # 48 проверок API + 14 DOM, включая mute/block, реакции, фото с истечением срока, same-origin policy и схему 11
 npm run build    # production-сборка
 ```
 

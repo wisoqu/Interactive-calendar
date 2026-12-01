@@ -3,10 +3,12 @@ import {
   AlertCircle,
   Bell,
   BellRing,
+  Cake,
   Camera,
   CheckCircle2,
   Loader2,
   LockKeyhole,
+  NotepadText,
   UserRound,
   X,
 } from "lucide-react";
@@ -18,6 +20,7 @@ import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import type { User } from "../types.ts";
 import { displayNameOf } from "../utils/displayName.ts";
+import { KeyDatesEditor } from "./profile/KeyDatesEditor.tsx";
 import {
   disablePush,
   enablePush,
@@ -56,6 +59,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
 
   const [displayName, setDisplayName] = useState(displayNameOf(user));
   const [username, setUsername] = useState(user.username);
+  const [bio, setBio] = useState(user.bio || "");
+  const [birthDate, setBirthDate] = useState(user.birth_date || "");
   const [usernamePassword, setUsernamePassword] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -87,6 +92,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     }
     setDisplayName(displayNameOf(user));
     setUsername(user.username);
+    setBio(user.bio || "");
+    setBirthDate(user.birth_date || "");
     setUsernamePassword("");
     setProfileErrors({});
     setCurrentPassword("");
@@ -127,7 +134,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       if (event.key === "Escape" && !cropFile) onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
   }, [open, onClose, cropFile]);
 
   if (!open) return null;
@@ -169,8 +181,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
 
   const cleanDisplayName = displayName.trim().replace(/\s+/g, " ");
   const cleanUsername = username.trim();
+  const cleanBio = bio.trim();
   const usernameChanged = cleanUsername !== user.username;
   const displayNameChanged = cleanDisplayName !== displayNameOf(user);
+  const bioChanged = cleanBio !== (user.bio || "");
+  const birthDateChanged = birthDate !== (user.birth_date || "");
 
   const validateProfile = () => {
     const next: { displayName?: string; username?: string; password?: string } = {};
@@ -193,6 +208,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     if (usernameChanged && !usernamePassword) {
       next.password = t.current_password_required;
     }
+    if (cleanBio.length > 600) {
+      next.displayName = t.bio_help;
+    }
     return next;
   };
 
@@ -204,7 +222,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       setStatus(null);
       return;
     }
-    if (!usernameChanged && !displayNameChanged) return;
+    if (!usernameChanged && !displayNameChanged && !bioChanged && !birthDateChanged) return;
 
     setStatus(null);
     setProfileBusy(true);
@@ -212,6 +230,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       const updated = await apiClient.updateProfile({
         ...(displayNameChanged ? { display_name: cleanDisplayName } : {}),
         ...(usernameChanged ? { username: cleanUsername, current_password: usernamePassword } : {}),
+        ...(bioChanged ? { bio: cleanBio || null } : {}),
+        ...(birthDateChanged ? { birth_date: birthDate || null } : {}),
       });
       setDisplayName(displayNameOf(updated));
       setUsername(updated.username);
@@ -338,12 +358,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
         role="dialog"
         aria-modal="true"
         aria-labelledby="account-modal-title"
-        className="fixed inset-0 z-[90] flex items-center justify-center bg-zinc-950/45 p-3 backdrop-blur-md sm:p-6"
+        className="fixed inset-0 z-[90] flex items-stretch justify-center bg-zinc-950/45 p-0 backdrop-blur-md"
         onClick={onClose}
       >
         <div
           onClick={(event) => event.stopPropagation()}
-          className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-[30px] border border-white/70 bg-white/85 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/85 sm:rounded-[34px]"
+          className="h-[100dvh] max-h-none w-full max-w-none overflow-y-auto rounded-none border-0 bg-white/95 shadow-none backdrop-blur-2xl dark:bg-zinc-900/95"
         >
           <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-zinc-200/70 bg-white/70 px-5 py-4 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/70 sm:px-6">
             <div>
@@ -360,14 +380,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
               id="account-modal-close"
               type="button"
               onClick={onClose}
-              className="rounded-full p-2 text-zinc-400 transition-colors hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-zinc-100"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-zinc-100"
               aria-label={t.close}
             >
               <X className="h-5 w-5" />
             </button>
           </div>
 
-          <div className="space-y-4 p-4 sm:space-y-5 sm:p-5">
+          <div className="mx-auto w-full max-w-3xl space-y-4 p-4 pb-10 sm:space-y-5 sm:p-6">
             {status && (
               <div
                 id="account-status"
@@ -508,7 +528,59 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
             <form onSubmit={handleProfileSubmit} noValidate className={`${sectionClass} space-y-4`}>
               <div className="flex items-center gap-2 text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
                 <UserRound className="h-4 w-4" />
-                {t.account_title}
+                {t.profile_details_title}
+              </div>
+              <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                {t.profile_details_desc}
+              </p>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="account-bio-input"
+                  className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+                >
+                  <NotepadText className="h-3.5 w-3.5" />
+                  {t.bio_label}
+                </label>
+                <textarea
+                  id="account-bio-input"
+                  rows={4}
+                  maxLength={600}
+                  value={bio}
+                  onChange={(event) => setBio(event.target.value)}
+                  placeholder={t.bio_placeholder}
+                  className={`${fieldClass} resize-y`}
+                />
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    {t.bio_help}
+                  </p>
+                  <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
+                    {bio.length}/600
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="account-birth-date-input"
+                  className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+                >
+                  <Cake className="h-3.5 w-3.5" />
+                  {t.birth_date_label}
+                </label>
+                <input
+                  id="account-birth-date-input"
+                  type="date"
+                  min="1900-01-01"
+                  max={new Date().toISOString().slice(0, 10)}
+                  value={birthDate}
+                  onChange={(event) => setBirthDate(event.target.value)}
+                  className={fieldClass}
+                />
+                <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {t.birth_date_help}
+                </p>
               </div>
 
               <div className="space-y-1.5">
@@ -633,13 +705,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
               <button
                 id="account-save-username"
                 type="submit"
-                disabled={profileBusy || (!usernameChanged && !displayNameChanged)}
+                disabled={profileBusy || (!usernameChanged && !displayNameChanged && !bioChanged && !birthDateChanged)}
                 className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               >
                 {profileBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {profileBusy ? t.saving : t.change_username}
+                {profileBusy ? t.saving : t.save}
               </button>
             </form>
+
+            <KeyDatesEditor />
 
             <form onSubmit={handlePasswordSubmit} className={`${sectionClass} space-y-3`}>
               <div className="flex items-center gap-2 text-xs font-extrabold text-zinc-900 dark:text-zinc-100">

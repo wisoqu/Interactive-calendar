@@ -22,7 +22,7 @@ import {
 type AuthTab = "login" | "register" | "forgot" | "confirm_reset";
 
 export const AuthPage: React.FC = () => {
-  const { refreshUser } = useAuth();
+  const { applyUser, refreshUser } = useAuth();
   const { lang, theme, setTheme, t } = useThemeLanguage();
   const [tab, setTab] = useState<AuthTab>("login");
   const [username, setUsername] = useState("");
@@ -133,15 +133,17 @@ export const AuthPage: React.FC = () => {
 
     setLoading(true);
     try {
-      await apiClient.register(
+      const registered = await apiClient.register(
         username,
         password,
         email || undefined,
         registration.requires_invite ? inviteCode.trim() : undefined
       );
-      setMessage(t.account_created);
+      // The server creates the session during registration. Apply the account
+      // immediately so the onboarding screen opens over the calendar instead of
+      // sending the person back to a login form.
+      applyUser(registered);
       setShowPassword(false);
-      setTab("login");
       setPassword("");
       setInviteCode("");
       setRegisterErrors({});

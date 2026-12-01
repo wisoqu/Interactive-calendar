@@ -276,6 +276,11 @@ export const MembersPage: React.FC = () => {
                           dateStyle: "medium",
                         }).format(new Date(m.created_at))}
                       </p>
+                      {m.bio && (
+                        <p className="mt-1 line-clamp-3 max-w-xl whitespace-pre-wrap text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">
+                          {m.bio}
+                        </p>
+                      )}
                       </div>
                     </div>
 

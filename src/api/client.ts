@@ -11,6 +11,8 @@ import type {
   Classroom,
   DirectConversation,
   DirectMessage,
+  KeyDate,
+  ClassScheduleImage,
   User,
 } from "../types.ts";
 
@@ -236,10 +238,49 @@ export const apiClient = {
     username?: string;
     display_name?: string;
     current_password?: string;
+    bio?: string | null;
+    birth_date?: string | null;
   }): Promise<User> {
     return request<User>("/auth/me", {
       method: "PATCH",
       body: JSON.stringify(profile),
+    });
+  },
+
+  async completeOnboarding(): Promise<{ onboarding_completed: boolean }> {
+    return request<{ onboarding_completed: boolean }>("/auth/me/onboarding", {
+      method: "POST",
+    });
+  },
+
+  async listKeyDates(): Promise<KeyDate[]> {
+    return request<KeyDate[]>("/auth/me/key-dates", { method: "GET" });
+  },
+
+  async createKeyDate(payload: {
+    title: string;
+    date_at: string;
+    recurring: boolean;
+  }): Promise<KeyDate> {
+    return request<KeyDate>("/auth/me/key-dates", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateKeyDate(
+    id: string,
+    payload: { title?: string; date_at?: string; recurring?: boolean }
+  ): Promise<KeyDate> {
+    return request<KeyDate>(`/auth/me/key-dates/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteKeyDate(id: string): Promise<{ success: boolean }> {
+    return request<{ success: boolean }>(`/auth/me/key-dates/${encodeURIComponent(id)}`, {
+      method: "DELETE",
     });
   },
 
@@ -375,11 +416,50 @@ export const apiClient = {
     );
   },
 
-  async sendChatMessage(classroomId: string, body: string): Promise<ChatMessage> {
+  async sendChatMessage(
+    classroomId: string,
+    body: string,
+    image?: string | null
+  ): Promise<ChatMessage> {
     return request<ChatMessage>(`/classrooms/${classroomId}/chat/messages`, {
       method: "POST",
-      body: JSON.stringify({ body }),
+      body: JSON.stringify({ body, image: image || undefined }),
     });
+  },
+
+  async listScheduleImages(
+    classroomId: string,
+    options?: { from?: string; to?: string; signal?: AbortSignal }
+  ): Promise<ClassScheduleImage[]> {
+    const params = new URLSearchParams();
+    if (options?.from) params.set("from", options.from);
+    if (options?.to) params.set("to", options.to);
+    const qs = params.toString();
+    return request<ClassScheduleImage[]>(
+      `/classrooms/${encodeURIComponent(classroomId)}/schedule${qs ? `?${qs}` : ""}`,
+      { method: "GET", signal: options?.signal }
+    );
+  },
+
+  async uploadScheduleImage(
+    classroomId: string,
+    dateAt: string,
+    image: string
+  ): Promise<ClassScheduleImage> {
+    return request<ClassScheduleImage>(
+      `/classrooms/${encodeURIComponent(classroomId)}/schedule`,
+      { method: "POST", body: JSON.stringify({ date_at: dateAt, image }) }
+    );
+  },
+
+  async deleteScheduleImage(
+    classroomId: string,
+    scheduleId: string
+  ): Promise<{ success: boolean }> {
+    return request<{ success: boolean }>(
+      `/classrooms/${encodeURIComponent(classroomId)}/schedule/${encodeURIComponent(scheduleId)}`,
+      { method: "DELETE" }
+    );
   },
 
   async setChatReaction(

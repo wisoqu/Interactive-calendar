@@ -4,6 +4,7 @@ import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import type {
   CalendarEvent,
   ClassMember,
+  ClassScheduleImage,
   EventAudience,
   EventColor,
   EventType,
@@ -11,7 +12,12 @@ import type {
 } from "../types.ts";
 import { ApiError, apiClient } from "../api/client.ts";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
-import { formatLocalInput, getMonthName, getWeekDays } from "../utils/calendarDate.ts";
+import {
+  formatLocalDatePart,
+  formatLocalInput,
+  getMonthName,
+  getWeekDays,
+} from "../utils/calendarDate.ts";
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
 import { EventViewModal } from "../components/calendar/EventViewModal.tsx";
 import { EventEditorModal } from "../components/calendar/EventEditorModal.tsx";
@@ -20,6 +26,8 @@ import { MonthGridView } from "../components/calendar/MonthGridView.tsx";
 import { WeekGridView } from "../components/calendar/WeekGridView.tsx";
 import { WeekAgendaView } from "../components/calendar/WeekAgendaView.tsx";
 import { CalendarFeedCard } from "../components/calendar/CalendarFeedCard.tsx";
+import { SchedulePhotoBar } from "../components/calendar/SchedulePhotoBar.tsx";
+import { SchedulePhotoDialog } from "../components/calendar/SchedulePhotoDialog.tsx";
 import { EventListView } from "../components/calendar/EventListView.tsx";
 import { EVENT_TYPE_OPTIONS } from "../utils/eventTypes.ts";
 import {
@@ -31,6 +39,7 @@ import {
   Layers,
   List,
   Plus,
+  ImagePlus,
 } from "lucide-react";
 
 interface EditorDraft {
@@ -70,6 +79,11 @@ export const CalendarPage: React.FC = () => {
   const { lang, t } = useThemeLanguage();
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [members, setMembers] = useState<ClassMember[]>([]);
+  const [scheduleImages, setScheduleImages] = useState<ClassScheduleImage[]>([]);
+  const [scheduleDialogDate, setScheduleDialogDate] = useState<Date | null>(null);
+  const [scheduleDialogImage, setScheduleDialogImage] = useState<ClassScheduleImage | null>(null);
+  const [scheduleBusy, setScheduleBusy] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -263,6 +277,69 @@ export const CalendarPage: React.FC = () => {
 
   const weekDays = getWeekDays(currentDate);
   const locale = localeFor(lang);
+
+  useEffect(() => {
+    if (!currentClassroom) return;
+    const controller = new AbortController();
+    apiClient
+      .listScheduleImages(currentClassroom.id, {
+        from: formatLocalDatePart(weekDays[0]),
+        to: formatLocalDatePart(weekDays[6]),
+        signal: controller.signal,
+      })
+      .then((images) => {
+        if (!controller.signal.aborted) setScheduleImages(images);
+      })
+      .catch(() => {
+        // The schedule strip is supplementary; a failure must not hide events.
+      });
+    return () => controller.abort();
+  }, [currentClassroom?.id, currentDate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openScheduleDialog = (date: Date) => {
+    setScheduleDialogDate(date);
+    setScheduleDialogImage(
+      scheduleImages.find((image) => image.date_at === formatLocalDatePart(date)) || null
+    );
+    setScheduleError(null);
+  };
+
+  const saveScheduleImage = async (dateAt: string, dataUrl: string) => {
+    if (!currentClassroom) return;
+    setScheduleBusy(true);
+    setScheduleError(null);
+    try {
+      const saved = await apiClient.uploadScheduleImage(currentClassroom.id, dateAt, dataUrl);
+      setScheduleImages((previous) => [
+        ...previous.filter((image) => image.date_at !== saved.date_at),
+        saved,
+      ]);
+      setScheduleDialogImage(saved);
+      setScheduleDialogDate(new Date(`${saved.date_at}T00:00:00`));
+    } catch (err) {
+      setScheduleError(getLocalizedApiError(err, lang, t.error_generic));
+      throw err;
+    } finally {
+      setScheduleBusy(false);
+    }
+  };
+
+  const deleteScheduleImage = async (image: ClassScheduleImage) => {
+    if (!currentClassroom) return;
+    setScheduleBusy(true);
+    setScheduleError(null);
+    try {
+      await apiClient.deleteScheduleImage(currentClassroom.id, image.id);
+      setScheduleImages((previous) => previous.filter((item) => item.id !== image.id));
+      setScheduleDialogImage(null);
+    } catch (err) {
+      setScheduleError(getLocalizedApiError(err, lang, t.error_generic));
+      throw err;
+    } finally {
+      setScheduleBusy(false);
+    }
+  };
+
   const filteredEvents = useMemo(
     () =>
       typeFilter === "all"
@@ -306,17 +383,30 @@ export const CalendarPage: React.FC = () => {
           </p>
         </div>
 
-        {canCreate && (
-          <button
-            id="open-create-event-btn"
-            type="button"
-            onClick={handleOpenCreateForm}
-            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 focus:outline-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t.add_event}</span>
-          </button>
-        )}
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {canManage && (
+            <button
+              id="open-schedule-photo-btn"
+              type="button"
+              onClick={() => openScheduleDialog(new Date())}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white px-4 py-2.5 text-xs font-bold text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+            >
+              <ImagePlus className="h-4 w-4" />
+              <span>{t.schedule_add}</span>
+            </button>
+          )}
+          {canCreate && (
+            <button
+              id="open-create-event-btn"
+              type="button"
+              onClick={handleOpenCreateForm}
+              className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 focus:outline-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t.add_event}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {pageError && (
@@ -444,6 +534,34 @@ export const CalendarPage: React.FC = () => {
         ))}
       </div>
 
+      <SchedulePhotoBar
+        days={weekDays}
+        images={scheduleImages}
+        canManage={canManage}
+        lang={lang}
+        t={t}
+        onAdd={openScheduleDialog}
+        onView={(image) => {
+          setScheduleDialogDate(new Date(`${image.date_at}T00:00:00`));
+          setScheduleDialogImage(image);
+          setScheduleError(null);
+        }}
+        onDelete={(image) => {
+          setConfirmState({
+            title: t.schedule_delete,
+            message: t.schedule_upload_hint,
+            confirmLabel: t.delete,
+            onConfirm: async () => {
+              try {
+                await deleteScheduleImage(image);
+              } catch {
+                // scheduleError is rendered by the dialog.
+              }
+            },
+          });
+        }}
+      />
+
       {viewMode === "grid" && (
         <MonthGridView
           currentDate={currentDate}
@@ -522,6 +640,29 @@ export const CalendarPage: React.FC = () => {
         onClose={() => setEditorDraft(null)}
         onSave={handleSaveEvent}
         onDelete={handleDelete}
+      />
+
+      <SchedulePhotoDialog
+        open={scheduleDialogDate !== null}
+        date={scheduleDialogDate || new Date()}
+        image={scheduleDialogImage}
+        canManage={canManage}
+        t={t}
+        busy={scheduleBusy}
+        error={scheduleError}
+        onClose={() => {
+          setScheduleDialogDate(null);
+          setScheduleDialogImage(null);
+          setScheduleError(null);
+        }}
+        onUpload={saveScheduleImage}
+        onDelete={async (image) => {
+          try {
+            await deleteScheduleImage(image);
+          } catch {
+            // scheduleError is rendered by the dialog.
+          }
+        }}
       />
 
       <ConfirmModal

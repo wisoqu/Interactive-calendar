@@ -40,6 +40,9 @@ const MIN_DISPLAY_NAME_LENGTH = 3;
 const MAX_DISPLAY_NAME_LENGTH = 50;
 const MAX_RESET_ATTEMPTS = 5;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+const MAX_BIO_LENGTH = 600;
+const MAX_KEY_DATE_TITLE_LENGTH = 80;
+const MAX_KEY_DATES_PER_USER = 20;
 
 // A valid but intentionally unusable PBKDF2 record. Unknown logins still pay
 // the same KDF cost as existing accounts, so response time cannot be used to
@@ -64,6 +67,45 @@ function formatUser(user: UserRecord) {
     email: user.email || undefined,
     avatar_url: avatarUrlFor(user.id, user.avatar_version),
     last_seen_at: user.last_seen_at || null,
+    bio: user.bio || null,
+    birth_date: user.birth_date || null,
+    onboarding_completed: Boolean(user.onboarding_completed_at),
+  };
+}
+
+function normalizeBio(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw !== "string") return undefined as unknown as null;
+  const value = raw.replace(/\r\n/g, "\n").trim();
+  if (value.length > MAX_BIO_LENGTH) return undefined as unknown as null;
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(value)) return undefined as unknown as null;
+  return value || null;
+}
+
+function isValidBirthDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime())) return false;
+  if (parsed.toISOString().slice(0, 10) !== value) return false;
+  if (value < "1900-01-01") return false;
+  return value <= new Date().toISOString().slice(0, 10);
+}
+
+function formatKeyDate(row: {
+  id: string;
+  title: string;
+  date_at: string;
+  recurring: number;
+  created_at: string;
+  updated_at: string;
+}) {
+  return {
+    id: row.id,
+    title: row.title,
+    date_at: row.date_at,
+    recurring: Number(row.recurring) === 1,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
   };
 }
 
@@ -267,12 +309,28 @@ export function createAuthRouter({
         throw err;
       }
 
+      // Registration signs the person in immediately. The product flow opens
+      // the calendar right after onboarding, so a separate login round-trip
+      // would only add friction and another password check.
+      const sessionId = "sid_" + crypto.randomBytes(8).toString("hex");
+      const sessionToken = "sess_" + crypto.randomBytes(32).toString("hex");
+      const nowIso = new Date().toISOString();
+      const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+      db.prepare(
+        "INSERT INTO sessions (id, session_id, user_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)"
+      ).run(sessionId, hashSessionToken(sessionToken), userId, nowIso, expiresAt);
+      res.cookie(SESSION_COOKIE_NAME, sessionToken, getCookieOptions(req, true));
+
       res.status(201).json({
         id: userId,
         username: cleanUsername,
         display_name: cleanUsername,
         email: cleanEmail || undefined,
         avatar_url: null,
+        last_seen_at: null,
+        bio: null,
+        birth_date: null,
+        onboarding_completed: false,
       });
     } catch (err) {
       next(err);
@@ -361,6 +419,9 @@ export function createAuthRouter({
       email: req.user!.email,
       avatar_url: req.user!.avatar_url || null,
       last_seen_at: req.user!.last_seen_at || null,
+      bio: req.user!.bio || null,
+      birth_date: req.user!.birth_date || null,
+      onboarding_completed: Boolean(req.user!.onboarding_completed),
     });
   });
 
@@ -508,16 +569,27 @@ export function createAuthRouter({
   router.patch("/me", authenticateUser, profileLimiter, async (rawReq, res, next) => {
     try {
       const req = rawReq as AppRequest;
-      if (!rejectUnknownFields(req, res, ["username", "display_name", "current_password"])) return;
+      if (
+        !rejectUnknownFields(req, res, [
+          "username",
+          "display_name",
+          "current_password",
+          "bio",
+          "birth_date",
+        ])
+      )
+        return;
 
       const body = (req.body || {}) as Record<string, unknown>;
       const usernameProvided = Object.prototype.hasOwnProperty.call(body, "username");
       const displayProvided = Object.prototype.hasOwnProperty.call(body, "display_name");
+      const bioProvided = Object.prototype.hasOwnProperty.call(body, "bio");
+      const birthProvided = Object.prototype.hasOwnProperty.call(body, "birth_date");
 
-      if (!usernameProvided && !displayProvided) {
+      if (!usernameProvided && !displayProvided && !bioProvided && !birthProvided) {
         res.status(400).json({
           code: "NO_CHANGES",
-          detail: "Укажите новое отображаемое имя или имя пользователя.",
+          detail: "Укажите, что нужно изменить в профиле.",
         });
         return;
       }
@@ -569,16 +641,47 @@ export function createAuthRouter({
           return;
         }
       } else if (usernameChanged && nextDisplayName === current.username) {
-        // Old clients only send `username`. For accounts that never had a
-        // separate visible name, keep the display name in sync instead of
-        // leaving the previous login handle on screen.
         nextDisplayName = nextUsername;
       }
 
-      if (!usernameChanged && nextDisplayName === (current.display_name || current.username)) {
+      let nextBio = current.bio || null;
+      if (bioProvided) {
+        const normalized = normalizeBio(body.bio);
+        if (normalized === undefined) {
+          res.status(400).json({
+            code: "INVALID_BIO",
+            detail: `Описание должно быть не длиннее ${MAX_BIO_LENGTH} символов.`,
+          });
+          return;
+        }
+        nextBio = normalized;
+      }
+
+      let nextBirthDate = current.birth_date || null;
+      if (birthProvided) {
+        if (body.birth_date === null || body.birth_date === "") {
+          nextBirthDate = null;
+        } else if (typeof body.birth_date === "string" && isValidBirthDate(body.birth_date)) {
+          nextBirthDate = body.birth_date;
+        } else {
+          res.status(400).json({
+            code: "INVALID_BIRTH_DATE",
+            detail: "Укажите корректную дату рождения в формате ГГГГ-ММ-ДД.",
+          });
+          return;
+        }
+      }
+
+      const profileChanged =
+        usernameChanged ||
+        nextDisplayName !== (current.display_name || current.username) ||
+        nextBio !== (current.bio || null) ||
+        nextBirthDate !== (current.birth_date || null);
+
+      if (!profileChanged) {
         res.status(400).json({
           code: "NO_CHANGES",
-          detail: "Имя пользователя и отображаемое имя не изменились.",
+          detail: "Данные профиля не изменились.",
         });
         return;
       }
@@ -609,11 +712,9 @@ export function createAuthRouter({
       }
 
       try {
-        db.prepare("UPDATE users SET username = ?, display_name = ? WHERE id = ?").run(
-          nextUsername,
-          nextDisplayName,
-          current.id
-        );
+        db.prepare(
+          "UPDATE users SET username = ?, display_name = ?, bio = ?, birth_date = ? WHERE id = ?"
+        ).run(nextUsername, nextDisplayName, nextBio, nextBirthDate, current.id);
       } catch (err: any) {
         if (err?.code === "SQLITE_CONSTRAINT_UNIQUE") {
           res.status(400).json({
@@ -630,6 +731,203 @@ export function createAuthRouter({
     } catch (err) {
       next(err);
     }
+  });
+
+  router.post("/me/onboarding", authenticateUser, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    db.prepare("UPDATE users SET onboarding_completed_at = ? WHERE id = ?").run(
+      new Date().toISOString(),
+      req.user!.id
+    );
+    res.json({ onboarding_completed: true });
+  });
+
+  const keyDateLimiter = createRateLimiter(
+    { windowMs: 15 * 60 * 1000, max: 120 },
+    enableRateLimit,
+    (req) => (req as AppRequest).user?.id || "anonymous"
+  );
+
+  router.get("/me/key-dates", authenticateUser, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    const rows = db
+      .prepare(
+        `SELECT id, title, date_at, recurring, created_at, updated_at
+         FROM user_key_dates WHERE user_id = ?
+         ORDER BY substr(date_at, 6, 5), date_at, created_at`
+      )
+      .all(req.user!.id) as Array<{
+      id: string;
+      title: string;
+      date_at: string;
+      recurring: number;
+      created_at: string;
+      updated_at: string;
+    }>;
+    res.json(rows.map(formatKeyDate));
+  });
+
+  const readKeyDateBody = (
+    body: Record<string, unknown>,
+    partial: boolean
+  ):
+    | { ok: true; title?: string; date_at?: string; recurring?: number }
+    | { ok: false; code: string; detail: string } => {
+    const result: { title?: string; date_at?: string; recurring?: number } = {};
+
+    if (!partial || Object.prototype.hasOwnProperty.call(body, "title")) {
+      if (typeof body.title !== "string") {
+        return { ok: false, code: "INVALID_KEY_DATE", detail: "Укажите название даты." };
+      }
+      const title = body.title.trim().replace(/\s+/g, " ");
+      if (
+        title.length < 1 ||
+        title.length > MAX_KEY_DATE_TITLE_LENGTH ||
+        CONTROL_CHARS_REGEX.test(title)
+      ) {
+        return {
+          ok: false,
+          code: "INVALID_KEY_DATE",
+          detail: `Название должно содержать от 1 до ${MAX_KEY_DATE_TITLE_LENGTH} символов.`,
+        };
+      }
+      result.title = title;
+    }
+
+    if (!partial || Object.prototype.hasOwnProperty.call(body, "date_at")) {
+      if (
+        typeof body.date_at !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(body.date_at) ||
+        Number.isNaN(new Date(`${body.date_at}T00:00:00.000Z`).getTime()) ||
+        new Date(`${body.date_at}T00:00:00.000Z`).toISOString().slice(0, 10) !== body.date_at ||
+        body.date_at < "1900-01-01" ||
+        body.date_at > "2100-12-31"
+      ) {
+        return {
+          ok: false,
+          code: "INVALID_KEY_DATE",
+          detail: "Укажите корректную дату в формате ГГГГ-ММ-ДД.",
+        };
+      }
+      result.date_at = body.date_at;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, "recurring")) {
+      if (typeof body.recurring !== "boolean") {
+        return {
+          ok: false,
+          code: "INVALID_KEY_DATE",
+          detail: "Поле повторения должно быть логическим значением.",
+        };
+      }
+      result.recurring = body.recurring ? 1 : 0;
+    } else if (!partial) {
+      result.recurring = 1;
+    }
+
+    return { ok: true, ...result };
+  };
+
+  router.post("/me/key-dates", authenticateUser, keyDateLimiter, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    if (!rejectUnknownFields(req, res, ["title", "date_at", "recurring"])) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const parsed = readKeyDateBody(body, false);
+    if (!parsed.ok) {
+      res.status(400).json({ code: parsed.code, detail: parsed.detail });
+      return;
+    }
+
+    const count = db
+      .prepare("SELECT COUNT(*) AS count FROM user_key_dates WHERE user_id = ?")
+      .get(req.user!.id) as { count: number };
+    if (count.count >= MAX_KEY_DATES_PER_USER) {
+      res.status(400).json({
+        code: "KEY_DATE_LIMIT",
+        detail: `Можно сохранить не больше ${MAX_KEY_DATES_PER_USER} ключевых дат.`,
+      });
+      return;
+    }
+
+    const id = "kd_" + crypto.randomBytes(8).toString("hex");
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO user_key_dates (id, user_id, title, date_at, recurring, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, req.user!.id, parsed.title!, parsed.date_at!, parsed.recurring ?? 1, now, now);
+    const row = db
+      .prepare(
+        "SELECT id, title, date_at, recurring, created_at, updated_at FROM user_key_dates WHERE id = ?"
+      )
+      .get(id) as {
+      id: string;
+      title: string;
+      date_at: string;
+      recurring: number;
+      created_at: string;
+      updated_at: string;
+    };
+    res.status(201).json(formatKeyDate(row));
+  });
+
+  router.patch("/me/key-dates/:id", authenticateUser, keyDateLimiter, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    if (!rejectUnknownFields(req, res, ["title", "date_at", "recurring"])) return;
+    const id = String(req.params.id || "");
+    const existing = db
+      .prepare("SELECT * FROM user_key_dates WHERE id = ? AND user_id = ?")
+      .get(id, req.user!.id) as
+      | {
+          id: string;
+          title: string;
+          date_at: string;
+          recurring: number;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ code: "KEY_DATE_NOT_FOUND", detail: "Дата не найдена." });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const parsed = readKeyDateBody(body, true);
+    if (!parsed.ok) {
+      res.status(400).json({ code: parsed.code, detail: parsed.detail });
+      return;
+    }
+    const title = parsed.title ?? existing.title;
+    const dateAt = parsed.date_at ?? existing.date_at;
+    const recurring = parsed.recurring ?? existing.recurring;
+    db.prepare(
+      "UPDATE user_key_dates SET title = ?, date_at = ?, recurring = ?, updated_at = ? WHERE id = ?"
+    ).run(title, dateAt, recurring, new Date().toISOString(), id);
+    const row = db
+      .prepare(
+        "SELECT id, title, date_at, recurring, created_at, updated_at FROM user_key_dates WHERE id = ?"
+      )
+      .get(id) as {
+      id: string;
+      title: string;
+      date_at: string;
+      recurring: number;
+      created_at: string;
+      updated_at: string;
+    };
+    res.json(formatKeyDate(row));
+  });
+
+  router.delete("/me/key-dates/:id", authenticateUser, keyDateLimiter, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    const result = db
+      .prepare("DELETE FROM user_key_dates WHERE id = ? AND user_id = ?")
+      .run(String(req.params.id || ""), req.user!.id);
+    if (result.changes === 0) {
+      res.status(404).json({ code: "KEY_DATE_NOT_FOUND", detail: "Дата не найдена." });
+      return;
+    }
+    res.json({ success: true });
   });
 
   router.post(

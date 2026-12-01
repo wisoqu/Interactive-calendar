@@ -4,6 +4,18 @@ export interface User {
   display_name?: string;
   email?: string;
   avatar_url?: string | null;
+  bio?: string | null;
+  birth_date?: string | null;
+  onboarding_completed?: boolean;
+}
+
+export interface KeyDate {
+  id: string;
+  title: string;
+  date_at: string;
+  recurring: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export type ClassMemberRole = "owner" | "admin" | "member";
@@ -52,6 +64,7 @@ export interface ClassMember {
   username: string;
   display_name?: string;
   avatar_url?: string | null;
+  bio?: string | null;
   role: ClassMemberRole;
   last_seen_at?: string | null;
   created_at: string;
@@ -88,8 +101,25 @@ export interface ChatMessage {
   sender_avatar_url?: string | null;
   body: string;
   created_at: string;
+  image_url?: string | null;
+  image_width?: number | null;
+  image_height?: number | null;
+  image_expires_at?: string | null;
+  image_expired?: boolean;
   reactions?: ReactionSummary[];
   read_by?: ReadReceipt[];
+}
+
+export interface ClassScheduleImage {
+  id: string;
+  classroom_id: string;
+  date_at: string;
+  uploader_id: string;
+  uploader_username: string;
+  uploader_display_name?: string;
+  image_url: string;
+  expires_at: string;
+  created_at: string;
 }
 
 export interface DirectMessage {

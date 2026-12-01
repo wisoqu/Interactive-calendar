@@ -104,6 +104,18 @@ SCHEMA_VERSION="$(sed -n 's/.*"schema_version":[[:space:]]*\([0-9][0-9]*\).*/\1/
 rm -f /tmp/ic-update-health.json
 
 ok "Приложение здорово. Версия схемы БД: ${SCHEMA_VERSION:-неизвестна}"
+
+# Photos in chat/schedule are sent as JSON data URLs, so the old 1M Nginx body
+# cap from earlier releases would reject real phone photos even though the app
+# itself now accepts them. New installs get 8M from install.sh; patch old hosts.
+NGINX_CONF="/etc/nginx/sites-available/interactive-calendar"
+if [ -r "$NGINX_CONF" ] && ! grep -Eq 'client_max_body_size[[:space:]]+8M;' "$NGINX_CONF"; then
+  warn "Старый конфиг Nginx ограничивает загрузку фотографий (ожидается 8M)."
+  echo "    Выполните один раз:"
+  echo "      sudo sed -i 's/client_max_body_size .*/client_max_body_size 8M;/' $NGINX_CONF"
+  echo "      sudo nginx -t && sudo systemctl reload nginx"
+fi
+
 echo ""
 echo "Обновление завершено. Бэкап до обновления: $BACKUP_FILE"
 echo "Откат кода:  git checkout $PREVIOUS_COMMIT && ${COMPOSE[*]} up -d --build"

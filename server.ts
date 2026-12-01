@@ -19,6 +19,7 @@ import { createPushRouter } from "./server/routes/push.ts";
 import { createCalendarFeedRouter, createIcsRouter } from "./server/routes/calendar.ts";
 import { createBoardRouter } from "./server/routes/board.ts";
 import { startReminderScheduler } from "./server/reminders.ts";
+import { cleanupExpiredImages } from "./server/images.ts";
 import type { RateLimitConfig, ServerOptions } from "./server/types.ts";
 
 export { initDatabase, hashPassword, verifyPassword };
@@ -84,11 +85,21 @@ export async function createServerApp(options: ServerOptions = {}) {
   };
 
   const sqliteDb = initDatabase(dbPath, !options.dbPath);
+  const uploadDir = path.join(path.dirname(dbPath), "uploads");
 
-  // Periodically remove expired/revoked sessions and used/expired OTP records
+  // Remove photos whose retention window has passed even if nobody opens chat.
+  try {
+    cleanupExpiredImages(sqliteDb, uploadDir);
+  } catch (err) {
+    console.error("[Images] Ошибка стартовой очистки фотографий:", err);
+  }
+
+  // Periodically remove expired/revoked sessions, used/expired OTP records and
+  // expired chat/schedule images.
   const cleanupTimer = setInterval(() => {
     try {
       cleanupExpiredAuthRecords(sqliteDb);
+      cleanupExpiredImages(sqliteDb, uploadDir);
     } catch (err) {
       console.error("[SQLite] Ошибка фоновой очистки записей:", err);
     }
@@ -102,7 +113,16 @@ export async function createServerApp(options: ServerOptions = {}) {
   app.use(securityHeadersMiddleware);
   // Reject cross-origin API traffic before spending CPU on JSON parsing.
   app.use(originPolicyMiddleware);
-  app.use(express.json({ limit: "256kb", strict: true }));
+  // Photos travel as base64 JSON like avatars. Only the two upload routes get a
+  // larger body ceiling; every other endpoint keeps the small 256 KB limit.
+  const smallJson = express.json({ limit: "256kb", strict: true });
+  const largeJson = express.json({ limit: "6mb", strict: true });
+  app.use((req, res, next) => {
+    const isImageUpload =
+      req.method === "POST" &&
+      /^\/(?:api\/)?classrooms\/[^/]+\/(?:chat\/messages|schedule)$/.test(req.path);
+    return (isImageUpload ? largeJson : smallJson)(req, res, next);
+  });
   app.use(cookieParserMiddleware);
 
   // Healthcheck Endpoints
@@ -142,6 +162,7 @@ export async function createServerApp(options: ServerOptions = {}) {
     db: sqliteDb,
     enableRateLimit,
     rateLimits,
+    uploadDir,
   });
   const boardRouter = createBoardRouter({ db: sqliteDb, enableRateLimit });
 

@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import fs from "fs";
 import express from "express";
 import type Database from "better-sqlite3";
 import {
@@ -15,6 +16,16 @@ import {
   requireClassroomRole,
 } from "../middleware.ts";
 import { rejectUnknownFields } from "../validation.ts";
+import {
+  CHAT_IMAGE_RETENTION_MS,
+  MAX_CHAT_IMAGE_BYTES,
+  MAX_SCHEDULE_IMAGE_BYTES,
+  isDateAt,
+  removeStoredImage,
+  resolveStoredImage,
+  scheduleExpiryFor,
+  storeImageDataUrl,
+} from "../images.ts";
 import { notifyClassMessage } from "../notifications.ts";
 import {
   EVENT_TYPE_COLORS,
@@ -133,6 +144,11 @@ interface ChatMessageRow {
   body: string;
   created_at: string;
   deleted_at: string | null;
+  image_path: string | null;
+  image_mime: string | null;
+  image_width: number | null;
+  image_height: number | null;
+  image_expires_at: string | null;
   sender_username: string;
   sender_display_name: string;
   avatar_version: number | null;
@@ -151,8 +167,44 @@ function formatChatMessage(
     sender_avatar_url: avatarUrlFor(row.sender_id, row.avatar_version),
     body: row.body,
     created_at: row.created_at,
+    image_url:
+      row.image_path &&
+      row.image_expires_at &&
+      new Date(row.image_expires_at).getTime() > Date.now()
+        ? `/api/classrooms/${encodeURIComponent(row.classroom_id)}/chat/messages/${encodeURIComponent(row.id)}/image`
+        : null,
+    image_width: row.image_width || null,
+    image_height: row.image_height || null,
+    image_expires_at: row.image_expires_at || null,
+    image_expired: Boolean(
+      row.image_expires_at && new Date(row.image_expires_at).getTime() <= Date.now()
+    ),
     reactions: extras.reactions || [],
     read_by: extras.read_by || [],
+  };
+}
+
+function formatScheduleImage(row: {
+  id: string;
+  classroom_id: string;
+  date_at: string;
+  uploader_id: string;
+  uploader_username?: string | null;
+  uploader_display_name?: string | null;
+  expires_at: string;
+  created_at: string;
+}) {
+  return {
+    id: row.id,
+    classroom_id: row.classroom_id,
+    date_at: row.date_at,
+    uploader_id: row.uploader_id,
+    uploader_username: row.uploader_username || "unknown",
+    uploader_display_name:
+      row.uploader_display_name || row.uploader_username || "unknown",
+    image_url: `/api/classrooms/${encodeURIComponent(row.classroom_id)}/schedule/${encodeURIComponent(row.id)}/image`,
+    expires_at: row.expires_at,
+    created_at: row.created_at,
   };
 }
 
@@ -184,12 +236,14 @@ interface ClassroomRouterDeps {
   db: Database.Database;
   enableRateLimit: boolean;
   rateLimits: RateLimitConfig;
+  uploadDir: string;
 }
 
 export function createClassroomRouter({
   db,
   enableRateLimit,
   rateLimits,
+  uploadDir,
 }: ClassroomRouterDeps) {
   const router = express.Router();
   const authenticateUser = createAuthenticateUser(db);
@@ -565,7 +619,7 @@ export function createClassroomRouter({
       .prepare(
         `SELECT m.id, m.user_id, COALESCE(u.username, 'unknown') as username,
                 COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as display_name,
-                u.avatar_version, u.last_seen_at,
+                u.avatar_version, u.last_seen_at, u.bio,
                 CASE WHEN ? = m.user_id THEN 'owner' ELSE m.role END as role,
                 m.created_at
          FROM members m
@@ -580,6 +634,7 @@ export function createClassroomRouter({
         display_name: string;
         avatar_version: number | null;
         last_seen_at: string | null;
+        bio: string | null;
         role: MemberRole;
         created_at: string;
       }>;
@@ -587,6 +642,7 @@ export function createClassroomRouter({
     res.json(
       rows.map((row) => ({
         ...row,
+        bio: row.bio || null,
         avatar_url: avatarUrlFor(row.user_id, row.avatar_version),
         avatar_version: undefined,
       }))
@@ -904,6 +960,7 @@ export function createClassroomRouter({
 
       const select = `
         SELECT m.id, m.classroom_id, m.sender_id, m.body, m.created_at, m.deleted_at,
+               m.image_path, m.image_mime, m.image_width, m.image_height, m.image_expires_at,
                COALESCE(u.username, 'unknown') as sender_username,
                COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as sender_display_name,
                u.avatar_version
@@ -979,7 +1036,7 @@ export function createClassroomRouter({
     chatLimiter,
     (rawReq, res) => {
       const req = rawReq as AppRequest;
-      if (!rejectUnknownFields(req, res, ["body"])) return;
+      if (!rejectUnknownFields(req, res, ["body", "image"])) return;
 
       const classroom = req.classroom!;
       if (Number(classroom.chat_enabled) === 0) {
@@ -993,26 +1050,68 @@ export function createClassroomRouter({
       const rawBody = req.body?.body;
       const body = typeof rawBody === "string" ? rawBody.replace(/\r\n/g, "\n").trim() : "";
       if (
-        body.length === 0 ||
         body.length > MAX_CHAT_MESSAGE_LENGTH ||
         /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(body)
       ) {
         res.status(400).json({
           code: "INVALID_MESSAGE",
-          detail: `Сообщение должно содержать от 1 до ${MAX_CHAT_MESSAGE_LENGTH} символов.`,
+          detail: `Сообщение должно содержать не больше ${MAX_CHAT_MESSAGE_LENGTH} символов.`,
         });
         return;
       }
 
+      const rawImage = (req.body || {}).image;
+      if (!body && (rawImage === undefined || rawImage === null || rawImage === "")) {
+        res.status(400).json({
+          code: "INVALID_MESSAGE",
+          detail: "Введите текст сообщения или прикрепите фотографию.",
+        });
+        return;
+      }
+
+      let image: { relativePath: string; mimeType: string; width: number; height: number } | null =
+        null;
+      if (rawImage !== undefined && rawImage !== null && rawImage !== "") {
+        const stored = storeImageDataUrl(rawImage, uploadDir, "chat", MAX_CHAT_IMAGE_BYTES);
+        if (!stored.ok) {
+          res.status(400).json({ code: stored.code, detail: stored.detail });
+          return;
+        }
+        image = stored.image;
+      }
+
       const id = "msg_" + crypto.randomBytes(10).toString("hex");
       const createdAt = new Date().toISOString();
-      db.prepare(
-        "INSERT INTO messages (id, classroom_id, sender_id, body, created_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, NULL, NULL)"
-      ).run(id, classroom.id, req.user!.id, body, createdAt);
+      const imageExpiresAt = image
+        ? new Date(Date.now() + CHAT_IMAGE_RETENTION_MS).toISOString()
+        : null;
+      try {
+        db.prepare(
+          `INSERT INTO messages
+             (id, classroom_id, sender_id, body, created_at, deleted_at, deleted_by,
+              image_path, image_mime, image_width, image_height, image_expires_at)
+           VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          classroom.id,
+          req.user!.id,
+          body,
+          createdAt,
+          image?.relativePath || null,
+          image?.mimeType || null,
+          image?.width || null,
+          image?.height || null,
+          imageExpiresAt
+        );
+      } catch (err) {
+        if (image) removeStoredImage(uploadDir, image.relativePath);
+        throw err;
+      }
 
       const row = db
         .prepare(
           `SELECT m.id, m.classroom_id, m.sender_id, m.body, m.created_at, m.deleted_at,
+                  m.image_path, m.image_mime, m.image_width, m.image_height, m.image_expires_at,
                   COALESCE(u.username, 'unknown') as sender_username,
                   COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as sender_display_name,
                   u.avatar_version
@@ -1028,9 +1127,56 @@ export function createClassroomRouter({
         messageId: row.id,
         senderId: req.user!.id,
         senderName: req.user!.display_name || req.user!.username,
-        body: row.body,
+        body: row.body || "Фото",
       });
       res.status(201).json(formatChatMessage(row));
+    }
+  );
+
+  /** Chat photos are private to the group and disappear after seven days. */
+  router.get(
+    "/:classroom_id/chat/messages/:message_id/image",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const classroom = req.classroom!;
+      const row = db
+        .prepare(
+          `SELECT id, image_path, image_mime, image_expires_at
+           FROM messages
+           WHERE id = ? AND classroom_id = ? AND deleted_at IS NULL`
+        )
+        .get(req.params.message_id, classroom.id) as
+        | { id: string; image_path: string | null; image_mime: string | null; image_expires_at: string | null }
+        | undefined;
+      if (!row?.image_path || !row.image_expires_at) {
+        res.status(404).json({ code: "IMAGE_NOT_FOUND", detail: "Фотография не найдена." });
+        return;
+      }
+      if (new Date(row.image_expires_at).getTime() <= Date.now()) {
+        res.status(410).json({ code: "IMAGE_EXPIRED", detail: "Срок хранения фотографии истёк." });
+        return;
+      }
+      const target = resolveStoredImage(uploadDir, row.image_path);
+      if (!target || !fs.existsSync(target)) {
+        res.status(404).json({ code: "IMAGE_NOT_FOUND", detail: "Фотография не найдена." });
+        return;
+      }
+      const extension = row.image_mime === "image/png" ? "png" : "jpg";
+      const remaining = Math.max(
+        60,
+        Math.min(3600, Math.floor((new Date(row.image_expires_at).getTime() - Date.now()) / 1000))
+      );
+      res.setHeader("Cache-Control", `private, max-age=${remaining}`);
+      res.setHeader(
+        "Content-Disposition",
+        req.query.download === "1"
+          ? `attachment; filename="photo-${row.id}.${extension}"`
+          : "inline"
+      );
+      res.type(row.image_mime || "image/jpeg");
+      res.send(fs.readFileSync(target));
     }
   );
 
@@ -1274,6 +1420,210 @@ export function createClassroomRouter({
       ).run(req.user!.id, classroom.id, lastReadAt);
 
       res.json({ last_read_at: lastReadAt });
+    }
+  );
+
+  // --- Daily schedule photos ---
+
+  const scheduleLimiter = createRateLimiter(
+    { windowMs: 60_000, max: 30 },
+    enableRateLimit,
+    (req) => (req as AppRequest).user?.id || ""
+  );
+
+  router.get("/:classroom_id/schedule", authenticateUser, loadClassroomMember, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    const classroom = req.classroom!;
+    const now = new Date().toISOString();
+    const from = typeof req.query.from === "string" ? req.query.from : "";
+    const to = typeof req.query.to === "string" ? req.query.to : "";
+    if ((from && !isDateAt(from)) || (to && !isDateAt(to))) {
+      res.status(400).json({ code: "INVALID_DATE", detail: "Некорректный диапазон дат." });
+      return;
+    }
+    const rows = db
+      .prepare(
+        `SELECT s.id, s.classroom_id, s.date_at, s.uploader_id, s.expires_at, s.created_at,
+                u.username as uploader_username,
+                COALESCE(NULLIF(u.display_name, ''), u.username) as uploader_display_name
+         FROM class_schedule_images s
+         LEFT JOIN users u ON u.id = s.uploader_id
+         WHERE s.classroom_id = ? AND s.expires_at > ?
+           AND (? = '' OR s.date_at >= ?)
+           AND (? = '' OR s.date_at <= ?)
+         ORDER BY s.date_at ASC`
+      )
+      .all(classroom.id, now, from, from, to, to) as Array<{
+      id: string;
+      classroom_id: string;
+      date_at: string;
+      uploader_id: string;
+      uploader_username: string | null;
+      uploader_display_name: string | null;
+      expires_at: string;
+      created_at: string;
+    }>;
+    res.json(rows.map(formatScheduleImage));
+  });
+
+  router.post(
+    "/:classroom_id/schedule",
+    authenticateUser,
+    loadClassroomMember,
+    requireClassroomRole(
+      ["owner", "admin"],
+      "Загружать расписание на день могут владелец и администраторы группы."
+    ),
+    scheduleLimiter,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["date_at", "image"])) return;
+      const classroom = req.classroom!;
+      const dateAt = req.body?.date_at;
+      if (!isDateAt(dateAt)) {
+        res.status(400).json({
+          code: "INVALID_DATE",
+          detail: "Укажите корректную дату в формате ГГГГ-ММ-ДД.",
+        });
+        return;
+      }
+      const expiry = scheduleExpiryFor(dateAt);
+      if (new Date(expiry).getTime() <= Date.now()) {
+        res.status(400).json({
+          code: "DATE_IN_PAST",
+          detail: "Расписание можно загрузить только на текущий или будущий день.",
+        });
+        return;
+      }
+
+      const stored = storeImageDataUrl(
+        req.body?.image,
+        uploadDir,
+        "schedule",
+        MAX_SCHEDULE_IMAGE_BYTES
+      );
+      if (!stored.ok) {
+        res.status(400).json({ code: stored.code, detail: stored.detail });
+        return;
+      }
+
+      const existing = db
+        .prepare(
+          "SELECT id, file_path FROM class_schedule_images WHERE classroom_id = ? AND date_at = ?"
+        )
+        .get(classroom.id, dateAt) as { id: string; file_path: string } | undefined;
+      const now = new Date().toISOString();
+      const id = existing?.id || "sch_" + crypto.randomBytes(8).toString("hex");
+      try {
+        db.prepare(
+          `INSERT INTO class_schedule_images
+             (id, classroom_id, uploader_id, date_at, file_path, mime_type, created_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(classroom_id, date_at) DO UPDATE SET
+             uploader_id = excluded.uploader_id,
+             file_path = excluded.file_path,
+             mime_type = excluded.mime_type,
+             created_at = excluded.created_at,
+             expires_at = excluded.expires_at`
+        ).run(
+          id,
+          classroom.id,
+          req.user!.id,
+          dateAt,
+          stored.image.relativePath,
+          stored.image.mimeType,
+          now,
+          expiry
+        );
+      } catch (err) {
+        removeStoredImage(uploadDir, stored.image.relativePath);
+        throw err;
+      }
+      if (existing?.file_path && existing.file_path !== stored.image.relativePath) {
+        removeStoredImage(uploadDir, existing.file_path);
+      }
+
+      const row = db
+        .prepare(
+          `SELECT s.id, s.classroom_id, s.date_at, s.uploader_id, s.expires_at, s.created_at,
+                  u.username as uploader_username,
+                  COALESCE(NULLIF(u.display_name, ''), u.username) as uploader_display_name
+           FROM class_schedule_images s LEFT JOIN users u ON u.id = s.uploader_id
+           WHERE s.id = ?`
+        )
+        .get(id) as {
+        id: string;
+        classroom_id: string;
+        date_at: string;
+        uploader_id: string;
+        uploader_username: string | null;
+        uploader_display_name: string | null;
+        expires_at: string;
+        created_at: string;
+      };
+      res.status(201).json(formatScheduleImage(row));
+    }
+  );
+
+  router.delete(
+    "/:classroom_id/schedule/:schedule_id",
+    authenticateUser,
+    loadClassroomMember,
+    requireClassroomRole(
+      ["owner", "admin"],
+      "Удалять расписание на день могут владелец и администраторы группы."
+    ),
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const row = db
+        .prepare("SELECT file_path FROM class_schedule_images WHERE id = ? AND classroom_id = ?")
+        .get(req.params.schedule_id, req.classroom!.id) as { file_path: string } | undefined;
+      if (!row) {
+        res.status(404).json({ code: "SCHEDULE_NOT_FOUND", detail: "Расписание не найдено." });
+        return;
+      }
+      db.prepare("DELETE FROM class_schedule_images WHERE id = ? AND classroom_id = ?").run(
+        req.params.schedule_id,
+        req.classroom!.id
+      );
+      removeStoredImage(uploadDir, row.file_path);
+      res.json({ success: true });
+    }
+  );
+
+  router.get(
+    "/:classroom_id/schedule/:schedule_id/image",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const row = db
+        .prepare(
+          `SELECT file_path, mime_type, expires_at FROM class_schedule_images
+           WHERE id = ? AND classroom_id = ?`
+        )
+        .get(req.params.schedule_id, req.classroom!.id) as
+        | { file_path: string; mime_type: string; expires_at: string }
+        | undefined;
+      if (!row || new Date(row.expires_at).getTime() <= Date.now()) {
+        res.status(404).json({ code: "SCHEDULE_NOT_FOUND", detail: "Расписание не найдено." });
+        return;
+      }
+      const target = resolveStoredImage(uploadDir, row.file_path);
+      if (!target || !fs.existsSync(target)) {
+        res.status(404).json({ code: "SCHEDULE_NOT_FOUND", detail: "Расписание не найдено." });
+        return;
+      }
+      const extension = row.mime_type === "image/png" ? "png" : "jpg";
+      res.setHeader("Cache-Control", "private, max-age=300");
+      res.setHeader(
+        "Content-Disposition",
+        req.query.download === "1"
+          ? `attachment; filename="schedule-${req.params.schedule_id}.${extension}"`
+          : "inline"
+      );
+      res.type(row.mime_type || "image/jpeg");
+      res.send(fs.readFileSync(target));
     }
   );
 

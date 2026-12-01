@@ -41,3 +41,14 @@ html, body {
     animation: none;
   }
 }
+
+/* iOS Safari zooms the whole page when a focused field is smaller than 16px.
+   Keep form controls at 16px on phones; the Tailwind text sizes stay for
+   larger screens and for non-editable labels. */
+@media (max-width: 640px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}

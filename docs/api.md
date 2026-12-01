@@ -54,6 +54,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   ```
 * **Validation**: `username` 3–50 chars (case-insensitive unique), `password` 6–128 chars, optional `email` (case-insensitive unique when provided), and `invite_code` only when `REGISTRATION_MODE=invite`. Unknown fields (for example `role` or `is_admin`) are rejected with `400 UNKNOWN_FIELD`; no role is accepted by registration.
 * **Registration modes**: `open` (default), `invite` (wrong/missing code → `400 INVALID_INVITE_CODE`), `closed` (→ `403 REGISTRATION_CLOSED`). Existing users are unaffected.
+* **Session on success**: registration also creates a normal HttpOnly `session_id` session. The SPA immediately shows the onboarding/profile screen and then the calendar; a separate login round-trip is not required. The response includes `bio`, `birth_date` and `onboarding_completed: false`.
 * **Response (201 Created)**:
   ```json
   {
@@ -62,7 +63,10 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "display_name": "Иван Петров",
     "email": "ivan@school42.ru",
     "avatar_url": null,
-    "last_seen_at": "2026-11-28T10:15:00.000Z"
+    "last_seen_at": "2026-11-28T10:15:00.000Z",
+    "bio": "Люблю математику и походы.",
+    "birth_date": "2000-02-29",
+    "onboarding_completed": true
   }
   ```
 * `last_seen_at` is refreshed (at most once every 30 s) by any authenticated request. `POST /api/auth/heartbeat` returns `{ ok, last_seen_at }` for clients that are not polling chat. Presence is only exposed to people who share a group.
@@ -120,12 +124,35 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
 ### Update Profile (`display_name` and `username`)
 * **Path**: `PATCH /api/auth/me`
 * **Cookies**: `session_id`
-* **Request Payload** (either field, or both):
+* **Request Payload** (any subset of the four profile fields):
   ```json
-  { "display_name": "Иван Петров", "username": "new_login", "current_password": "CurrentPassword123" }
+  {
+    "display_name": "Иван Петров",
+    "username": "new_login",
+    "current_password": "CurrentPassword123",
+    "bio": "Люблю математику и походы.",
+    "birth_date": "2000-02-29"
+  }
   ```
-* **Behavior**: `display_name` is the visible name in groups, chats and events; it is not unique and does not affect login. It can be changed without a password. `username` is the unique login handle: changing it requires the correct `current_password`, is case-insensitively unique, and keeps sessions/memberships because they are linked by `id`. Both values are trimmed, 3–50 characters; repeated spaces are collapsed in the display name and rejected in the username. Sending no actual change returns `400 NO_CHANGES`.
-* **Errors**: `400 INVALID_DISPLAY_NAME`, `400 INVALID_USERNAME`, `400 USERNAME_TAKEN`, `400 INVALID_CURRENT_PASSWORD`, `400 NO_CHANGES`, `400 UNKNOWN_FIELD`.
+* **Behavior**: `display_name` is the visible name in groups, chats and events; it is not unique and does not affect login. It can be changed without a password. `username` is the unique login handle: changing it requires the correct `current_password`, is case-insensitively unique, and keeps sessions/memberships because they are linked by `id`. Both name values are trimmed, 3–50 characters; repeated spaces are collapsed in the display name and rejected in the username. `bio` is at most 600 characters and may be cleared with `null` or `""`; `birth_date` is a real `YYYY-MM-DD` date between 1900-01-01 and today, or `null`. Sending no actual change returns `400 NO_CHANGES`.
+* **Errors**: `400 INVALID_DISPLAY_NAME`, `400 INVALID_USERNAME`, `400 USERNAME_TAKEN`, `400 INVALID_CURRENT_PASSWORD`, `400 INVALID_BIO`, `400 INVALID_BIRTH_DATE`, `400 NO_CHANGES`, `400 UNKNOWN_FIELD`.
+
+### Complete Onboarding
+* **Path**: `POST /api/auth/me/onboarding`
+* **Behavior**: Sets `users.onboarding_completed_at` to now. Idempotent. The registration response starts with `onboarding_completed: false`, so the SPA shows a skippable full-screen form for bio, birthday and key dates. Existing accounts were marked complete by migration v11 and do not see it.
+* **Response (200 OK)**: `{ "onboarding_completed": true }`.
+
+### Key Dates (private)
+Personal dates of the current account; no other user can list them.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/auth/me/key-dates` | List ordered by month/day |
+| `POST` | `/api/auth/me/key-dates` | `{ "title": "Экзамен", "date_at": "2027-06-01", "recurring": true }` |
+| `PATCH` | `/api/auth/me/key-dates/:id` | Any subset of the same fields |
+| `DELETE` | `/api/auth/me/key-dates/:id` | Remove one date |
+
+Titles are 1–80 characters, `date_at` is a real `YYYY-MM-DD` between 1900 and 2100, `recurring` defaults to `true`, and one account may keep up to 20 dates (`400 KEY_DATE_LIMIT`). Invalid input is `400 INVALID_KEY_DATE`; another user's/unknown id is `404 KEY_DATE_NOT_FOUND`.
 
 ### Change Password
 * **Path**: `POST /api/auth/change-password`
@@ -305,7 +332,8 @@ Chat is tied to one classroom and is available to all of its members. Every requ
 | Method | Path | Rights | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/classrooms/:id/chat/messages?before=&after=&limit=50` | member | History/new messages, cursor pagination |
-| `POST` | `/api/classrooms/:id/chat/messages` | member | Send `{ "body": "..." }` (1–2000 chars) |
+| `POST` | `/api/classrooms/:id/chat/messages` | member | Send `{ "body": "...", "image"?: "data:image/..." }`; text may be empty only with an image |
+| `GET` | `/api/classrooms/:id/chat/messages/:message_id/image?download=1` | member | Private PNG/JPEG bytes while the 7-day retention window is open |
 | `GET` | `/api/classrooms/:id/chat/summary` | member | Unread count and `chat_enabled` |
 | `POST` | `/api/classrooms/:id/chat/read` | member | Mark read (`{ "last_read_at": "..." }` optional) |
 | `PATCH` | `/api/classrooms/:id/chat` | owner/admin | `{ "enabled": false }` to disable or enable chat |
@@ -314,11 +342,28 @@ Chat is tied to one classroom and is available to all of its members. Every requ
 | `PUT` | `/api/classrooms/:id/chat/messages/:message_id/reaction` | member | `{ "reaction": "like" }` — set/replace my reaction |
 | `DELETE` | `/api/classrooms/:id/chat/messages/:message_id/reaction` | member | Remove my reaction |
 
-`GET .../messages` returns `{ messages, chat_enabled, has_more, next_after, next_before }`. Each message includes `sender_username`, `sender_display_name`, `sender_avatar_url`, `reactions` and `read_by`; render `sender_display_name` (the server already falls back to the handle). `after` and `before` are opaque message IDs; only one may be sent at a time.
+`GET .../messages` returns `{ messages, chat_enabled, has_more, next_after, next_before }`. Each message includes `sender_username`, `sender_display_name`, `sender_avatar_url`, `reactions` and `read_by`; render `sender_display_name` (the server already falls back to the handle). Photo messages add `image_url`, `image_width`, `image_height`, `image_expires_at` and `image_expired`.
+
+**Photos**: the optional `image` is a base64 PNG/JPEG data URL (client resizes to at most 1600 px; server accepts up to 2 MB and re-detects magic bytes). `image_expires_at` is exactly seven days after sending. Expired images return `410 IMAGE_EXPIRED`; the hourly cleanup deletes the bytes and the message keeps `image_expired: true` with `image_url: null`. The download query adds `Content-Disposition: attachment`. The upload route alone accepts up to 6 MB of JSON; all other chat calls stay under 256 KB. `after` and `before` are opaque message IDs; only one may be sent at a time.
 
 **Reactions** use exactly six codes: `like`, `heart`, `laugh`, `wow`, `sad`, `party`. One row per user/message: repeating the same code removes it, a different code replaces it. A reaction response is `{ message_id, reactions }`, where each summary is `{ reaction, count, me, users: [{ user_id, display_name, avatar_url }] }` (`users` is capped at 12; `count` is exact). Invalid codes return `400 INVALID_REACTION`; messages from another classroom return `404 MESSAGE_NOT_FOUND`; disabled chat returns `403 CHAT_DISABLED`.
 
 **Read receipts** are attached only to the caller's own messages (`read_by: [{ user_id, display_name, avatar_url, read_at }]`). The sender sees who has read the message; nobody else can enumerate readers. Group receipts are derived from `chat_read_state.last_read_at >= message.created_at` and are bounded by current membership.
+
+---
+
+## 4a. Daily Schedule Photo Endpoints
+
+One optional photo per weekday, shown in the calendar day bubble. Any member reads it; only `owner`/`admin` uploads or deletes. The file is removed at `00:00Z` of the following day.
+
+| Method | Path | Rights | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/classrooms/:id/schedule?from=YYYY-MM-DD&to=YYYY-MM-DD` | member | Unexpired images, ordered by date |
+| `POST` | `/api/classrooms/:id/schedule` | owner/admin | `{ "date_at": "YYYY-MM-DD", "image": "data:image/..." }`; replaces that date |
+| `GET` | `/api/classrooms/:id/schedule/:schedule_id/image?download=1` | member | Private image bytes, 404 after expiry |
+| `DELETE` | `/api/classrooms/:id/schedule/:schedule_id` | owner/admin | Delete the photo and its file |
+
+The image is PNG/JPEG up to 3 MB decoded, stored under `data/uploads/schedule`, and returned with `id`, `date_at`, `image_url`, `expires_at`, `created_at` and uploader display data. Dates in the past return `400 DATE_IN_PAST`; malformed dates return `400 INVALID_DATE`; a non-admin upload returns `403 FORBIDDEN`.
 
 ---
 
@@ -400,6 +445,8 @@ Private one-to-one messages between people who share at least one group. Sending
 
 The feed contains events from all classrooms the token owner belongs to, using stable `UID:event-<id>@interactive-calendar`, `SEQUENCE` from `events.sequence`, UTC timestamps, and `STATUS:CANCELLED` for recent deletions. An unknown token, or an owner without classrooms, returns `404`.
 
+The SPA builds the Google Calendar subscription link as `https://calendar.google.com/calendar/render?cid=` + URL-encoded `webcal://…` of the token URL. Google Calendar shows its own confirmation dialog; no file download or manual import is required. Updates are polled by Google, typically within 24 hours. For a single event, the details dialog builds an instant `action=TEMPLATE` URL with UTC `dates=YYYYMMDDTHHMMSSZ/…`, `text` and optional `details`; this needs no subscription and opens the event pre-filled.
+
 ---
 
 ## 7. Class Store (Shared Board) Endpoints
@@ -476,8 +523,8 @@ Web Push is optional and self-contained: the server stores browser subscriptions
 ## 9. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 10 }` (used by Docker healthcheck and `install.sh`)
-* Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE` (Nginx additionally caps request bodies at `1M`):
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 11 }` (used by Docker healthcheck and `install.sh`)
+* Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`; profile/key-date and normal chat routes keep this small limit, while photo uploads (`chat/messages` and `schedule` POST) accept up to `6mb` JSON and Nginx caps bodies at `8M`:
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }
   ```

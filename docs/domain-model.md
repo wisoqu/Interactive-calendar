@@ -17,6 +17,9 @@ Represents an individual who can authenticate and participate in shared groups.
 * `password_hash`: PBKDF2-SHA256 salted password hash (`pbkdf2_sha256$100000$<salt>$<hash>`). Raw password length is restricted to 6–128 characters.
 * `avatar_version`: integer incremented on each avatar upload; `0` means no uploaded avatar. The image itself is stored in `data/avatars/` under the persistent Docker volume; `avatar_url` is derived only for authenticated requests.
 * `last_seen_at`: UTC ISO-8601 timestamp of the last authenticated request, written at most once every 30 s. Clients treat the last 90 s as online.
+* `bio`: optional short self-description, up to 600 characters. Visible to members of shared groups; rendered as plain text.
+* `birth_date`: optional `YYYY-MM-DD`; shown only to the account owner in their profile.
+* `onboarding_completed_at`: UTC timestamp set when a new account finishes or skips the full-screen onboarding. Existing accounts were marked complete by migration v11.
 * `created_at`: UTC ISO-8601 timestamp of account creation.
 
 ### Classroom (`classrooms`)
@@ -47,7 +50,9 @@ A plain-text message in a classroom's group chat.
 * `id`: unique identifier (`msg_...`).
 * `classroom_id`: references `classrooms(id) ON DELETE CASCADE`.
 * `sender_id`: references `users(id) ON DELETE CASCADE`.
-* `body`: plain text, 1–2000 characters; never rendered as HTML.
+* `body`: plain text, 0–2000 characters; never rendered as HTML. Empty only when the message carries a photo.
+* `image_path`, `image_mime`, `image_width`, `image_height`: optional validated PNG/JPEG stored under `data/uploads/chat` and served through a membership-checked route.
+* `image_expires_at`: UTC timestamp exactly seven days after sending. Reads hide the image after expiry; the hourly cleanup removes the file and nulls the path while keeping the message shell.
 * `created_at`: UTC ISO-8601 timestamp.
 * `deleted_at`, `deleted_by`: reserved for soft deletion/moderation.
 
@@ -74,7 +79,7 @@ Per-user list of muted senders inside one classroom's group chat.
 
 ### SchemaMigration (`schema_migrations`)
 Service table written by `server/migrations.ts`.
-* `version`: integer primary key, current maximum is **8**.
+* `version`: integer primary key, current maximum is **11**.
 * `name`: human-readable migration name.
 * `applied_at`: UTC ISO-8601 timestamp of application.
 
@@ -135,6 +140,24 @@ A scheduled event occurring within a specific group.
 * `reminder_channels`: comma-separated subset of `push` and `email`.
 * `created_at`: UTC ISO-8601 timestamp of event creation.
 * `updated_at`: UTC ISO-8601 timestamp of last edit.
+
+### UserKeyDate (`user_key_dates`)
+Personal date remembered by one account. Private to that account in v11.
+* `id`: unique identifier (`kd_...`).
+* `user_id`: references `users(id) ON DELETE CASCADE`; maximum 20 rows per user.
+* `title`: 1–80 characters, plain text.
+* `date_at`: `YYYY-MM-DD`; may be in the past or future (1900–2100).
+* `recurring`: boolean (`0`/`1`); the UI treats `1` as “every year”.
+* `created_at`, `updated_at`: UTC ISO-8601 timestamps.
+
+### ClassScheduleImage (`class_schedule_images`)
+One daily schedule photo per classroom and date.
+* `id`: unique identifier (`sch_...`).
+* `classroom_id`: references `classrooms(id) ON DELETE CASCADE`.
+* `uploader_id`: references `users(id) ON DELETE CASCADE`; only owner/admin uploads.
+* `date_at`: local calendar date `YYYY-MM-DD`; unique together with `classroom_id`.
+* `file_path`, `mime_type`: validated PNG/JPEG under `data/uploads/schedule`.
+* `created_at`, `expires_at`: UTC timestamps. `expires_at` is `00:00Z` of the following day; expired rows are hidden and cleaned hourly.
 
 ### BoardItem (`class_board_items`)
 A card in the classroom's shared store. Cards are deliberately independent from calendar `events`: `kind = "event"` is a label for an important happening, not a foreign key, so a card never changes the schedule by itself.
