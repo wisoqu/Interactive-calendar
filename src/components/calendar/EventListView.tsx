@@ -114,7 +114,7 @@ export const EventListView: React.FC<EventListViewProps> = ({
                 style={{ borderLeftColor: colorStyle.hex }}
               >
                 <div className="flex gap-4">
-                  <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-zinc-50 p-2.5 text-center text-zinc-900 tabular-nums dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100">
+                  <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-gradient-to-br from-zinc-50 to-amber-50/70 p-2.5 text-center text-zinc-900 tabular-nums shadow-sm dark:border-zinc-700 dark:from-zinc-800 dark:to-amber-950/20 dark:text-zinc-100">
                     <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
                       {dateStarts.toLocaleDateString(locale, { month: "short" })}
                     </span>
@@ -182,7 +182,7 @@ export const EventListView: React.FC<EventListViewProps> = ({
                       type="button"
                       onClick={() => onEdit(ev)}
                       id={`edit-event-btn-${ev.id}`}
-                      className="h-8 w-8 flex items-center justify-center border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 transition-colors cursor-pointer"
+                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-700 transition hover:-translate-y-0.5 hover:bg-zinc-100 hover:shadow-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
                       title={t.edit_event_tooltip}
                     >
                       <Edit3 className="h-3.5 w-3.5" />
@@ -191,7 +191,7 @@ export const EventListView: React.FC<EventListViewProps> = ({
                       type="button"
                       onClick={() => onDelete(ev.id)}
                       id={`delete-event-btn-${ev.id}`}
-                      className="h-8 w-8 flex items-center justify-center border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 transition-colors cursor-pointer"
+                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-zinc-200 bg-white text-red-600 transition hover:-translate-y-0.5 hover:bg-red-50 hover:shadow-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-red-400 dark:hover:bg-red-950/40"
                       title={t.delete_event_tooltip}
                     >
                       <Trash2 className="h-3.5 w-3.5" />

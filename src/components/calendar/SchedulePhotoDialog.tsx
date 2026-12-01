@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { AlertCircle, Download, ImagePlus, Loader2, Trash2, X } from "lucide-react";
 import type { ClassScheduleImage } from "../../types.ts";
 import type { Translations } from "../../store/ThemeLanguageContext.tsx";
-import { prepareImageDataUrl } from "../../utils/imageUpload.ts";
+import { imageFileFromTransfer, prepareImageDataUrl } from "../../utils/imageUpload.ts";
 import { formatLocalDatePart } from "../../utils/calendarDate.ts";
 
 interface SchedulePhotoDialogProps {
@@ -45,10 +45,7 @@ export const SchedulePhotoDialog: React.FC<SchedulePhotoDialogProps> = ({
 
   if (!open) return null;
 
-  const handleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  const applyFile = async (file: File) => {
     setLocalError(null);
     setLocalBusy(true);
     try {
@@ -58,6 +55,20 @@ export const SchedulePhotoDialog: React.FC<SchedulePhotoDialogProps> = ({
     } finally {
       setLocalBusy(false);
     }
+  };
+
+  const handleFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) void applyFile(file);
+  };
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    if (!canManage) return;
+    const file = imageFileFromTransfer(event.clipboardData);
+    if (!file) return;
+    event.preventDefault();
+    if (!busy && !localBusy) void applyFile(file);
   };
 
   const submit = async () => {
@@ -77,6 +88,7 @@ export const SchedulePhotoDialog: React.FC<SchedulePhotoDialogProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={t.schedule_title}
+      onPaste={handlePaste}
       className="fixed inset-0 z-[95] flex items-stretch justify-center bg-zinc-950/60 backdrop-blur-sm sm:items-center sm:p-6"
     >
       <div className="h-[100dvh] w-full overflow-y-auto bg-white p-4 dark:bg-zinc-900 sm:h-auto sm:max-h-[92vh] sm:max-w-xl sm:rounded-[30px] sm:border sm:border-zinc-200 sm:p-6 sm:shadow-2xl dark:sm:border-zinc-700">
@@ -121,12 +133,18 @@ export const SchedulePhotoDialog: React.FC<SchedulePhotoDialogProps> = ({
           </label>
         )}
 
-        <div className="overflow-hidden rounded-3xl border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800/50">
+        <div
+          className="overflow-hidden rounded-3xl border border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800/50"
+          onDoubleClick={() => {
+            if (canManage && !busy && !localBusy) fileRef.current?.click();
+          }}
+          title={canManage ? t.paste_photo_hint : undefined}
+        >
           {preview || image ? (
             <img
               src={preview || image?.image_url || ""}
               alt={t.schedule_label}
-              className="max-h-[52vh] w-full object-contain"
+              className="max-h-[52vh] w-full select-none object-contain"
             />
           ) : (
             <div className="flex h-48 flex-col items-center justify-center gap-2 text-zinc-400">
@@ -135,6 +153,11 @@ export const SchedulePhotoDialog: React.FC<SchedulePhotoDialogProps> = ({
             </div>
           )}
         </div>
+        {canManage && (
+          <p className="mt-2 text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
+            {t.paste_photo_hint}
+          </p>
+        )}
 
         {canManage && (
           <div className="mt-4 flex flex-wrap items-center gap-2">

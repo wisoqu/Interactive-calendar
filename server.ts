@@ -19,6 +19,7 @@ import { createPushRouter } from "./server/routes/push.ts";
 import { createCalendarFeedRouter, createIcsRouter } from "./server/routes/calendar.ts";
 import { createBoardRouter } from "./server/routes/board.ts";
 import { startReminderScheduler } from "./server/reminders.ts";
+import { startBirthdayScheduler } from "./server/birthdays.ts";
 import { cleanupExpiredImages } from "./server/images.ts";
 import type { RateLimitConfig, ServerOptions } from "./server/types.ts";
 
@@ -187,6 +188,10 @@ export async function createServerApp(options: ServerOptions = {}) {
     options.enableReminderScheduler === false
       ? () => undefined
       : startReminderScheduler(sqliteDb);
+  const stopBirthdayScheduler =
+    options.enableReminderScheduler === false
+      ? () => undefined
+      : startBirthdayScheduler(sqliteDb);
 
   app.use("/classrooms", classroomRouter);
   app.use("/api/classrooms", classroomRouter);
@@ -292,6 +297,7 @@ export async function createServerApp(options: ServerOptions = {}) {
     close: () => {
       clearInterval(cleanupTimer);
       stopReminderScheduler();
+      stopBirthdayScheduler();
       try {
         sqliteDb.close();
       } catch {

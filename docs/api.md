@@ -49,10 +49,11 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   {
     "username": "ivan_petrov",
     "password": "SecurePassword123",
-    "email": "ivan@school42.ru"
+    "email": "ivan@example.com",
+    "telegram_username": "@ivan_petrov"
   }
   ```
-* **Validation**: `username` 3–50 chars (case-insensitive unique), `password` 6–128 chars, optional `email` (case-insensitive unique when provided), and `invite_code` only when `REGISTRATION_MODE=invite`. Unknown fields (for example `role` or `is_admin`) are rejected with `400 UNKNOWN_FIELD`; no role is accepted by registration.
+* **Validation**: `username` 3–50 chars (case-insensitive unique), `password` 6–128 chars, optional `email` (case-insensitive unique when provided), optional `telegram_username` (a leading `@` is stripped; 5–32 Latin letters, digits or `_`, starting with a letter), and `invite_code` only when `REGISTRATION_MODE=invite`. Unknown fields (for example `role` or `is_admin`) are rejected with `400 UNKNOWN_FIELD`; no role is accepted by registration.
 * **Registration modes**: `open` (default), `invite` (wrong/missing code → `400 INVALID_INVITE_CODE`), `closed` (→ `403 REGISTRATION_CLOSED`). Existing users are unaffected.
 * **Session on success**: registration also creates a normal HttpOnly `session_id` session. The SPA immediately shows the onboarding/profile screen and then the calendar; a separate login round-trip is not required. The response includes `bio`, `birth_date` and `onboarding_completed: false`.
 * **Response (201 Created)**:
@@ -61,11 +62,13 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "id": "usr_902341ab12cd34ef",
     "username": "ivan_petrov",
     "display_name": "Иван Петров",
-    "email": "ivan@school42.ru",
+    "email": "ivan@example.com",
     "avatar_url": null,
     "last_seen_at": "2026-11-28T10:15:00.000Z",
     "bio": "Люблю математику и походы.",
     "birth_date": "2000-02-29",
+    "birthday_visible": true,
+    "telegram_username": "ivan_petrov",
     "onboarding_completed": true
   }
   ```
@@ -121,21 +124,23 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   }
   ```
 
-### Update Profile (`display_name` and `username`)
+### Update Profile (`display_name`, `username`, bio, birthday, Telegram)
 * **Path**: `PATCH /api/auth/me`
 * **Cookies**: `session_id`
-* **Request Payload** (any subset of the four profile fields):
+* **Request Payload** (any subset of the profile fields):
   ```json
   {
     "display_name": "Иван Петров",
     "username": "new_login",
     "current_password": "CurrentPassword123",
     "bio": "Люблю математику и походы.",
-    "birth_date": "2000-02-29"
+    "birth_date": "2000-02-29",
+    "birthday_visible": true,
+    "telegram_username": "ivan_petrov"
   }
   ```
-* **Behavior**: `display_name` is the visible name in groups, chats and events; it is not unique and does not affect login. It can be changed without a password. `username` is the unique login handle: changing it requires the correct `current_password`, is case-insensitively unique, and keeps sessions/memberships because they are linked by `id`. Both name values are trimmed, 3–50 characters; repeated spaces are collapsed in the display name and rejected in the username. `bio` is at most 600 characters and may be cleared with `null` or `""`; `birth_date` is a real `YYYY-MM-DD` date between 1900-01-01 and today, or `null`. Sending no actual change returns `400 NO_CHANGES`.
-* **Errors**: `400 INVALID_DISPLAY_NAME`, `400 INVALID_USERNAME`, `400 USERNAME_TAKEN`, `400 INVALID_CURRENT_PASSWORD`, `400 INVALID_BIO`, `400 INVALID_BIRTH_DATE`, `400 NO_CHANGES`, `400 UNKNOWN_FIELD`.
+* **Behavior**: `display_name` is the visible name in groups, chats and events; it is not unique and does not affect login. It can be changed without a password. `username` is the unique login handle: changing it requires the correct `current_password`, is case-insensitively unique, and keeps sessions/memberships because they are linked by `id`. Both name values are trimmed, 3–50 characters; repeated spaces are collapsed in the display name and rejected in the username. `bio` is at most 600 characters and may be cleared with `null` or `""`; `birth_date` is a real `YYYY-MM-DD` date between 1900-01-01 and today, or `null`. `birthday_visible` is a boolean: when `true` (the default), peers in shared groups see only `MM-DD`, never the year; `false` removes the birthday from the roster and calendar. `telegram_username` is optional and may be cleared with `null` or `""`. Sending no actual change returns `400 NO_CHANGES`.
+* **Errors**: `400 INVALID_DISPLAY_NAME`, `400 INVALID_USERNAME`, `400 USERNAME_TAKEN`, `400 INVALID_CURRENT_PASSWORD`, `400 INVALID_BIO`, `400 INVALID_BIRTH_DATE`, `400 INVALID_BIRTHDAY_VISIBILITY`, `400 INVALID_TELEGRAM_USERNAME`, `400 NO_CHANGES`, `400 UNKNOWN_FIELD`.
 
 ### Complete Onboarding
 * **Path**: `POST /api/auth/me/onboarding`
@@ -295,7 +300,26 @@ Titles are 1–80 characters, `date_at` is a real `YYYY-MM-DD` between 1900 and 
 
 ### List Members
 * **Path**: `GET /api/classrooms/:classroom_id/members`
-* **Response (200 OK)**: Array of `{ id, user_id, username, display_name, avatar_url, role, last_seen_at, created_at }`. `username` is the login handle used by "Add member"; `display_name` is the name the roster shows. `last_seen_at` drives the online dot; clients treat the last 90 seconds as online.
+* **Response (200 OK)**: Array of `{ id, user_id, username, display_name, avatar_url, role, last_seen_at, created_at, bio, birthday }`. `username` is the login handle used by "Add member"; `display_name` is the name the roster shows. `last_seen_at` drives the online dot; clients treat the last 90 seconds as online. `birthday` is `"MM-DD"` when the person allowed it and the profile has a date, otherwise `null`; the birth year and the private `birth_date` are never returned.
+
+### Birthday Occurrences
+* **Path**: `GET /api/classrooms/:classroom_id/birthdays?from=YYYY-MM-DD&to=YYYY-MM-DD`
+* **Permissions**: any member of the group.
+* **Behavior**: returns virtual annual occurrences for visible birthdays, sorted by date and name. The default range is the current UTC month; the maximum span is 370 days. Feb 29 falls back to Feb 28 in non-leap years. Nothing is stored per year.
+* **Response (200 OK)**:
+  ```json
+  [
+    {
+      "user_id": "usr_902341ab12cd34ef",
+      "display_name": "Иван Петров",
+      "username": "ivan_petrov",
+      "avatar_url": "/api/auth/users/usr_902341ab12cd34ef/avatar?v=1",
+      "date_at": "2027-02-28",
+      "month_day": "02-29"
+    }
+  ]
+  ```
+* **Errors**: `400 INVALID_DATE_RANGE`, `400 DATE_RANGE_TOO_LARGE`, `403 NOT_A_MEMBER`.
 
 ### Add Member by Username (Owner / Admin)
 * **Path**: `POST /api/classrooms/:classroom_id/members`
@@ -443,7 +467,7 @@ Private one-to-one messages between people who share at least one group. Sending
 | `DELETE` | `/api/calendar/feed` | delete the subscription (204) |
 | `GET` | `/ics/:token.ics` | public read-only ICS; no cookies, `Cache-Control: no-store` |
 
-The feed contains events from all classrooms the token owner belongs to, using stable `UID:event-<id>@interactive-calendar`, `SEQUENCE` from `events.sequence`, UTC timestamps, and `STATUS:CANCELLED` for recent deletions. An unknown token, or an owner without classrooms, returns `404`.
+The feed contains events from all classrooms the token owner belongs to, using stable `UID:event-<id>@interactive-calendar`, `SEQUENCE` from `events.sequence`, UTC timestamps, and `STATUS:CANCELLED` for recent deletions. Visible co-members' birthdays are added as all-day events (`UID:birthday-<user_id>@interactive-calendar`, `SUMMARY:🎂 Name`) with `RRULE:FREQ=YEARLY`; only day and month are used, and hiding the birthday removes the series. An unknown token, or an owner without classrooms, returns `404`.
 
 The SPA builds the Google Calendar subscription link as `https://calendar.google.com/calendar/render?cid=` + URL-encoded `webcal://…` of the token URL. Google Calendar shows its own confirmation dialog; no file download or manual import is required. Updates are polled by Google, typically within 24 hours. For a single event, the details dialog builds an instant `action=TEMPLATE` URL with UTC `dates=YYYYMMDDTHHMMSSZ/…`, `text` and optional `details`; this needs no subscription and opens the event pre-filled.
 
@@ -523,7 +547,7 @@ Web Push is optional and self-contained: the server stores browser subscriptions
 ## 9. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 11 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 13 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`; profile/key-date and normal chat routes keep this small limit, while photo uploads (`chat/messages` and `schedule` POST) accept up to `6mb` JSON and Nginx caps bodies at `8M`:
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }

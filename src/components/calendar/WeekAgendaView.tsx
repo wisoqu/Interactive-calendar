@@ -1,10 +1,11 @@
 import React from "react";
-import { CalendarDays, Users } from "lucide-react";
-import type { CalendarEvent } from "../../types.ts";
+import { Cake, CalendarDays, Users } from "lucide-react";
+import type { BirthdayOccurrence, CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
 import { eventColorOption } from "../../utils/eventColors.ts";
 import {
+  formatLocalDatePart,
   getEventsForDate,
   isSameLocalDay,
   isTodayDate,
@@ -13,6 +14,7 @@ import {
 interface WeekAgendaViewProps {
   weekDays: Date[];
   events: CalendarEvent[];
+  birthdays?: BirthdayOccurrence[];
   canManage: boolean;
   lang: Language;
   t: Translations;
@@ -23,6 +25,7 @@ interface WeekAgendaViewProps {
 export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
   weekDays,
   events,
+  birthdays = [],
   canManage,
   lang,
   t,
@@ -36,11 +39,17 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
       (a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()
     ),
   }));
+  const birthdayByDate = new Map<string, BirthdayOccurrence[]>();
+  for (const birthday of birthdays) {
+    const key = birthday.date_at;
+    birthdayByDate.set(key, [...(birthdayByDate.get(key) || []), birthday]);
+  }
+  const birthdayTotal = birthdays.length;
   const total = days.reduce((sum, item) => sum + item.events.length, 0);
 
   return (
     <div id="week-agenda" className="space-y-3">
-      {total === 0 && (
+      {total === 0 && birthdayTotal === 0 && (
         <div className="rounded-[26px] border border-dashed border-zinc-300 bg-white/80 p-10 text-center dark:border-zinc-700 dark:bg-zinc-900/80">
           <CalendarDays className="mx-auto h-8 w-8 text-zinc-400" />
           <p className="mt-3 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
@@ -51,6 +60,7 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
 
       {days.map(({ day, events: dayEvents }) => {
         const today = isTodayDate(day);
+        const dayBirthdays = birthdayByDate.get(formatLocalDatePart(day)) || [];
         return (
           <section
             key={day.toISOString()}
@@ -89,6 +99,19 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
                 </button>
               )}
             </div>
+
+            {dayBirthdays.map((birthday) => (
+              <div
+                key={`birthday-${birthday.user_id}-${birthday.date_at}`}
+                className="flex items-center gap-2 border-b border-rose-100 bg-rose-50/70 px-4 py-2 text-[11px] font-bold text-rose-800 dark:border-rose-950/60 dark:bg-rose-950/20 dark:text-rose-200"
+              >
+                <Cake className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{birthday.display_name}</span>
+                <span className="text-[9px] font-extrabold uppercase tracking-wide text-rose-500 dark:text-rose-300/80">
+                  {t.birthday_label}
+                </span>
+              </div>
+            ))}
 
             {dayEvents.length === 0 ? (
               <p className="px-4 py-5 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">

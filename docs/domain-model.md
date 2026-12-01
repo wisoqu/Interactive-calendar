@@ -18,7 +18,9 @@ Represents an individual who can authenticate and participate in shared groups.
 * `avatar_version`: integer incremented on each avatar upload; `0` means no uploaded avatar. The image itself is stored in `data/avatars/` under the persistent Docker volume; `avatar_url` is derived only for authenticated requests.
 * `last_seen_at`: UTC ISO-8601 timestamp of the last authenticated request, written at most once every 30 s. Clients treat the last 90 s as online.
 * `bio`: optional short self-description, up to 600 characters. Visible to members of shared groups; rendered as plain text.
-* `birth_date`: optional `YYYY-MM-DD`; shown only to the account owner in their profile.
+* `birth_date`: optional `YYYY-MM-DD`; the full date (including the year) is returned only to the account owner in `/api/auth/me`. The year is never exposed to peers.
+* `birthday_visible`: boolean (`0`/`1`, default `1`). When enabled, members of shared groups receive `MM-DD` in the roster and virtual calendar occurrences; when disabled, the birthday disappears from the roster, calendar and ICS feed.
+* `telegram_username`: optional normalised Telegram handle (5–32 Latin letters, digits or `_`, no leading `@`). Stored as a contact for the future bot; it is not a delivery channel, because a bot needs the `chat_id` obtained after `/start`.
 * `onboarding_completed_at`: UTC timestamp set when a new account finishes or skips the full-screen onboarding. Existing accounts were marked complete by migration v11.
 * `created_at`: UTC ISO-8601 timestamp of account creation.
 
@@ -141,8 +143,16 @@ A scheduled event occurring within a specific group.
 * `created_at`: UTC ISO-8601 timestamp of event creation.
 * `updated_at`: UTC ISO-8601 timestamp of last edit.
 
+### BirthdayNotification (`birthday_notifications`)
+Idempotency ledger for annual birthday notifications. It stores no content and no birth year.
+* `birthday_user_id`, `recipient_id`: references `users(id) ON DELETE CASCADE`.
+* `year`: local year in `BIRTHDAY_TIMEZONE` (default `Europe/Tallinn`).
+* `channel`: `push` or `email`; the composite primary key `(birthday_user_id, recipient_id, year, channel)` prevents a duplicate after a restart.
+* `delivered_at`: UTC ISO-8601 timestamp.
+* Recipients are co-members of shared groups, excluding the birthday person; hidden birthdays are skipped. Push is always attempted; email is attempted when SMTP is configured and the recipient has an address, and is recorded only after a successful send.
+
 ### UserKeyDate (`user_key_dates`)
-Personal date remembered by one account. Private to that account in v11.
+Personal date remembered by one account. Private to that account.
 * `id`: unique identifier (`kd_...`).
 * `user_id`: references `users(id) ON DELETE CASCADE`; maximum 20 rows per user.
 * `title`: 1–80 characters, plain text.

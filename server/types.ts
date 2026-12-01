@@ -12,6 +12,8 @@ export interface UserRecord {
   last_seen_at: string | null;
   bio: string | null;
   birth_date: string | null;
+  birthday_visible: number;
+  telegram_username: string | null;
   onboarding_completed_at: string | null;
   created_at: string;
 }
@@ -90,6 +92,8 @@ export interface AuthenticatedUser {
   last_seen_at?: string | null;
   bio?: string | null;
   birth_date?: string | null;
+  birthday_visible?: boolean;
+  telegram_username?: string | null;
   onboarding_completed?: boolean;
 }
 

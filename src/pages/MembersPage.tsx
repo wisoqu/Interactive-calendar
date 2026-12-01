@@ -7,9 +7,16 @@ import { NoticeModal, type NoticeModalState } from "../components/NoticeModal.ts
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { localeFor } from "../i18n/languages.ts";
-import { ArrowRight, ShieldAlert, UserPlus, Users, X } from "lucide-react";
+import { ArrowRight, Cake, ShieldAlert, UserPlus, Users, X } from "lucide-react";
 import { Avatar } from "../components/Avatar.tsx";
 import { displayNameOf } from "../utils/displayName.ts";
+
+const isBirthdayToday = (monthDay: string): boolean => {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return monthDay === `${month}-${day}`;
+};
 
 export const MembersPage: React.FC = () => {
   const { currentClassroom, user, selectClassroom, refreshClassrooms } = useAuth();
@@ -276,6 +283,20 @@ export const MembersPage: React.FC = () => {
                           dateStyle: "medium",
                         }).format(new Date(m.created_at))}
                       </p>
+                      {m.birthday && (
+                        <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                          <Cake className="h-3 w-3" aria-hidden="true" />
+                          {new Intl.DateTimeFormat(localeFor(lang), {
+                            day: "numeric",
+                            month: "long",
+                          }).format(new Date(2000, Number(m.birthday.slice(0, 2)) - 1, Number(m.birthday.slice(3, 5))))}
+                          {isBirthdayToday(m.birthday) && (
+                            <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white">
+                              {t.birthday_today}
+                            </span>
+                          )}
+                        </p>
+                      )}
                       {m.bio && (
                         <p className="mt-1 line-clamp-3 max-w-xl whitespace-pre-wrap text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">
                           {m.bio}

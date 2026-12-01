@@ -60,6 +60,8 @@ SMTP_SECURE=false
 | `RATE_LIMIT_LOGIN_FAIL_MAX` | `200` | Failed credentials per IP per 15 min; a correct password still passes (soft NAT policy) |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | empty | Web Push signing keys. If empty, generated once into `app_settings`. Set explicitly so restoring the DB does not invalidate subscriptions |
 | `VAPID_SUBJECT` | `mailto:noreply@localhost` | Contact sent to push services (`mailto:` or `https:`) |
+| `BIRTHDAY_TIMEZONE` | `Europe/Tallinn` | Time zone for annual birthday notifications; invalid values fall back to the default |
+| `BIRTHDAY_NOTIFY_HOUR` | `9` | Local hour (0–23) after which the birthday scheduler sends at most one push and one email per recipient per year; email also requires SMTP |
 | `RATE_LIMIT_REGISTER_MAX` | `50` | Registrations per IP per hour |
 | `RATE_LIMIT_RESET_REQUEST_MAX` | `5` | Reset requests per email per 15 min (plus 100/IP/15 min) |
 | `RATE_LIMIT_RESET_CONFIRM_MAX` | `15` | Reset confirmations per email per 15 min |
@@ -180,7 +182,7 @@ After any upgrade, verify both liveness and the applied schema version:
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health/db
-# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":11}
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":13}
 ```
 
 A `schema_version` below 11 means the old image is still running; rebuild with
@@ -207,7 +209,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 48 integration/unit checks + 14 DOM checks, включая CORS/same-origin и brute-force бюджеты
+npm test              # 49 integration/unit checks + 14 DOM checks, включая CORS/same-origin и brute-force бюджеты
 npm run test:install  # 89 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```

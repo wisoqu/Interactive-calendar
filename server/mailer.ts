@@ -179,3 +179,62 @@ export async function sendEventReminderEmail(
     transporter.close();
   }
 }
+
+export async function sendBirthdayEmail(
+  toEmail: string,
+  recipientName: string,
+  birthdayName: string,
+  classroomName: string
+): Promise<boolean> {
+  if (!isSmtpConfigured()) return false;
+
+  const host = process.env.SMTP_HOST!.trim();
+  const port = parseSmtpPort(process.env.SMTP_PORT);
+  const user = process.env.SMTP_USER!.trim();
+  const pass = process.env.SMTP_PASS!.trim();
+  const rawFrom = process.env.SMTP_FROM?.trim();
+  const secure = process.env.SMTP_SECURE === "true" || port === 465;
+  const from =
+    rawFrom && !rawFrom.includes("@example.com")
+      ? rawFrom
+      : `"Рабочее пространство" <${user}>`;
+
+  const safeRecipient = escapeHtml(recipientName);
+  const safeBirthday = escapeHtml(birthdayName);
+  const safeClassroom = escapeHtml(classroomName);
+
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+  });
+
+  try {
+    await transporter.sendMail({
+      from,
+      to: toEmail,
+      subject: `🎂 День рождения: ${birthdayName}`,
+      text: `Здравствуйте, ${recipientName}!\n\nСегодня день рождения у ${birthdayName}${classroomName ? ` — группа «${classroomName}»` : ""}. Не забудьте поздравить!\n\nInteractive Calendar`,
+      html: `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; padding: 24px; background-color: #f4f4f5; color: #18181b;">
+          <div style="max-width: 480px; margin: 0 auto; background: #ffffff; border: 2px solid #18181b; padding: 28px;">
+            <h2 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 800;">🎂 День рождения</h2>
+            <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5;">Здравствуйте, <strong>${safeRecipient}</strong>!</p>
+            <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5;">Сегодня день рождения у <strong>${safeBirthday}</strong>${safeClassroom ? ` — группа <strong>«${safeClassroom}»</strong>` : ""}. Не забудьте поздравить!</p>
+            <p style="margin: 16px 0 0 0; font-size: 12px; color: #71717a;">Interactive Calendar</p>
+          </div>
+        </div>
+      `,
+    });
+    return true;
+  } catch (err) {
+    console.error("[SMTP ERROR] Не удалось отправить поздравление:", err);
+    return false;
+  } finally {
+    transporter.close();
+  }
+}

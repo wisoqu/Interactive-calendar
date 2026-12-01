@@ -536,6 +536,42 @@ const migrations: Migration[] = [
       `);
     },
   },
+
+  {
+    version: 12,
+    name: "birthday_visibility_and_deliveries",
+    up: (db) => {
+      // Existing birthdays become visible by default, matching the product
+      // decision for newly added dates. The year is never exposed to peers.
+      addColumnIfMissing(db, "users", "birthday_visible", "INTEGER NOT NULL DEFAULT 1");
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS birthday_notifications (
+          birthday_user_id TEXT NOT NULL,
+          recipient_id TEXT NOT NULL,
+          year INTEGER NOT NULL,
+          channel TEXT NOT NULL,
+          delivered_at TEXT NOT NULL,
+          PRIMARY KEY (birthday_user_id, recipient_id, year, channel),
+          FOREIGN KEY (birthday_user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (recipient_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_birthday_notifications_recipient
+          ON birthday_notifications(recipient_id, year);
+      `);
+    },
+  },
+  {
+    version: 13,
+    name: "telegram_username",
+    up: (db) => {
+      // Optional contact handle for the future Telegram bot. A bot cannot open
+      // a direct chat by @username; this is stored so the person can later be
+      // recognised after they press Start and the chat_id is linked.
+      addColumnIfMissing(db, "users", "telegram_username", "TEXT");
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

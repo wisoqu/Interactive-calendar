@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import express from "express";
 import type Database from "better-sqlite3";
+import { birthdayDateForYear, nextCalendarDate } from "../birthdayDates.ts";
 import type { AppRequest } from "../types.ts";
 import { createAuthenticateUser, createRateLimiter } from "../middleware.ts";
 import { eventUid } from "../events.ts";
@@ -188,6 +189,24 @@ function buildIcs(db: Database.Database, userId: string): string | null {
       event.audience !== "subgroup" || event.recipient_ids.includes(`,${userId},`)
   );
 
+  const birthdays = db
+    .prepare(
+      `SELECT DISTINCT u.id, u.display_name, u.username, u.birth_date
+       FROM users u
+       JOIN members m ON m.user_id = u.id
+       WHERE m.classroom_id IN (${placeholders})
+         AND u.birth_date IS NOT NULL
+         AND length(u.birth_date) = 10
+         AND u.birthday_visible = 1
+       ORDER BY u.display_name ASC`
+    )
+    .all(...ids) as Array<{
+    id: string;
+    display_name: string | null;
+    username: string;
+    birth_date: string;
+  }>;
+
   const lines: Array<string | null> = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -210,6 +229,32 @@ function buildIcs(db: Database.Database, userId: string): string | null {
       `LOCATION:${escapeIcs(event.classroom_name)}`,
       `SEQUENCE:${Number(event.sequence) || 0}`,
       `LAST-MODIFIED:${utcStamp(event.updated_at)}`,
+      "STATUS:CONFIRMED",
+      "END:VEVENT"
+    );
+  }
+
+  // Birthdays are virtual annual occurrences: one RRULE event per co-member
+  // instead of a stored row for every year. Only day and month are exposed.
+  const now = new Date();
+  const currentYear = now.getUTCFullYear();
+  const today = now.toISOString().slice(0, 10);
+  for (const person of birthdays) {
+    const monthDay = person.birth_date.slice(5);
+    let date = birthdayDateForYear(monthDay, currentYear);
+    if (date < today) date = birthdayDateForYear(monthDay, currentYear + 1);
+    const name = person.display_name || person.username;
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:birthday-${person.id}@interactive-calendar`,
+      `DTSTAMP:${utcStamp(now.toISOString())}`,
+      `DTSTART;VALUE=DATE:${date.replace(/-/g, "")}`,
+      `DTEND;VALUE=DATE:${nextCalendarDate(date).replace(/-/g, "")}`,
+      `SUMMARY:${escapeIcs(`🎂 ${name}`)}`,
+      `DESCRIPTION:${escapeIcs(`Birthday: ${name}`)}`,
+      "RRULE:FREQ=YEARLY",
+      "TRANSP:TRANSPARENT",
+      "CATEGORIES:Birthday",
       "STATUS:CONFIRMED",
       "END:VEVENT"
     );

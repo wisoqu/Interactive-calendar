@@ -69,6 +69,8 @@ function formatUser(user: UserRecord) {
     last_seen_at: user.last_seen_at || null,
     bio: user.bio || null,
     birth_date: user.birth_date || null,
+    birthday_visible: Number(user.birthday_visible ?? 1) === 1,
+    telegram_username: user.telegram_username || null,
     onboarding_completed: Boolean(user.onboarding_completed_at),
   };
 }
@@ -80,6 +82,15 @@ function normalizeBio(raw: unknown): string | null {
   if (value.length > MAX_BIO_LENGTH) return undefined as unknown as null;
   if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(value)) return undefined as unknown as null;
   return value || null;
+}
+
+function normalizeTelegramUsername(raw: unknown): string | null | undefined {
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw !== "string") return undefined;
+  const value = raw.trim().replace(/^@/, "");
+  if (!value) return null;
+  if (!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(value)) return undefined;
+  return value;
 }
 
 function isValidBirthDate(value: string): boolean {
@@ -201,7 +212,15 @@ export function createAuthRouter({
 
   router.post("/register", registerLimiter, async (req, res, next) => {
     try {
-      if (!rejectUnknownFields(req, res, ["username", "password", "email", "invite_code"])) {
+      if (
+        !rejectUnknownFields(req, res, [
+          "username",
+          "password",
+          "email",
+          "invite_code",
+          "telegram_username",
+        ])
+      ) {
         return;
       }
       const registration = getRegistrationStatus();
@@ -229,6 +248,16 @@ export function createAuthRouter({
       const { username, password, email } = req.body || {};
       const cleanUsername = typeof username === "string" ? username.trim() : "";
       const cleanEmail = typeof email === "string" && email.trim() ? email.trim() : null;
+      const telegramUsername = normalizeTelegramUsername(
+        (req.body as Record<string, unknown> | undefined)?.telegram_username
+      );
+      if (telegramUsername === undefined) {
+        res.status(400).json({
+          code: "INVALID_TELEGRAM_USERNAME",
+          detail: "Укажите корректное имя пользователя Telegram (5–32 символа, буквы, цифры и _).",
+        });
+        return;
+      }
 
       if (!isValidUsername(cleanUsername)) {
         res.status(400).json({
@@ -288,8 +317,16 @@ export function createAuthRouter({
 
       try {
         db.prepare(
-          "INSERT INTO users (id, username, display_name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-        ).run(userId, cleanUsername, cleanUsername, cleanEmail, passwordHash, createdAt);
+          "INSERT INTO users (id, username, display_name, email, password_hash, telegram_username, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        ).run(
+          userId,
+          cleanUsername,
+          cleanUsername,
+          cleanEmail,
+          passwordHash,
+          telegramUsername,
+          createdAt
+        );
       } catch (err: any) {
         if (err?.code === "SQLITE_CONSTRAINT_UNIQUE") {
           const msg = String(err?.message || "").toLowerCase();
@@ -330,6 +367,8 @@ export function createAuthRouter({
         last_seen_at: null,
         bio: null,
         birth_date: null,
+        birthday_visible: true,
+        telegram_username: telegramUsername,
         onboarding_completed: false,
       });
     } catch (err) {
@@ -421,6 +460,8 @@ export function createAuthRouter({
       last_seen_at: req.user!.last_seen_at || null,
       bio: req.user!.bio || null,
       birth_date: req.user!.birth_date || null,
+      birthday_visible: req.user!.birthday_visible !== false,
+      telegram_username: req.user!.telegram_username || null,
       onboarding_completed: Boolean(req.user!.onboarding_completed),
     });
   });
@@ -576,6 +617,8 @@ export function createAuthRouter({
           "current_password",
           "bio",
           "birth_date",
+          "birthday_visible",
+          "telegram_username",
         ])
       )
         return;
@@ -585,8 +628,20 @@ export function createAuthRouter({
       const displayProvided = Object.prototype.hasOwnProperty.call(body, "display_name");
       const bioProvided = Object.prototype.hasOwnProperty.call(body, "bio");
       const birthProvided = Object.prototype.hasOwnProperty.call(body, "birth_date");
+      const birthdayVisibilityProvided = Object.prototype.hasOwnProperty.call(
+        body,
+        "birthday_visible"
+      );
+      const telegramProvided = Object.prototype.hasOwnProperty.call(body, "telegram_username");
 
-      if (!usernameProvided && !displayProvided && !bioProvided && !birthProvided) {
+      if (
+        !usernameProvided &&
+        !displayProvided &&
+        !bioProvided &&
+        !birthProvided &&
+        !birthdayVisibilityProvided &&
+        !telegramProvided
+      ) {
         res.status(400).json({
           code: "NO_CHANGES",
           detail: "Укажите, что нужно изменить в профиле.",
@@ -672,11 +727,38 @@ export function createAuthRouter({
         }
       }
 
+      let nextBirthdayVisible = Number(current.birthday_visible ?? 1) === 1;
+      if (birthdayVisibilityProvided) {
+        if (typeof body.birthday_visible !== "boolean") {
+          res.status(400).json({
+            code: "INVALID_BIRTHDAY_VISIBILITY",
+            detail: "Настройка видимости дня рождения должна быть логическим значением.",
+          });
+          return;
+        }
+        nextBirthdayVisible = body.birthday_visible;
+      }
+
+      let nextTelegram = current.telegram_username || null;
+      if (telegramProvided) {
+        const normalized = normalizeTelegramUsername(body.telegram_username);
+        if (normalized === undefined) {
+          res.status(400).json({
+            code: "INVALID_TELEGRAM_USERNAME",
+            detail: "Укажите корректное имя пользователя Telegram (5–32 символа, буквы, цифры и _).",
+          });
+          return;
+        }
+        nextTelegram = normalized;
+      }
+
       const profileChanged =
         usernameChanged ||
         nextDisplayName !== (current.display_name || current.username) ||
         nextBio !== (current.bio || null) ||
-        nextBirthDate !== (current.birth_date || null);
+        nextBirthDate !== (current.birth_date || null) ||
+        nextBirthdayVisible !== (Number(current.birthday_visible ?? 1) === 1) ||
+        nextTelegram !== (current.telegram_username || null);
 
       if (!profileChanged) {
         res.status(400).json({
@@ -713,8 +795,16 @@ export function createAuthRouter({
 
       try {
         db.prepare(
-          "UPDATE users SET username = ?, display_name = ?, bio = ?, birth_date = ? WHERE id = ?"
-        ).run(nextUsername, nextDisplayName, nextBio, nextBirthDate, current.id);
+          "UPDATE users SET username = ?, display_name = ?, bio = ?, birth_date = ?, birthday_visible = ?, telegram_username = ? WHERE id = ?"
+        ).run(
+          nextUsername,
+          nextDisplayName,
+          nextBio,
+          nextBirthDate,
+          nextBirthdayVisible ? 1 : 0,
+          nextTelegram,
+          current.id
+        );
       } catch (err: any) {
         if (err?.code === "SQLITE_CONSTRAINT_UNIQUE") {
           res.status(400).json({

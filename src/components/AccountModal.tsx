@@ -9,6 +9,7 @@ import {
   Loader2,
   LockKeyhole,
   NotepadText,
+  Send,
   UserRound,
   X,
 } from "lucide-react";
@@ -61,6 +62,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const [username, setUsername] = useState(user.username);
   const [bio, setBio] = useState(user.bio || "");
   const [birthDate, setBirthDate] = useState(user.birth_date || "");
+  const [birthdayVisible, setBirthdayVisible] = useState(user.birthday_visible !== false);
+  const [telegramUsername, setTelegramUsername] = useState(user.telegram_username || "");
+  const [telegramError, setTelegramError] = useState<string | undefined>(undefined);
+  const [pendingClose, setPendingClose] = useState(false);
   const [usernamePassword, setUsernamePassword] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -81,6 +86,22 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   >("checking");
   const [pushBusy, setPushBusy] = useState(false);
 
+  const isProfileDirty =
+    username.trim() !== user.username ||
+    displayName.trim().replace(/\s+/g, " ") !== displayNameOf(user) ||
+    bio.trim() !== (user.bio || "") ||
+    birthDate !== (user.birth_date || "") ||
+    birthdayVisible !== (user.birthday_visible !== false) ||
+    telegramUsername.trim().replace(/^@/, "") !== (user.telegram_username || "");
+
+  const requestClose = () => {
+    if (isProfileDirty) {
+      setPendingClose(true);
+      return;
+    }
+    onClose();
+  };
+
   useEffect(() => {
     if (!open) {
       // Drop the cropped preview (a base64 data URL) while the dialog is closed
@@ -94,6 +115,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     setUsername(user.username);
     setBio(user.bio || "");
     setBirthDate(user.birth_date || "");
+    setBirthdayVisible(user.birthday_visible !== false);
+    setTelegramUsername(user.telegram_username || "");
+    setTelegramError(undefined);
+    setPendingClose(false);
     setUsernamePassword("");
     setProfileErrors({});
     setCurrentPassword("");
@@ -131,7 +156,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !cropFile) onClose();
+      if (event.key !== "Escape" || cropFile) return;
+      if (pendingClose) {
+        setPendingClose(false);
+        return;
+      }
+      requestClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -140,7 +170,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       window.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = previousOverflow;
     };
-  }, [open, onClose, cropFile]);
+  }, [open, onClose, cropFile, pendingClose, isProfileDirty]);
 
   if (!open) return null;
 
@@ -186,6 +216,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const displayNameChanged = cleanDisplayName !== displayNameOf(user);
   const bioChanged = cleanBio !== (user.bio || "");
   const birthDateChanged = birthDate !== (user.birth_date || "");
+  const birthdayVisibleChanged = birthdayVisible !== (user.birthday_visible !== false);
+  const cleanTelegram = telegramUsername.trim().replace(/^@/, "");
+  const telegramChanged = cleanTelegram !== (user.telegram_username || "");
 
   const validateProfile = () => {
     const next: { displayName?: string; username?: string; password?: string } = {};
@@ -214,15 +247,20 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     return next;
   };
 
-  const handleProfileSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const saveProfile = async (): Promise<boolean> => {
+    if (cleanTelegram && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(cleanTelegram)) {
+      setTelegramError(t.telegram_invalid);
+      setStatus(null);
+      return false;
+    }
+    setTelegramError(undefined);
     const nextErrors = validateProfile();
     setProfileErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
       setStatus(null);
-      return;
+      return false;
     }
-    if (!usernameChanged && !displayNameChanged && !bioChanged && !birthDateChanged) return;
+    if (!isProfileDirty) return true;
 
     setStatus(null);
     setProfileBusy(true);
@@ -232,14 +270,19 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
         ...(usernameChanged ? { username: cleanUsername, current_password: usernamePassword } : {}),
         ...(bioChanged ? { bio: cleanBio || null } : {}),
         ...(birthDateChanged ? { birth_date: birthDate || null } : {}),
+        ...(birthdayVisibleChanged ? { birthday_visible: birthdayVisible } : {}),
+        ...(telegramChanged ? { telegram_username: cleanTelegram || null } : {}),
       });
       setDisplayName(displayNameOf(updated));
       setUsername(updated.username);
+      setBirthdayVisible(updated.birthday_visible !== false);
+      setTelegramUsername(updated.telegram_username || "");
       await refreshUser();
       await refreshClassrooms();
       setUsernamePassword("");
       setProfileErrors({});
       setStatus({ kind: "success", text: t.profile_updated });
+      return true;
     } catch (err) {
       let fieldError: string | undefined;
       let target: "displayName" | "username" | "password" | null = null;
@@ -261,9 +304,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       } else {
         showError(err, t.error_generic);
       }
+      return false;
     } finally {
       setProfileBusy(false);
     }
+  };
+
+  const handleProfileSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    void saveProfile();
   };
 
   const liveProfileErrors = validateProfile();
@@ -358,12 +407,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
         role="dialog"
         aria-modal="true"
         aria-labelledby="account-modal-title"
-        className="fixed inset-0 z-[90] flex items-stretch justify-center bg-zinc-950/45 p-0 backdrop-blur-md"
-        onClick={onClose}
+        className="fixed inset-0 z-[90] flex items-center justify-center bg-zinc-950/40 p-0 backdrop-blur-xl sm:p-4"
+        onClick={requestClose}
       >
         <div
           onClick={(event) => event.stopPropagation()}
-          className="h-[100dvh] max-h-none w-full max-w-none overflow-y-auto rounded-none border-0 bg-white/95 shadow-none backdrop-blur-2xl dark:bg-zinc-900/95"
+          className="my-auto h-[100dvh] w-full max-w-3xl overflow-y-auto rounded-none border border-white/70 bg-white/90 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/90 sm:h-[calc(100dvh-2rem)] sm:rounded-[28px]"
         >
           <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-zinc-200/70 bg-white/70 px-5 py-4 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/70 sm:px-6">
             <div>
@@ -379,7 +428,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
             <button
               id="account-modal-close"
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-zinc-100"
               aria-label={t.close}
             >
@@ -563,6 +612,51 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
 
               <div className="space-y-1.5">
                 <label
+                  htmlFor="account-telegram-input"
+                  className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {t.telegram_label}
+                </label>
+                <input
+                  id="account-telegram-input"
+                  type="text"
+                  maxLength={33}
+                  inputMode="text"
+                  autoComplete="username"
+                  placeholder={t.telegram_placeholder}
+                  value={telegramUsername}
+                  aria-invalid={Boolean(telegramError)}
+                  aria-describedby="account-telegram-help"
+                  onChange={(event) => {
+                    setTelegramUsername(event.target.value);
+                    if (telegramError) setTelegramError(undefined);
+                  }}
+                  onBlur={() => {
+                    const value = telegramUsername.trim().replace(/^@/, "");
+                    if (value && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(value)) {
+                      setTelegramError(t.telegram_invalid);
+                    }
+                  }}
+                  className={telegramError ? fieldErrorClass : fieldClass}
+                />
+                <p
+                  id="account-telegram-help"
+                  className={telegramError ? errorTextClass : "text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400"}
+                >
+                  {telegramError ? (
+                    <>
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{telegramError}</span>
+                    </>
+                  ) : (
+                    t.telegram_help
+                  )}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
                   htmlFor="account-birth-date-input"
                   className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
                 >
@@ -581,6 +675,26 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                 <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
                   {t.birth_date_help}
                 </p>
+                <label
+                  htmlFor="account-birthday-visible"
+                  className="mt-2 flex cursor-pointer items-start gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-3 dark:border-zinc-700/70 dark:bg-zinc-800/40"
+                >
+                  <input
+                    id="account-birthday-visible"
+                    type="checkbox"
+                    checked={birthdayVisible}
+                    onChange={(event) => setBirthdayVisible(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-rose-600"
+                  />
+                  <span>
+                    <span className="block text-[11px] font-bold text-zinc-800 dark:text-zinc-200">
+                      {t.birthday_visible_label}
+                    </span>
+                    <span className="mt-0.5 block text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                      {t.birthday_visible_help}
+                    </span>
+                  </span>
+                </label>
               </div>
 
               <div className="space-y-1.5">
@@ -705,7 +819,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
               <button
                 id="account-save-username"
                 type="submit"
-                disabled={profileBusy || (!usernameChanged && !displayNameChanged && !bioChanged && !birthDateChanged)}
+                disabled={profileBusy || !isProfileDirty}
                 className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               >
                 {profileBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -770,6 +884,70 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
           </div>
         </div>
       </div>
+
+      {pendingClose && (
+        <div
+          id="account-unsaved-overlay"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="account-unsaved-title"
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-zinc-950/50 p-4 backdrop-blur-sm"
+          onClick={() => setPendingClose(false)}
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-sm rounded-[28px] border border-white/70 bg-white/95 p-5 shadow-2xl backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/95"
+          >
+            <h3
+              id="account-unsaved-title"
+              className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50"
+            >
+              {t.unsaved_changes_title}
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+              {t.unsaved_changes_desc}
+            </p>
+            <div className="mt-5 grid gap-2">
+              <button
+                id="account-save-before-close"
+                type="button"
+                disabled={profileBusy}
+                onClick={async () => {
+                  const saved = await saveProfile();
+                  if (saved) {
+                    setPendingClose(false);
+                    onClose();
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900"
+              >
+                {profileBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {t.save_changes}
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  id="account-discard-changes"
+                  type="button"
+                  onClick={() => {
+                    setPendingClose(false);
+                    onClose();
+                  }}
+                  className="min-h-[44px] rounded-2xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-bold text-red-700 transition hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+                >
+                  {t.discard_changes}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingClose(false)}
+                  className="min-h-[44px] rounded-2xl border border-zinc-200 bg-white px-3 py-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+                >
+                  {t.cancel}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <AvatarCropModal
         file={cropFile}

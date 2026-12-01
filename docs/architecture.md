@@ -37,7 +37,8 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
 │  messages · chat_read_state · direct_messages · DM read     │
 │  state · DM preferences · class_chat_mutes · class_board_   │
 │  items · event_reminders · ICS tokens · push subscriptions  │
-│                    schema_migrations (v11)                   │
+│  key dates · expiring photos · birthday_notifications       │
+│                    schema_migrations (v13)                   │
 │        Persisted in ./data/calendar_db.sqlite + avatars/    │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -54,7 +55,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `src/utils/board.ts`: Pure store logic — pinned/dated sort order, kind filters, `YYYY-MM-DD` formatting without timezone drift, date tone (today/past/future), drag bounds (`clampBoardPosition`) and card-size constants.
    * `src/components/board/BoardItemEditor.tsx`: modal editor for store cards (kind, title, body, date, colour, pin); `src/pages/StorePage.tsx` renders the filterable list and the dotted drag-and-drop board with stacked layers, author/admin controls and a 200-card ceiling.
    * `src/components/calendar/*`: Modular calendar subcomponents (`MonthGridView`, `WeekGridView`, `EventListView`, `EventEditorModal`, `EventViewModal`, `AnalogClockPicker`) plus shared `ConfirmModal` and `NoticeModal`. `AnalogClockPicker` provides draggable hour/minute hands, hour/minute modes and a numeric fallback; Russian uses a 24-hour dial without AM/PM, while the other six languages use a 12-hour dial with an AM/PM switch. Its geometry (including `angleToHour24` / `hourToAngle24`) lives in `src/utils/clock.ts`.
-   * `src/i18n/*`: Seven dictionaries (Russian, English, Korean, Japanese, Chinese, French, Arabic), 484 keys each, the language catalogue in `languages.ts`, and `resolveLanguage()` for safe fallback. Arabic switches the document to `dir="rtl"`.
+   * `src/i18n/*`: Seven dictionaries (Russian, English, Korean, Japanese, Chinese, French, Arabic), 498 keys each, the language catalogue in `languages.ts`, and `resolveLanguage()` for safe fallback. Arabic switches the document to `dir="rtl"`.
    * `src/store/AuthContext.tsx`: Restores active user session via `GET /api/auth/me`, deduplicates concurrent classroom refreshes, and preserves sessions on transient network blips.
    * `src/store/ThemeLanguageContext.tsx`: Manages the selected language (`<html lang>`, `<html dir>`, date formatting), Light/Dark theme state, and persistence in `localStorage`. All seven languages are first-class; there is no RU↔EN toggle.
    * `src/components/LanguagePicker.tsx`: Accessible popup listing all seven languages — changing the language opens a dialog rather than flipping a binary switch.
@@ -94,7 +95,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 48 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, membership-removal cleanup, shared-store CRUD/ordering/permissions/capacity, deleted-message cursors, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v11, registration hardening/modes, avatars, account settings, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
-* `tests/frontend.tsx` – 11 jsdom DOM checks for presence labels, the six-reaction picker, read receipts, the floating notification window, proportional week/month event heights, store ordering/filter/bounds/date helpers, store card actions and the card editor.
+* `tests/verify.ts` – 49 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, membership-removal cleanup, shared-store CRUD/ordering/permissions/capacity, deleted-message cursors, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v13, birthday visibility/notifications, Telegram handle, registration hardening/modes, avatars, account settings, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
+* `tests/frontend.tsx` – 14 jsdom DOM/guard checks for presence labels, the six-reaction picker, read receipts, the floating notification window, proportional week/month event heights, birthdays, store ordering/filter/bounds/date helpers, store card actions and the card editor, expiring schedule photos, Google links, the translucent profile modal with unsaved changes, and Ctrl+V/double-click photo attachment.
 * `tests/install-sim.sh` – 89 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.
