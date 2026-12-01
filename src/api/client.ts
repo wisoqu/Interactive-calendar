@@ -304,6 +304,13 @@ export const apiClient = {
     });
   },
 
+  async deleteAccount(password: string): Promise<ApiMessageResponse> {
+    return request<ApiMessageResponse>("/auth/me", {
+      method: "DELETE",
+      body: JSON.stringify({ password }),
+    });
+  },
+
   async logout(): Promise<ApiMessageResponse> {
     return request<ApiMessageResponse>("/auth/logout", { method: "POST" }, true);
   },

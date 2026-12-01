@@ -156,6 +156,7 @@ export async function createServerApp(options: ServerOptions = {}) {
     enableRateLimit,
     rateLimits,
     avatarDir: path.join(path.dirname(dbPath), "avatars"),
+    uploadDir,
     onResetCodeGenerated: options.onResetCodeGenerated,
   });
 

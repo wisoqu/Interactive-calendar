@@ -113,6 +113,22 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   ```
 * `last_seen_at` is refreshed (at most once every 30 s) by any authenticated request. `POST /api/auth/heartbeat` returns `{ ok, last_seen_at }` for clients that are not polling chat. Presence is only exposed to people who share a group.
 
+### Delete Account
+* **Path**: `DELETE /api/auth/me` (alias: `DELETE /auth/me`)
+* **Cookies**: `session_id`
+* **Request Payload**:
+  ```json
+  { "password": "CurrentPassword123" }
+  ```
+* **Behavior**: Self-deletion only: the authenticated account is removed and no other account can be targeted. The current password is verified with the same PBKDF2 routine as sign-in. The `users` row is deleted inside one transaction; every related table uses `ON DELETE CASCADE`, so sessions, memberships, chat/direct messages, reactions, read state, RSVP/reminders, push subscriptions, key dates and boards disappear with it. Groups owned by the account are deleted, which also removes their members, events, store cards and images for everyone. Avatar files and the account's chat/schedule uploads are then unlinked from `data/avatars` and `data/uploads` on a best-effort basis, and the `session_id` cookie is cleared.
+* **Response (200 OK)**:
+  ```json
+  { "success": true, "message": "Аккаунт удалён." }
+  ```
+* **Errors**: `400 INVALID_CURRENT_PASSWORD` (missing or wrong password; nothing is deleted), `400 UNKNOWN_FIELD`, `401 UNAUTHORIZED`, `429 RATE_LIMITED`.
+
+The UI requires the password in the profile's danger zone and a second confirmation dialog before this call. After success the SPA clears its local session and returns to the sign-in screen; the deleted credentials can no longer sign in.
+
 ### Logout
 * **Path**: `POST /api/auth/logout` (alias: `POST /auth/logout`)
 * **Behavior**: Marks current session `revoked_at` in SQLite and clears the `session_id` cookie.

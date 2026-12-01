@@ -10,11 +10,13 @@ import {
   LockKeyhole,
   NotepadText,
   Send,
+  Trash2,
   UserRound,
   X,
 } from "lucide-react";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarCropModal } from "./AvatarCropModal.tsx";
+import { ConfirmModal, type ConfirmModalState } from "./ConfirmModal.tsx";
 import { apiClient, ApiError } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
@@ -55,7 +57,7 @@ const sectionClass =
   "rounded-3xl border border-zinc-200/80 bg-white/60 p-4 shadow-sm backdrop-blur-sm dark:border-zinc-700/70 dark:bg-zinc-800/40";
 
 export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose }) => {
-  const { refreshUser, refreshClassrooms } = useAuth();
+  const { refreshUser, refreshClassrooms, logout } = useAuth();
   const { lang, t } = useThemeLanguage();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -86,6 +88,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     "checking" | "enabled" | "disabled" | "denied" | "unsupported"
   >("checking");
   const [pushBusy, setPushBusy] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const cleanTelegram = stripTelegramAt(telegramUsername);
   const isProfileDirty =
@@ -111,6 +117,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       setPreviewUrl(null);
       setCropFile(null);
       setProfileErrors({});
+      setDeletePassword("");
+      setDeleteError(null);
+      setDeleteBusy(false);
+      setDeleteConfirmOpen(false);
       return;
     }
     setDisplayName(displayNameOf(user));
@@ -129,6 +139,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     setPreviewUrl(null);
     setCropFile(null);
     setStatus(null);
+    setDeletePassword("");
+    setDeleteError(null);
+    setDeleteBusy(false);
+    setDeleteConfirmOpen(false);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -158,7 +172,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || cropFile) return;
+      if (event.key !== "Escape" || cropFile || deleteConfirmOpen) return;
       if (pendingClose) {
         setPendingClose(false);
         return;
@@ -172,7 +186,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       window.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = previousOverflow;
     };
-  }, [open, onClose, cropFile, pendingClose, isProfileDirty]);
+  }, [open, onClose, cropFile, pendingClose, isProfileDirty, deleteConfirmOpen]);
 
   if (!open) return null;
 
@@ -406,6 +420,34 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       setPushBusy(false);
     }
   };
+
+  const handleDeleteAccount = async () => {
+    if (!deletePassword) {
+      setDeleteError(t.delete_account_password);
+      return;
+    }
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await apiClient.deleteAccount(deletePassword);
+      setDeletePassword("");
+      onClose();
+      await logout();
+    } catch (err) {
+      setDeleteError(getLocalizedApiError(err, lang, t.error_generic));
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const deleteConfirmState: ConfirmModalState | null = deleteConfirmOpen
+    ? {
+        title: t.delete_account_confirm_title,
+        message: t.delete_account_confirm_desc,
+        confirmLabel: t.delete_account_confirm,
+        onConfirm: handleDeleteAccount,
+      }
+    : null;
 
   return (
     <>
@@ -902,6 +944,62 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                 {passwordBusy ? t.saving : t.change_password}
               </button>
             </form>
+
+            <div
+              id="account-danger-zone"
+              className={`${sectionClass} space-y-3 border-red-200/90 bg-red-50/70 dark:border-red-900/60 dark:bg-red-950/20`}
+            >
+              <div className="flex items-center gap-2 text-xs font-extrabold text-red-800 dark:text-red-300">
+                <Trash2 className="h-4 w-4" />
+                {t.account_danger_zone}
+              </div>
+              <p className="text-[11px] leading-relaxed text-red-800/80 dark:text-red-200/80">
+                {t.delete_account_desc}
+              </p>
+              <label
+                htmlFor="account-delete-password"
+                className="block text-[11px] font-semibold text-red-900/80 dark:text-red-200/80"
+              >
+                {t.delete_account_password}
+              </label>
+              <input
+                id="account-delete-password"
+                type="password"
+                autoComplete="current-password"
+                maxLength={128}
+                value={deletePassword}
+                onChange={(event) => {
+                  setDeletePassword(event.target.value);
+                  setDeleteError(null);
+                }}
+                aria-invalid={deleteError ? true : undefined}
+                aria-describedby={deleteError ? "account-delete-error" : undefined}
+                className={deleteError ? fieldErrorClass : fieldClass}
+              />
+              {deleteError && (
+                <p id="account-delete-error" role="alert" className={errorTextClass}>
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{deleteError}</span>
+                </p>
+              )}
+              <button
+                id="account-delete-btn"
+                type="button"
+                disabled={deleteBusy || !deletePassword}
+                onClick={() => {
+                  setDeleteError(null);
+                  setDeleteConfirmOpen(true);
+                }}
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-red-600/20 transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {deleteBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                )}
+                {deleteBusy ? t.deleting_account : t.delete_account}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -969,6 +1067,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        id="account-delete-confirm"
+        state={deleteConfirmState}
+        cancelLabel={t.cancel}
+        onClose={() => setDeleteConfirmOpen(false)}
+      />
 
       <AvatarCropModal
         file={cropFile}

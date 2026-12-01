@@ -715,7 +715,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 507);
+      assert.equal(referenceKeys.length, 515);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -3477,6 +3477,160 @@ async function runAllTests() {
         jar: profileJar,
       });
       assert.equal(afterSecond.data.avatar_url, secondAvatar.data.avatar_url);
+    });
+
+    await runStep("Account deletion requires the password, cascades data and removes files", async () => {
+      const deleteJar = new CookieJar();
+      const memberJar = new CookieJar();
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR42u3OIQEAAAgDsKd5/0B0gRiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABD4OceasImh4AAAAASUVORK5CYII=";
+      const image = `data:image/png;base64,${pngBase64}`;
+
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: deleteJar,
+        body: { username: "delete_me_user", password: "DeleteMe123!" },
+      });
+      assert.equal(registered.status, 201);
+      const deletedUserId = registered.data.id as string;
+
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+            body: { username: "delete_survivor", password: "Password123!" },
+          })
+        ).status,
+        201
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+            jar: memberJar,
+            body: { username: "delete_survivor", password: "Password123!" },
+          })
+        ).status,
+        200
+      );
+
+      const group = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: deleteJar,
+        body: { name: "Account deletion group" },
+      });
+      assert.equal(group.status, 201);
+      const groupId = group.data.id as string;
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+            jar: memberJar,
+            body: { invite_code: group.data.invite_code },
+          })
+        ).status,
+        200
+      );
+
+      const avatar = await apiRequest(srv.baseUrl, "POST", "/api/auth/me/avatar", {
+        jar: deleteJar,
+        body: { image },
+      });
+      assert.equal(avatar.status, 200);
+      const avatarDir = path.join(path.dirname(dbPath), "avatars");
+      const avatarFile = fs
+        .readdirSync(avatarDir)
+        .find((entry) => entry.startsWith(`${deletedUserId}-`));
+      assert.ok(avatarFile, "avatar bytes are written before deletion");
+
+      const sent = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${groupId}/chat/messages`, {
+        jar: deleteJar,
+        body: { image },
+      });
+      assert.equal(sent.status, 201);
+      const chatRow = srv.db
+        .prepare("SELECT image_path FROM messages WHERE sender_id = ?")
+        .get(deletedUserId) as { image_path: string } | undefined;
+      assert.ok(chatRow?.image_path);
+      const uploadDir = path.join(path.dirname(dbPath), "uploads");
+      assert.ok(fs.existsSync(path.join(uploadDir, chatRow.image_path)));
+
+      const wrong = await apiRequest(srv.baseUrl, "DELETE", "/api/auth/me", {
+        jar: deleteJar,
+        body: { password: "WrongPassword123!" },
+      });
+      assert.equal(wrong.status, 400);
+      assert.equal(wrong.data.code, "INVALID_CURRENT_PASSWORD");
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: deleteJar })).status,
+        200,
+        "a wrong password leaves the session and account untouched"
+      );
+
+      const missing = await apiRequest(srv.baseUrl, "DELETE", "/api/auth/me", {
+        jar: deleteJar,
+        body: {},
+      });
+      assert.equal(missing.status, 400);
+      assert.equal(missing.data.code, "INVALID_CURRENT_PASSWORD");
+
+      const unknownField = await apiRequest(srv.baseUrl, "DELETE", "/api/auth/me", {
+        jar: deleteJar,
+        body: { password: "DeleteMe123!", force: true },
+      });
+      assert.equal(unknownField.status, 400);
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: deleteJar })).status,
+        200
+      );
+
+      const deleted = await apiRequest(srv.baseUrl, "DELETE", "/api/auth/me", {
+        jar: deleteJar,
+        body: { password: "DeleteMe123!" },
+      });
+      assert.equal(deleted.status, 200);
+      assert.equal(deleted.data.success, true);
+      assert.equal(deleteJar.get("session_id"), undefined);
+
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: deleteJar })).status,
+        401
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+            body: { username: "delete_me_user", password: "DeleteMe123!" },
+          })
+        ).status,
+        401,
+        "deleted credentials can no longer sign in"
+      );
+
+      assert.equal(
+        (srv.db.prepare("SELECT COUNT(*) AS n FROM users WHERE id = ?").get(deletedUserId) as { n: number }).n,
+        0
+      );
+      assert.equal(
+        (srv.db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?").get(deletedUserId) as { n: number }).n,
+        0
+      );
+      assert.equal(
+        (srv.db.prepare("SELECT COUNT(*) AS n FROM classrooms WHERE id = ?").get(groupId) as { n: number }).n,
+        0,
+        "groups owned by the deleted account are removed"
+      );
+      assert.equal(
+        (srv.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE sender_id = ?").get(deletedUserId) as { n: number }).n,
+        0
+      );
+
+      assert.equal(fs.existsSync(path.join(avatarDir, avatarFile!)), false);
+      assert.equal(fs.existsSync(path.join(uploadDir, chatRow.image_path)), false);
+
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+            body: { username: "delete_survivor", password: "Password123!" },
+          })
+        ).status,
+        200,
+        "other accounts are unaffected"
+      );
     });
 
     await runStep("Owner denylist blocks every re-entry path until unbanned", async () => {
