@@ -1,7 +1,11 @@
 import express from "express";
 import type Database from "better-sqlite3";
-import type { AppRequest } from "../types.ts";
-import { createAuthenticateUser, createRateLimiter } from "../middleware.ts";
+import type { AppRequest, RateLimitConfig } from "../types.ts";
+import {
+  createAccountRateLimiter,
+  createAuthenticateUser,
+  installRouteRateLimits,
+} from "../middleware.ts";
 import {
   deleteSubscription,
   getVapidConfig,
@@ -15,20 +19,25 @@ import { rejectUnknownFields } from "../validation.ts";
 interface PushRouterDeps {
   db: Database.Database;
   enableRateLimit: boolean;
+  rateLimits: RateLimitConfig;
 }
 
-export function createPushRouter({ db, enableRateLimit }: PushRouterDeps) {
+export function createPushRouter({ db, enableRateLimit, rateLimits }: PushRouterDeps) {
   const router = express.Router();
-  const authenticateUser = createAuthenticateUser(db);
-  const subscribeLimiter = createRateLimiter(
+  installRouteRateLimits(router, {
+    enabled: enableRateLimit,
+    read: rateLimits.apiRouteRead,
+    write: rateLimits.apiRouteWrite,
+  });
+  const accountLimiter = createAccountRateLimiter(rateLimits.apiAccount, enableRateLimit);
+  const authenticateUser = createAuthenticateUser(db, accountLimiter);
+  const subscribeLimiter = createAccountRateLimiter(
     { windowMs: 60_000, max: 30 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
+    enableRateLimit
   );
-  const testLimiter = createRateLimiter(
+  const testLimiter = createAccountRateLimiter(
     { windowMs: 60_000, max: 3 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
+    enableRateLimit
   );
 
   router.get("/public-key", authenticateUser, (_req, res) => {

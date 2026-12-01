@@ -12,7 +12,12 @@ import { runBirthdayNotifications } from "../server/birthdays.ts";
 import { cleanupExpiredImages } from "../server/images.ts";
 import type { RateLimitConfig } from "../server/types.ts";
 import { isAllowedPushEndpoint } from "../server/push.ts";
-import { isSensitiveStaticPath } from "../server/middleware.ts";
+import {
+  isApiPath,
+  isLargeJsonUploadPath,
+  isRateLimitedApiPath,
+  isSensitiveStaticPath,
+} from "../server/middleware.ts";
 import { hashResetCode, verifyResetCodeHash } from "../server/crypto.ts";
 import {
   eventOverlapsDay,
@@ -846,6 +851,19 @@ async function runAllTests() {
       });
       assert.equal(caseBypass.status, 403);
       assert.equal(caseBypass.data.code, "CORS_REJECTED");
+
+      // The legacy `/push` alias is the same cookie-authenticated API surface as
+      // `/api/push`; it must not be reachable from another origin either.
+      const evilPush = await apiRequest(srv.baseUrl, "GET", "/push/public-key", {
+        headers: { Origin: "https://evil-attacker.example" },
+      });
+      assert.equal(evilPush.status, 403);
+      assert.equal(evilPush.data.code, "CORS_REJECTED");
+      assert.equal(isApiPath("/PUSH/subscribe"), true);
+      assert.equal(isRateLimitedApiPath("/ics/token.ics"), true);
+      assert.equal(isLargeJsonUploadPath("/API/Classrooms/cr_1/Chat/Messages/"), true);
+      assert.equal(isLargeJsonUploadPath("/classrooms/cr_1/schedule"), true);
+      assert.equal(isLargeJsonUploadPath("/classrooms/cr_1/schedule/2026-01-01"), false);
 
       const evilPreflight = await apiRequest(srv.baseUrl, "OPTIONS", "/api/auth/me", {
         headers: {
@@ -3047,6 +3065,15 @@ async function runAllTests() {
         });
         assert.equal(big.status, 413);
         assert.equal(big.data.code, "PAYLOAD_TOO_LARGE");
+
+        // Compressed request bodies are rejected instead of inflated: gzip
+        // bombs must not turn into CPU amplification before rate limiting.
+        const compressed = await apiRequest(bigSrv.baseUrl, "POST", "/api/auth/login", {
+          headers: { "Content-Encoding": "gzip" },
+          body: { username: "compressed_user", password: "password123" },
+        });
+        assert.equal(compressed.status, 415);
+        assert.equal(compressed.data.code, "UNSUPPORTED_ENCODING");
       } finally {
         await bigSrv.close();
       }
@@ -3113,6 +3140,188 @@ async function runAllTests() {
         assert.equal(blocked, true, "Repeated attempts against one username must be limited");
       } finally {
         await natSrv.close();
+      }
+    });
+
+    await runStep("Per-route budgets refuse only the flooded endpoint", async () => {
+      const routeSrv = await startTestServer(path.join(tmpDir, "route_limits.sqlite"), {
+        enableRateLimit: true,
+        rateLimitOverrides: {
+          apiRouteRead: { windowMs: 60_000, max: 2 },
+          apiRouteWrite: { windowMs: 60_000, max: 2 },
+          apiTotal: { windowMs: 60_000, max: 1000 },
+          trafficTotal: { windowMs: 60_000, max: 2000 },
+          apiAccount: { windowMs: 60_000, max: 500 },
+          apiUpload: { windowMs: 15 * 60_000, max: 50 },
+        },
+      });
+      try {
+        for (let i = 0; i < 2; i++) {
+          const ok = await apiRequest(routeSrv.baseUrl, "GET", "/api/health");
+          assert.equal(ok.status, 200);
+        }
+        const blockedRead = await apiRequest(routeSrv.baseUrl, "GET", "/api/health");
+        assert.equal(blockedRead.status, 429);
+        assert.equal(blockedRead.data.code, "RATE_LIMITED");
+        assert.ok(Number(blockedRead.res.headers.get("retry-after")) > 0);
+        assert.equal(blockedRead.res.headers.get("cache-control"), "no-store");
+
+        // Another endpoint, even the sibling legacy health URL, keeps working.
+        assert.equal(
+          (await apiRequest(routeSrv.baseUrl, "GET", "/api/auth/config")).status,
+          200
+        );
+        assert.equal(
+          (await apiRequest(routeSrv.baseUrl, "GET", "/api/auth/config")).status,
+          200
+        );
+        const blockedConfig = await apiRequest(routeSrv.baseUrl, "GET", "/api/auth/config");
+        assert.equal(blockedConfig.status, 429, "each GET route gets its own bucket");
+        assert.equal((await apiRequest(routeSrv.baseUrl, "GET", "/health")).status, 200);
+
+        // A write flood is isolated in exactly the same way.
+        for (let i = 0; i < 2; i++) {
+          assert.equal(
+            (await apiRequest(routeSrv.baseUrl, "POST", "/api/auth/logout")).status,
+            200
+          );
+        }
+        const blockedWrite = await apiRequest(routeSrv.baseUrl, "POST", "/api/auth/logout");
+        assert.equal(blockedWrite.status, 429);
+        assert.equal(blockedWrite.data.code, "RATE_LIMITED");
+        const loginStillWorks = await apiRequest(routeSrv.baseUrl, "POST", "/api/auth/login", {
+          body: { username: "nobody_here", password: "wrongpassword" },
+        });
+        assert.equal(loginStillWorks.status, 401, "login is not punished for a logout flood");
+      } finally {
+        await routeSrv.close();
+      }
+    });
+
+    await runStep("Global API budget stops cross-endpoint floods before JSON parsing", async () => {
+      const totalSrv = await startTestServer(path.join(tmpDir, "api_total_limits.sqlite"), {
+        enableRateLimit: true,
+        rateLimitOverrides: {
+          apiTotal: { windowMs: 60_000, max: 3 },
+          apiRouteRead: { windowMs: 60_000, max: 100 },
+          apiRouteWrite: { windowMs: 60_000, max: 100 },
+          apiAccount: { windowMs: 60_000, max: 100 },
+          trafficTotal: { windowMs: 60_000, max: 5 },
+        },
+      });
+      try {
+        assert.equal((await apiRequest(totalSrv.baseUrl, "GET", "/api/health")).status, 200);
+        assert.equal((await apiRequest(totalSrv.baseUrl, "GET", "/api/auth/config")).status, 200);
+        assert.equal((await apiRequest(totalSrv.baseUrl, "GET", "/api/health/db")).status, 200);
+
+        const blocked = await apiRequest(totalSrv.baseUrl, "GET", "/api/auth/me");
+        assert.equal(blocked.status, 429);
+        assert.equal(blocked.data.code, "RATE_LIMITED");
+
+        // The API-wide map does not throttle one non-API request...
+        const spa = await apiRequest(totalSrv.baseUrl, "GET", "/");
+        assert.equal(spa.status, 404, "no frontend is attached in this test server");
+        // ...but the all-traffic ceiling still catches a static-file flood.
+        const staticFlood = await apiRequest(totalSrv.baseUrl, "GET", "/");
+        assert.equal(staticFlood.status, 429);
+        assert.equal(staticFlood.data.code, "RATE_LIMITED");
+      } finally {
+        await totalSrv.close();
+      }
+    });
+
+    await runStep("Large upload bodies are throttled before authentication and parsing", async () => {
+      const uploadSrv = await startTestServer(path.join(tmpDir, "upload_limits.sqlite"), {
+        enableRateLimit: true,
+        rateLimitOverrides: {
+          apiUpload: { windowMs: 15 * 60_000, max: 1 },
+          apiTotal: { windowMs: 60_000, max: 1000 },
+          apiRouteRead: { windowMs: 60_000, max: 100 },
+          apiRouteWrite: { windowMs: 60_000, max: 100 },
+          apiAccount: { windowMs: 60_000, max: 100 },
+          trafficTotal: { windowMs: 60_000, max: 2000 },
+        },
+      });
+      try {
+        const first = await apiRequest(
+          uploadSrv.baseUrl,
+          "POST",
+          "/api/classrooms/cr_missing/chat/messages",
+          { body: { body: "probe" } }
+        );
+        assert.equal(first.status, 401, "the first probe reaches authentication");
+
+        const blocked = await apiRequest(
+          uploadSrv.baseUrl,
+          "POST",
+          "/api/classrooms/cr_missing/chat/messages",
+          { body: { body: "probe" } }
+        );
+        assert.equal(blocked.status, 429);
+        assert.equal(blocked.data.code, "RATE_LIMITED");
+
+        const otherUploadPath = await apiRequest(
+          uploadSrv.baseUrl,
+          "POST",
+          "/api/classrooms/cr_missing/schedule",
+          { body: { date_at: "2026-01-01" } }
+        );
+        assert.equal(otherUploadPath.status, 429, "the 6 MB parser guard is shared per IP");
+
+        assert.equal((await apiRequest(uploadSrv.baseUrl, "GET", "/api/health")).status, 200);
+      } finally {
+        await uploadSrv.close();
+      }
+    });
+
+    await runStep("Per-account budget survives IP rotation and leaves anonymous APIs alone", async () => {
+      const savedTrustProxy = process.env.TRUST_PROXY;
+      process.env.TRUST_PROXY = "1";
+      const accountSrv = await startTestServer(path.join(tmpDir, "account_limits.sqlite"), {
+        enableRateLimit: true,
+        rateLimitOverrides: {
+          apiAccount: { windowMs: 60_000, max: 2 },
+          apiRouteRead: { windowMs: 60_000, max: 100 },
+          apiRouteWrite: { windowMs: 60_000, max: 100 },
+          apiTotal: { windowMs: 60_000, max: 1000 },
+          trafficTotal: { windowMs: 60_000, max: 2000 },
+        },
+      });
+      try {
+        const jar = new CookieJar();
+        const registered = await apiRequest(accountSrv.baseUrl, "POST", "/api/auth/register", {
+          jar,
+          headers: { "X-Forwarded-For": "198.51.100.10" },
+          body: { username: "account_budget_user", password: "Password123!" },
+        });
+        assert.equal(registered.status, 201);
+
+        const first = await apiRequest(accountSrv.baseUrl, "GET", "/api/auth/me", {
+          jar,
+          headers: { "X-Forwarded-For": "198.51.100.10" },
+        });
+        assert.equal(first.status, 200);
+        const second = await apiRequest(accountSrv.baseUrl, "GET", "/api/auth/me/key-dates", {
+          jar,
+          headers: { "X-Forwarded-For": "198.51.100.11" },
+        });
+        assert.equal(second.status, 200, "a different IP still sees the same account budget");
+
+        const blocked = await apiRequest(accountSrv.baseUrl, "GET", "/api/auth/me", {
+          jar,
+          headers: { "X-Forwarded-For": "198.51.100.12" },
+        });
+        assert.equal(blocked.status, 429, "rotating the IP must not reset the account budget");
+        assert.equal(blocked.data.code, "RATE_LIMITED");
+        assert.equal(
+          (await apiRequest(accountSrv.baseUrl, "GET", "/api/health")).status,
+          200,
+          "anonymous endpoints are unaffected by an account lockout"
+        );
+      } finally {
+        await accountSrv.close();
+        if (savedTrustProxy === undefined) delete process.env.TRUST_PROXY;
+        else process.env.TRUST_PROXY = savedTrustProxy;
       }
     });
 

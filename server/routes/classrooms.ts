@@ -11,9 +11,10 @@ import {
   getClassroomWithMeta,
 } from "../db.ts";
 import {
+  createAccountRateLimiter,
   createAuthenticateUser,
   createLoadClassroomMember,
-  createRateLimiter,
+  installRouteRateLimits,
   requireClassroomRole,
 } from "../middleware.ts";
 import { rejectUnknownFields } from "../validation.ts";
@@ -283,24 +284,25 @@ export function createClassroomRouter({
   uploadDir,
 }: ClassroomRouterDeps) {
   const router = express.Router();
-  const authenticateUser = createAuthenticateUser(db);
+  installRouteRateLimits(router, {
+    enabled: enableRateLimit,
+    read: rateLimits.apiRouteRead,
+    write: rateLimits.apiRouteWrite,
+  });
+  const accountLimiter = createAccountRateLimiter(rateLimits.apiAccount, enableRateLimit);
+  const authenticateUser = createAuthenticateUser(db, accountLimiter);
   const loadClassroomMember = createLoadClassroomMember(db);
-  // Keyed by authenticated user (not just IP) because an entire class can share one
-  // school NAT address; each student must get their own join budget.
-  const joinLimiter = createRateLimiter(
-    rateLimits.joinClassroom,
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
+  // Account-scoped rather than IP-scoped: a whole group can share one school NAT,
+  // and rotating IPs must not multiply an account's budget.
+  const joinLimiter = createAccountRateLimiter(rateLimits.joinClassroom, enableRateLimit);
+  const createClassroomLimiter = createAccountRateLimiter(
+    rateLimits.createClassroom,
+    enableRateLimit
   );
-  const chatLimiter = createRateLimiter(
-    rateLimits.chatMessage,
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
-  );
-  const reactionLimiter = createRateLimiter(
+  const chatLimiter = createAccountRateLimiter(rateLimits.chatMessage, enableRateLimit);
+  const reactionLimiter = createAccountRateLimiter(
     { windowMs: 60_000, max: 120 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
+    enableRateLimit
   );
 
   // List my classrooms
@@ -334,7 +336,7 @@ export function createClassroomRouter({
   });
 
   // Create classroom
-  router.post("/", authenticateUser, (rawReq, res) => {
+  router.post("/", authenticateUser, createClassroomLimiter, (rawReq, res) => {
     const req = rawReq as AppRequest;
     if (!rejectUnknownFields(req, res, ["name", "description", "is_closed", "max_members"])) return;
     const { name, description, is_closed, max_members } = req.body || {};
@@ -1733,10 +1735,9 @@ export function createClassroomRouter({
 
   // --- Daily schedule photos ---
 
-  const scheduleLimiter = createRateLimiter(
+  const scheduleLimiter = createAccountRateLimiter(
     { windowMs: 60_000, max: 30 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
+    enableRateLimit
   );
 
   router.get("/:classroom_id/schedule", authenticateUser, loadClassroomMember, (rawReq, res) => {

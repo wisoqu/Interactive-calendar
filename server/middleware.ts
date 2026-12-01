@@ -1,5 +1,12 @@
 import path from "node:path";
-import type { CookieOptions, NextFunction, Request, RequestHandler, Response } from "express";
+import type {
+  CookieOptions,
+  NextFunction,
+  Request,
+  RequestHandler,
+  Response,
+  Router,
+} from "express";
 import type Database from "better-sqlite3";
 import { avatarUrlFor, ensureOwnerMembership, getClassroomWithMeta } from "./db.ts";
 import { hashSessionToken } from "./crypto.ts";
@@ -29,6 +36,49 @@ function envPositiveInt(name: string, fallback: number): number {
  * Optional RATE_LIMIT_*_MAX env variables let administrators tune the limits.
  */
 export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
+  // A single IP may open a page and load its assets many times; this ceiling
+  // only stops machine-gun floods, including requests for static files.
+  trafficTotal: {
+    windowMs: 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_TRAFFIC_MAX", 3000),
+  },
+  // Enforced before express.json, so a flood cannot spend CPU on parsing.
+  apiTotal: {
+    windowMs: 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_API_TOTAL_MAX", 1800),
+  },
+  // The two photo routes accept up to 6 MB. Sixty upload attempts per IP per
+  // 15 minutes is far above normal use but caps parsing bandwidth hard.
+  apiUpload: {
+    windowMs: 15 * 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_UPLOAD_MAX", 60),
+  },
+  // Each route has its own bucket inside these maps, so exhausting one endpoint
+  // (for example the public health check) never consumes another endpoint's
+  // budget. A shared school NAT is expected: hundreds of normal requests per 15
+  // minutes stay well below these ceilings.
+  apiRouteRead: {
+    windowMs: 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_ROUTE_READ_MAX", 600),
+  },
+  apiRouteWrite: {
+    windowMs: 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_ROUTE_WRITE_MAX", 120),
+  },
+  // A stolen session must not become an unlimited API budget just because the
+  // attacker rotates IP addresses. Applied per account after authentication.
+  apiAccount: {
+    windowMs: 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_ACCOUNT_MAX", 600),
+  },
+  avatarRead: {
+    windowMs: 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_AVATAR_READ_MAX", 240),
+  },
+  createClassroom: {
+    windowMs: 60 * 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_CREATE_GROUP_MAX", 10),
+  },
   login: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_LOGIN_MAX", 20) },
   // A username-scoped limit alone can be bypassed with credential stuffing
   // (one password, thousands of different logins). These two caps are per IP:
@@ -43,6 +93,10 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   register: { windowMs: 60 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_REGISTER_MAX", 50) },
   resetRequest: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_RESET_REQUEST_MAX", 5) },
   resetConfirm: { windowMs: 15 * 60 * 1000, max: envPositiveInt("RATE_LIMIT_RESET_CONFIRM_MAX", 15) },
+  resetConfirmIp: {
+    windowMs: 15 * 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_RESET_CONFIRM_IP_MAX", 60),
+  },
   joinClassroom: {
     windowMs: 15 * 60 * 1000,
     max: envPositiveInt("RATE_LIMIT_JOIN_MAX", 25),
@@ -73,9 +127,41 @@ export function isApiPath(requestPath: string): boolean {
     return true;
   }
   const normalized = decoded.replace(/\\/g, "/").toLowerCase();
-  return ["/api", "/auth", "/classrooms", "/dm", "/health"].some(
+  return ["/api", "/auth", "/classrooms", "/dm", "/push", "/health"].some(
     (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`)
   );
+}
+
+/** API-like surfaces protected by the global API budget. `/ics` is public and
+ * deliberately not in `isApiPath` (calendar clients send no Origin), but it is
+ * still expensive and must be counted by the API flood guard. */
+export function isRateLimitedApiPath(requestPath: string): boolean {
+  if (isApiPath(requestPath)) return true;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(requestPath);
+  } catch {
+    return true;
+  }
+  const normalized = decoded.replace(/\\/g, "/").toLowerCase();
+  return normalized === "/ics" || normalized.startsWith("/ics/");
+}
+
+/**
+ * The only two routes that accept a 6 MB base64 photo. This helper is shared by
+ * the pre-parser limiter and the JSON parser selector so they can never drift
+ * apart. Matching mirrors Express: case-insensitive, optional trailing slash and
+ * legacy non-`/api` mount.
+ */
+export function isLargeJsonUploadPath(requestPath: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(requestPath);
+  } catch {
+    return false;
+  }
+  const normalized = decoded.replace(/\\/g, "/").toLowerCase();
+  return /^\/(?:api\/)?classrooms\/[^/]+\/(?:chat\/messages|schedule)\/?$/.test(normalized);
 }
 
 function clientIp(req: Request): string {
@@ -290,10 +376,54 @@ export function getCookieOptions(req: Request, includeMaxAge = true): CookieOpti
 
 const MAX_TRACKED_RATE_LIMIT_KEYS = 20_000;
 
+interface CompactWindow {
+  windowStart: number;
+  count: number;
+  previous: number;
+}
+
+function rateLimitSubject(
+  req: Request,
+  keyFn: ((req: Request) => string) | undefined,
+  keyOnly: boolean
+): string {
+  const ip = clientIp(req);
+  if (!keyFn) return ip;
+  return keyOnly ? keyFn(req) : `${ip}:${keyFn(req)}`;
+}
+
+function evictCompactBuckets(
+  buckets: Map<string, CompactWindow>,
+  now: number,
+  windowMs: number,
+  keep?: string
+): void {
+  for (const [key, bucket] of buckets.entries()) {
+    if (key !== keep && bucket.windowStart + 2 * windowMs < now) {
+      buckets.delete(key);
+    }
+  }
+  while (buckets.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
+    const candidate = [...buckets.keys()].find((key) => key !== keep);
+    if (candidate === undefined) break;
+    buckets.delete(candidate);
+  }
+}
+
+export interface RateLimiterOptions {
+  /**
+   * When true, the key function result is used as-is instead of being prefixed
+   * with the client IP. Authenticated routes use this so a distributed client
+   * cannot reset its account budget by rotating addresses.
+   */
+  keyOnly?: boolean;
+}
+
 export function createRateLimiter(
   rule: RateLimitRule,
   enabled: boolean,
-  keyFn?: (req: Request) => string
+  keyFn?: (req: Request) => string,
+  options?: RateLimiterOptions
 ): RequestHandler {
   if (!enabled) {
     return (_req, _res, next) => next();
@@ -319,7 +449,11 @@ export function createRateLimiter(
     }
 
     const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-    const key = keyFn ? `${clientIp}:${keyFn(req)}` : clientIp;
+    const key = keyFn
+      ? options?.keyOnly
+        ? keyFn(req)
+        : `${clientIp}:${keyFn(req)}`
+      : clientIp;
     const prev = hits.get(key) || [];
     const recent = prev.filter((t) => t > cutoff);
 
@@ -327,6 +461,7 @@ export function createRateLimiter(
       const oldestInWindow = recent[0];
       const retryAfterSec = Math.max(1, Math.ceil((oldestInWindow + rule.windowMs - now) / 1000));
       res.setHeader("Retry-After", String(retryAfterSec));
+      res.setHeader("Cache-Control", "no-store");
       res.status(429).json({
         code: "RATE_LIMITED",
         detail: "Слишком много попыток. Повторите запрос позже.",
@@ -337,11 +472,154 @@ export function createRateLimiter(
     recent.push(now);
     hits.set(key, recent);
     if (hits.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
-      const oldestKey = hits.keys().next().value;
-      if (typeof oldestKey === "string" && oldestKey !== key) hits.delete(oldestKey);
+      // Drop expired buckets first; this is cheaper and fairer than evicting an
+      // arbitrary still-active key, which used to reset someone else's budget.
+      for (const [candidate, timestamps] of hits.entries()) {
+        if (candidate !== key && timestamps.every((timestamp) => timestamp <= cutoff)) {
+          hits.delete(candidate);
+        }
+      }
+      while (hits.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
+        const oldestKey = hits.keys().next().value;
+        if (typeof oldestKey !== "string" || oldestKey === key) break;
+        hits.delete(oldestKey);
+      }
     }
     next();
   };
+}
+
+/**
+ * Memory-flat sliding-window limiter for high-volume guards. A timestamp array
+ * for a 3000/min bucket costs thousands of numbers per IP; an attacker cycling
+ * addresses could turn that into a heap-exhaustion vector. Two adjacent window
+ * counters give the same practical protection in O(1) memory per key.
+ *
+ * The estimate is `previous * remaining_fraction + current`; it is an
+ * approximation, but it preserves both the burst ceiling and gradual refill
+ * without ever storing more than three numbers per key.
+ */
+export function createSlidingWindowLimiter(
+  rule: RateLimitRule,
+  enabled: boolean,
+  keyFn?: (req: Request) => string,
+  options?: RateLimiterOptions
+): RequestHandler {
+  if (!enabled) {
+    return (_req, _res, next) => next();
+  }
+
+  const buckets = new Map<string, CompactWindow>();
+  let lastPrune = Date.now();
+
+  return (req, res, next) => {
+    const now = Date.now();
+    if (now - lastPrune > Math.max(60_000, rule.windowMs)) {
+      evictCompactBuckets(buckets, now, rule.windowMs);
+      lastPrune = now;
+    }
+
+    const key = rateLimitSubject(req, keyFn, options?.keyOnly === true);
+    const windowStart = Math.floor(now / rule.windowMs) * rule.windowMs;
+    let bucket = buckets.get(key);
+    if (!bucket || bucket.windowStart !== windowStart) {
+      const previous =
+        bucket && bucket.windowStart === windowStart - rule.windowMs ? bucket.count : 0;
+      bucket = { windowStart, count: 0, previous };
+    }
+
+    const elapsed = now - windowStart;
+    const previousWeight = Math.max(0, 1 - elapsed / rule.windowMs);
+    const estimated = bucket.previous * previousWeight + bucket.count;
+    if (estimated >= rule.max) {
+      const retryAfterSec = Math.max(
+        1,
+        Math.ceil((windowStart + rule.windowMs - now) / 1000)
+      );
+      res.setHeader("Retry-After", String(retryAfterSec));
+      res.setHeader("Cache-Control", "no-store");
+      res.status(429).json({
+        code: "RATE_LIMITED",
+        detail: "Слишком много запросов. Повторите позже.",
+      });
+      return;
+    }
+
+    bucket.count += 1;
+    buckets.set(key, bucket);
+    if (buckets.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
+      evictCompactBuckets(buckets, now, rule.windowMs, key);
+    }
+    next();
+  };
+}
+
+/**
+ * Account-scoped budget. Callers place it after `authenticateUser`, so the key
+ * is the account id and not the client IP. This is the layer that survives a
+ * stolen cookie used from a rotating pool of addresses.
+ */
+export function createAccountRateLimiter(
+  rule: RateLimitRule,
+  enabled: boolean
+): RequestHandler {
+  return createSlidingWindowLimiter(
+    rule,
+    enabled,
+    (req) => `account:${(req as AppRequest).user?.id || "anonymous"}`,
+    { keyOnly: true }
+  );
+}
+
+/**
+ * Key for the automatic per-route budget. `req.route.path` is the matched route
+ * pattern (`/:classroom_id/events`), not the concrete URL, so changing an id
+ * cannot mint a fresh bucket. The IP is part of the key because this middleware
+ * runs before authentication.
+ */
+function routeRateLimitKey(req: Request): string {
+  const matched = req.route?.path;
+  const pattern =
+    typeof matched === "string"
+      ? matched
+      : `${req.baseUrl}${req.path.replace(
+          /\/(?:usr|cr|mem|ev|msg|dm|bi|sch|sid|sess)_[A-Za-z0-9]+/g,
+          "/:id"
+        )}`;
+  return `${req.method}:${pattern}:${clientIp(req)}`;
+}
+
+/** Independent per-endpoint bucket for one read or write route category. */
+export function createRouteRateLimiter(
+  rule: RateLimitRule,
+  enabled: boolean
+): RequestHandler {
+  return createSlidingWindowLimiter(rule, enabled, routeRateLimitKey, { keyOnly: true });
+}
+
+type RouteRegistrar = (path: string, ...handlers: RequestHandler[]) => Router;
+const ROUTE_METHODS = ["get", "post", "put", "patch", "delete"] as const;
+
+/**
+ * Wraps every route registered afterwards with a per-IP budget. GET/HEAD use
+ * `read`; mutations use `write`. One shared map per category still keeps every
+ * route in its own bucket because the key contains `req.route.path`. This means
+ * exhausting `/api/health` cannot consume the budget of `/api/auth/config`.
+ */
+export function installRouteRateLimits(
+  router: Router,
+  options: { enabled: boolean; read: RateLimitRule; write: RateLimitRule }
+): void {
+  if (!options.enabled) return;
+  const readLimiter = createRouteRateLimiter(options.read, true);
+  const writeLimiter = createRouteRateLimiter(options.write, true);
+  for (const method of ROUTE_METHODS) {
+    const original = (router[method] as unknown as RouteRegistrar).bind(router) as RouteRegistrar;
+    (router as unknown as Record<string, RouteRegistrar>)[method] = (
+      path: string,
+      ...handlers: RequestHandler[]
+    ) => original(path, method === "get" ? readLimiter : writeLimiter, ...handlers);
+  }
 }
 
 /**
@@ -372,9 +650,10 @@ export function createLoginFailureGate(
       if (fresh.length === 0) failures.delete(key);
       else failures.set(key, fresh);
     }
-    if (failures.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
+    while (failures.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
       const oldestKey = failures.keys().next().value;
-      if (typeof oldestKey === "string") failures.delete(oldestKey);
+      if (typeof oldestKey !== "string") break;
+      failures.delete(oldestKey);
     }
   };
 
@@ -396,6 +675,7 @@ export function createLoginFailureGate(
         Math.ceil((recent[0] + rule.windowMs - now) / 1000)
       );
       res.setHeader("Retry-After", String(retryAfterSec));
+      res.setHeader("Cache-Control", "no-store");
       res.status(429).json({
         code: "RATE_LIMITED",
         detail: "Слишком много неудачных попыток входа. Повторите позже.",
@@ -440,7 +720,10 @@ export function extractSessionCookie(req: AppRequest): string | undefined {
   return undefined;
 }
 
-export function createAuthenticateUser(db: Database.Database): RequestHandler {
+export function createAuthenticateUser(
+  db: Database.Database,
+  accountLimiter?: RequestHandler
+): RequestHandler {
   return (rawReq: Request, res: Response, next: NextFunction) => {
     const req = rawReq as AppRequest;
     const sessionId = extractSessionCookie(req);
@@ -514,6 +797,10 @@ export function createAuthenticateUser(db: Database.Database): RequestHandler {
       telegram_username: user.telegram_username || null,
       onboarding_completed: Boolean(user.onboarding_completed_at),
     };
+    if (accountLimiter) {
+      accountLimiter(req, res, next);
+      return;
+    }
     next();
   };
 }
