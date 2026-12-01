@@ -41,9 +41,9 @@ export const NoticeModal: React.FC<NoticeModalProps> = ({
       case "closed":
         return <Lock className="h-5 w-5 text-red-600 dark:text-red-400" />;
       case "limit":
-        return <Users className="h-5 w-5 text-amber-600 dark:text-amber-400" />;
+        return <Users className="h-5 w-5 text-zinc-500 dark:text-zinc-300" />;
       case "warning":
-        return <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" />;
+        return <AlertTriangle className="h-5 w-5 text-zinc-500 dark:text-zinc-300" />;
       case "success":
         return <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />;
       default:
@@ -55,7 +55,7 @@ export const NoticeModal: React.FC<NoticeModalProps> = ({
     variant === "closed" || variant === "error"
       ? "border-red-600/25 bg-red-50/80 dark:bg-red-950/40"
       : variant === "limit" || variant === "warning"
-      ? "border-amber-500/30 bg-amber-50/80 dark:bg-amber-950/40"
+      ? "border-zinc-300/30 bg-zinc-100/80 dark:bg-zinc-900/40"
       : "border-emerald-600/25 bg-emerald-50/80 dark:bg-emerald-950/40";
 
   return (

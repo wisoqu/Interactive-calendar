@@ -108,7 +108,7 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                 key={day.toISOString()}
                 className={`border-r border-zinc-200 py-2 text-center last:border-r-0 dark:border-zinc-700 ${
                   today
-                    ? "bg-gradient-to-b from-amber-100/80 to-amber-50/40 dark:from-amber-950/30 dark:to-zinc-800/40"
+                    ? "bg-gradient-to-b from-zinc-100/80 to-zinc-100/40 dark:from-zinc-900/30 dark:to-zinc-800/40"
                     : ""
                 }`}
               >
@@ -162,7 +162,7 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                   key={`body-${day.toISOString()}`}
                   className={`relative border-r border-zinc-200 last:border-r-0 dark:border-zinc-800 ${
                     today
-                      ? "bg-gradient-to-b from-amber-50/70 via-amber-50/30 to-transparent dark:from-amber-950/15 dark:via-zinc-800/30 dark:to-transparent"
+                      ? "bg-gradient-to-b from-zinc-100/70 via-zinc-100/30 to-transparent dark:from-zinc-900/15 dark:via-zinc-800/30 dark:to-transparent"
                       : ""
                   }`}
                   style={{ height: bodyHeight }}
@@ -327,7 +327,7 @@ const MobileWeekGrid: React.FC<WeekGridViewProps> = ({
               <span
                 className={`mt-0.5 flex h-6 min-w-6 items-center justify-center rounded-full text-sm font-extrabold tabular-nums ${
                   today && !active
-                    ? "bg-amber-300/70 text-zinc-900 dark:bg-amber-500/30 dark:text-amber-100"
+                    ? "bg-zinc-300/70 text-zinc-900 dark:bg-zinc-300/30 dark:text-zinc-100"
                     : ""
                 }`}
               >

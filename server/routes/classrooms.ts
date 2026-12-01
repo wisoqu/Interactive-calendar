@@ -240,6 +240,42 @@ interface ClassroomRouterDeps {
   uploadDir: string;
 }
 
+/**
+ * Remove every classroom-scoped trace of a membership. Shared by "leave /
+ * remove" and the owner denylist: if a removed person reappears later, stale
+ * RSVP counters, read cursors or mute preferences must not be resurrected.
+ */
+function purgeMemberState(
+  db: Database.Database,
+  classroomId: string,
+  userId: string
+): void {
+  db.prepare(
+    `DELETE FROM event_recipients
+     WHERE user_id = ? AND event_id IN (SELECT id FROM events WHERE classroom_id = ?)`
+  ).run(userId, classroomId);
+  db.prepare(
+    `DELETE FROM event_rsvps
+     WHERE user_id = ? AND event_id IN (SELECT id FROM events WHERE classroom_id = ?)`
+  ).run(userId, classroomId);
+  db.prepare(
+    `DELETE FROM event_reminder_deliveries
+     WHERE user_id = ? AND event_id IN (SELECT id FROM events WHERE classroom_id = ?)`
+  ).run(userId, classroomId);
+  db.prepare("DELETE FROM chat_read_state WHERE user_id = ? AND classroom_id = ?").run(
+    userId,
+    classroomId
+  );
+  db.prepare(
+    `DELETE FROM class_chat_mutes
+     WHERE classroom_id = ? AND (user_id = ? OR sender_id = ?)`
+  ).run(classroomId, userId, userId);
+  db.prepare("DELETE FROM members WHERE classroom_id = ? AND user_id = ?").run(
+    classroomId,
+    userId
+  );
+}
+
 export function createClassroomRouter({
   db,
   enableRateLimit,
@@ -416,6 +452,23 @@ export function createClassroomRouter({
       const userId = req.user!.id;
       if (classroom.owner_id === userId) {
         ensureOwnerMembership(db, classroom);
+      }
+
+      // The denylist wins over any leftover membership row (for example a
+      // database written before this feature) and over a stale invite link.
+      const banned = db
+        .prepare("SELECT 1 AS found FROM classroom_bans WHERE classroom_id = ? AND user_id = ?")
+        .get(classroom.id, userId) as { found: number } | undefined;
+      if (banned && classroom.owner_id !== userId) {
+        return {
+          ok: false,
+          status: 403,
+          body: {
+            code: "CLASSROOM_BANNED",
+            classroom_name: classroom.name,
+            detail: "Владелец группы добавил вас в чёрный список. Вступить в эту группу нельзя.",
+          },
+        };
       }
 
       const existing = db
@@ -814,6 +867,20 @@ export function createClassroomRouter({
           };
         }
 
+        const banned = db
+          .prepare("SELECT 1 AS found FROM classroom_bans WHERE classroom_id = ? AND user_id = ?")
+          .get(classroomId, targetUser.id) as { found: number } | undefined;
+        if (banned) {
+          return {
+            ok: false,
+            status: 403,
+            body: {
+              code: "CLASSROOM_BANNED",
+              detail: "Этот пользователь находится в чёрном списке группы. Сначала снимите блокировку.",
+            },
+          };
+        }
+
         const existing = db
           .prepare("SELECT id FROM members WHERE classroom_id = ? AND user_id = ?")
           .get(classroomId, targetUser.id);
@@ -934,6 +1001,173 @@ export function createClassroomRouter({
     }
   );
 
+  // --- Owner-managed classroom denylist ---------------------------------
+  //
+  // A ban is deliberately stored separately from `members`: removing the
+  // membership row is what makes the person leave, while the ban row is what
+  // stops the same account from accepting an old invite link again.
+
+  function formatBan(row: {
+    user_id: string;
+    username: string | null;
+    display_name: string | null;
+    avatar_version: number | null;
+    created_at: string;
+  }) {
+    return {
+      user_id: row.user_id,
+      username: row.username || "unknown",
+      display_name: row.display_name || row.username || "unknown",
+      avatar_url: avatarUrlFor(row.user_id, row.avatar_version),
+      created_at: row.created_at,
+    };
+  }
+
+  router.get(
+    "/:classroom_id/bans",
+    authenticateUser,
+    loadClassroomMember,
+    requireClassroomRole(["owner"], "Чёрный список доступен только владельцу группы."),
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const rows = db
+        .prepare(
+          `SELECT b.user_id, b.created_at, u.username, u.display_name, u.avatar_version
+           FROM classroom_bans b
+           LEFT JOIN users u ON u.id = b.user_id
+           WHERE b.classroom_id = ?
+           ORDER BY b.created_at DESC`
+        )
+        .all(req.classroom!.id) as Array<{
+        user_id: string;
+        username: string | null;
+        display_name: string | null;
+        avatar_version: number | null;
+        created_at: string;
+      }>;
+      res.json(rows.map(formatBan));
+    }
+  );
+
+  router.post(
+    "/:classroom_id/bans",
+    authenticateUser,
+    loadClassroomMember,
+    requireClassroomRole(["owner"], "Добавлять в чёрный список может только владелец группы."),
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["username"])) return;
+      const classroom = req.classroom!;
+      const rawUsername = req.body?.username;
+      const cleanUsername =
+        typeof rawUsername === "string" ? rawUsername.trim().replace(/^@/, "") : "";
+
+      if (!cleanUsername) {
+        res.status(400).json({
+          code: "INVALID_INPUT",
+          detail: "Укажите имя пользователя, которого нужно заблокировать.",
+        });
+        return;
+      }
+
+      interface BanOutcome {
+        ok: boolean;
+        status?: number;
+        body?: Record<string, unknown>;
+      }
+
+      let bannedUserId: string | null = null;
+      const outcome = db.transaction((): BanOutcome => {
+        const target = db
+          .prepare("SELECT * FROM users WHERE LOWER(username) = LOWER(?)")
+          .get(cleanUsername) as UserRecord | undefined;
+
+        if (!target) {
+          return {
+            ok: false,
+            status: 404,
+            body: {
+              code: "USER_NOT_FOUND",
+              detail: `Пользователь «${cleanUsername}» не найден.`,
+            },
+          };
+        }
+
+        if (target.id === classroom.owner_id) {
+          return {
+            ok: false,
+            status: 400,
+            body: {
+              code: "OWNER_IMMUTABLE",
+              detail: "Владелец не может заблокировать самого себя.",
+            },
+          };
+        }
+
+        bannedUserId = target.id;
+        db.prepare(
+          `INSERT OR IGNORE INTO classroom_bans (classroom_id, user_id, banned_by, created_at)
+           VALUES (?, ?, ?, ?)`
+        ).run(classroom.id, target.id, classroom.owner_id, new Date().toISOString());
+
+        // Adding a current member to the denylist also removes their access.
+        // Re-running the purge for an already-banned account is harmless and
+        // cleans up a membership created before this feature was deployed.
+        purgeMemberState(db, classroom.id, target.id);
+
+        return { ok: true };
+      })();
+
+      if (!outcome.ok) {
+        res.status(outcome.status || 400).json(outcome.body || {});
+        return;
+      }
+
+      const row = db
+        .prepare(
+          `SELECT b.user_id, b.created_at, u.username, u.display_name, u.avatar_version
+           FROM classroom_bans b
+           LEFT JOIN users u ON u.id = b.user_id
+           WHERE b.classroom_id = ? AND b.user_id = ?`
+        )
+        .get(classroom.id, bannedUserId) as
+        | {
+            user_id: string;
+            username: string | null;
+            display_name: string | null;
+            avatar_version: number | null;
+            created_at: string;
+          }
+        | undefined;
+
+      // Resolve the response by the id captured in the transaction so the
+      // stored case of the handle does not matter.
+      res.json(row ? formatBan(row) : { success: true });
+    }
+  );
+
+  router.delete(
+    "/:classroom_id/bans/:user_id",
+    authenticateUser,
+    loadClassroomMember,
+    requireClassroomRole(["owner"], "Снимать блокировку может только владелец группы."),
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const userId = String(req.params.user_id || "");
+      const result = db
+        .prepare("DELETE FROM classroom_bans WHERE classroom_id = ? AND user_id = ?")
+        .run(req.classroom!.id, userId);
+      if (result.changes === 0) {
+        res.status(404).json({
+          code: "BAN_NOT_FOUND",
+          detail: "Этот пользователь не находится в чёрном списке группы.",
+        });
+        return;
+      }
+      res.json({ success: true });
+    }
+  );
+
   router.delete(
     "/:classroom_id/members/:member_id",
     authenticateUser,
@@ -984,26 +1218,7 @@ export function createClassroomRouter({
       // preferences are classroom-scoped state; leaving them behind would make
       // event counters wrong and would resurrect stale state after a rejoin.
       db.transaction(() => {
-        db.prepare(
-          `DELETE FROM event_recipients
-           WHERE user_id = ? AND event_id IN (SELECT id FROM events WHERE classroom_id = ?)`
-        ).run(targetMember.user_id, classroom.id);
-        db.prepare(
-          `DELETE FROM event_rsvps
-           WHERE user_id = ? AND event_id IN (SELECT id FROM events WHERE classroom_id = ?)`
-        ).run(targetMember.user_id, classroom.id);
-        db.prepare(
-          `DELETE FROM event_reminder_deliveries
-           WHERE user_id = ? AND event_id IN (SELECT id FROM events WHERE classroom_id = ?)`
-        ).run(targetMember.user_id, classroom.id);
-        db.prepare(
-          "DELETE FROM chat_read_state WHERE user_id = ? AND classroom_id = ?"
-        ).run(targetMember.user_id, classroom.id);
-        db.prepare(
-          `DELETE FROM class_chat_mutes
-           WHERE classroom_id = ? AND (user_id = ? OR sender_id = ?)`
-        ).run(classroom.id, targetMember.user_id, targetMember.user_id);
-        db.prepare("DELETE FROM members WHERE id = ?").run(member_id);
+        purgeMemberState(db, classroom.id, targetMember.user_id);
       })();
 
       res.json({ success: true, message: "Участник удален из группы." });

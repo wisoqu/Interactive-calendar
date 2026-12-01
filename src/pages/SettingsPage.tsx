@@ -303,7 +303,7 @@ export const SettingsPage: React.FC = () => {
   const statusColor = isClosed
     ? "bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-300"
     : isLimitBlockingJoin
-    ? "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+    ? "bg-zinc-100 text-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-300"
     : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300";
 
   return (
@@ -333,7 +333,7 @@ export const SettingsPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200/70 px-6 py-3 dark:border-zinc-800">
           <span
             className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
-              dirty ? "text-amber-600 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"
+              dirty ? "text-zinc-500 dark:text-zinc-300" : "text-emerald-700 dark:text-emerald-400"
             }`}
           >
             {dirty ? <AlertTriangle className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
@@ -489,7 +489,7 @@ export const SettingsPage: React.FC = () => {
                 </p>
 
                 {isLimitBlockingJoin && (
-                  <div className="mt-3 flex flex-col gap-3 rounded-xl border border-amber-400/70 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="mt-3 flex flex-col gap-3 rounded-xl border border-zinc-300/70 bg-zinc-100 p-3 text-xs text-zinc-800 dark:bg-zinc-900/40 dark:text-zinc-200 sm:flex-row sm:items-center sm:justify-between">
                     <div className="leading-relaxed">
                       {currentMemberCount} / {parsedMaxMembers} — {t.limit_reached}
                     </div>

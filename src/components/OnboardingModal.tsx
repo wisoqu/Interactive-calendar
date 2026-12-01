@@ -14,6 +14,7 @@ import { apiClient } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
+import { isValidTelegramUsername, stripTelegramAt } from "../utils/telegram.ts";
 import { KeyDatesEditor } from "./profile/KeyDatesEditor.tsx";
 
 /**
@@ -27,6 +28,7 @@ export const OnboardingModal: React.FC = () => {
   const [bio, setBio] = useState(user?.bio || "");
   const [birthDate, setBirthDate] = useState(user?.birth_date || "");
   const [telegramUsername, setTelegramUsername] = useState(user?.telegram_username || "");
+  const [telegramError, setTelegramError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,12 +41,14 @@ export const OnboardingModal: React.FC = () => {
     try {
       if (save && !skipProfile) {
         const cleanBio = bio.trim();
-        const cleanTelegram = telegramUsername.trim().replace(/^@/, "");
-        if (cleanTelegram && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(cleanTelegram)) {
+        if (telegramUsername.trim() && !isValidTelegramUsername(telegramUsername)) {
+          setTelegramError(t.telegram_invalid);
           setError(t.telegram_invalid);
+          document.getElementById("onboarding-telegram")?.focus();
           setBusy(false);
           return;
         }
+        const cleanTelegram = stripTelegramAt(telegramUsername);
         const updates: {
           bio?: string | null;
           birth_date?: string | null;
@@ -188,17 +192,53 @@ export const OnboardingModal: React.FC = () => {
                       <Send className="h-3.5 w-3.5" />
                       {t.telegram_label}
                     </label>
-                    <input
-                      id="onboarding-telegram"
-                      type="text"
-                      maxLength={33}
-                      placeholder={t.telegram_placeholder}
-                      value={telegramUsername}
-                      onChange={(event) => setTelegramUsername(event.target.value)}
-                      className="w-full rounded-xl border border-zinc-200 bg-white/80 px-3 py-2.5 text-sm font-medium text-zinc-900 outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:focus:border-zinc-300"
-                    />
-                    <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                      {t.telegram_help}
+                    <div className="relative">
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm font-bold text-zinc-400 dark:text-zinc-500"
+                      >
+                        @
+                      </span>
+                      <input
+                        id="onboarding-telegram"
+                        type="text"
+                        maxLength={32}
+                        autoComplete="username"
+                        placeholder="username"
+                        value={telegramUsername}
+                        aria-invalid={Boolean(telegramError)}
+                        aria-describedby="onboarding-telegram-help"
+                        onChange={(event) => {
+                          setTelegramUsername(stripTelegramAt(event.target.value));
+                          if (telegramError) setTelegramError(null);
+                          if (error === t.telegram_invalid) setError(null);
+                        }}
+                        onBlur={() => {
+                          if (
+                            telegramUsername.trim() &&
+                            !isValidTelegramUsername(telegramUsername)
+                          ) {
+                            setTelegramError(t.telegram_invalid);
+                            setError(t.telegram_invalid);
+                          }
+                        }}
+                        className={`w-full rounded-xl border bg-white/80 py-2.5 pl-8 pr-3 text-sm font-medium text-zinc-900 outline-none transition focus:ring-2 dark:bg-zinc-800/80 dark:text-zinc-100 ${
+                          telegramError
+                            ? "border-red-500 focus:border-red-600 focus:ring-red-500/15 dark:border-red-500"
+                            : "border-zinc-200 focus:border-zinc-900 focus:ring-zinc-900/10 dark:border-zinc-700 dark:focus:border-zinc-300"
+                        }`}
+                      />
+                    </div>
+                    <p
+                      id="onboarding-telegram-help"
+                      role={telegramError ? "alert" : undefined}
+                      className={`text-[11px] leading-relaxed ${
+                        telegramError
+                          ? "font-semibold text-red-700 dark:text-red-400"
+                          : "text-zinc-500 dark:text-zinc-400"
+                      }`}
+                    >
+                      {telegramError || t.telegram_help}
                     </p>
                   </div>
                 </div>

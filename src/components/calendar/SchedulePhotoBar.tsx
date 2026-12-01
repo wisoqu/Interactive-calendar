@@ -55,7 +55,7 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
               id={`schedule-day-${dateKey}`}
               className={`relative w-[118px] shrink-0 snap-start overflow-hidden rounded-2xl border shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${
                 dateKey === todayKey
-                  ? "border-amber-300/80 bg-gradient-to-b from-amber-50/80 to-white ring-2 ring-amber-300/30 dark:border-amber-500/30 dark:from-amber-950/25 dark:to-zinc-900 dark:ring-amber-500/15"
+                  ? "border-zinc-300/80 bg-gradient-to-b from-zinc-100/80 to-white ring-2 ring-zinc-300/30 dark:border-zinc-300/30 dark:from-zinc-900/25 dark:to-zinc-900 dark:ring-zinc-300/15"
                   : "border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900"
               }`}
             >
@@ -82,7 +82,7 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
                     />
                   </button>
                   <div className="flex items-center justify-between gap-1 px-1.5 py-1">
-                    <span className="text-[9px] font-bold text-amber-700 dark:text-amber-300">
+                    <span className="text-[9px] font-bold text-zinc-600 dark:text-zinc-300">
                       {t.schedule_expires}
                     </span>
                     {canManage && (

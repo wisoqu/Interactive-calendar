@@ -27,7 +27,7 @@ export const BirthdayStrip: React.FC<BirthdayStripProps> = ({ birthdays, lang, t
   return (
     <section
       id="birthday-strip"
-      className="rounded-[24px] border border-rose-200/80 bg-gradient-to-r from-rose-50/90 via-white to-amber-50/70 p-3 shadow-sm dark:border-rose-900/40 dark:from-rose-950/30 dark:via-zinc-900 dark:to-amber-950/20"
+      className="rounded-[24px] border border-rose-200/80 bg-gradient-to-r from-rose-50/90 via-white to-zinc-100/70 p-3 shadow-sm dark:border-rose-900/40 dark:from-rose-950/30 dark:via-zinc-900 dark:to-zinc-900/20"
     >
       <div className="flex items-center gap-2 px-1 pb-2">
         <span className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-600 text-white shadow-sm">

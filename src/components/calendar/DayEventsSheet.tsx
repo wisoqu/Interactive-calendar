@@ -107,7 +107,7 @@ export const DayEventsSheet: React.FC<DayEventsSheetProps> = ({
             {birthdays.map((birthday) => (
               <div
                 key={`${birthday.user_id}-${birthday.date_at}`}
-                className="flex items-center gap-2 rounded-2xl border border-rose-200/80 bg-gradient-to-r from-rose-50 to-amber-50/80 px-3 py-2.5 text-xs font-bold text-rose-800 dark:border-rose-900/50 dark:from-rose-950/40 dark:to-amber-950/20 dark:text-rose-200"
+                className="flex items-center gap-2 rounded-2xl border border-rose-200/80 bg-gradient-to-r from-rose-50 to-zinc-100/80 px-3 py-2.5 text-xs font-bold text-rose-800 dark:border-rose-900/50 dark:from-rose-950/40 dark:to-zinc-900/20 dark:text-rose-200"
               >
                 <Cake className="h-4 w-4 shrink-0" />
                 <span dir="auto" className="min-w-0 flex-1 truncate">{birthday.display_name}</span>

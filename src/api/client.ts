@@ -10,6 +10,7 @@ import type {
   ClassMember,
   ClassMemberRole,
   Classroom,
+  ClassroomBan,
   DirectConversation,
   DirectMessage,
   KeyDate,
@@ -403,6 +404,27 @@ export const apiClient = {
     return request<ApiMessageResponse>(`/classrooms/${classroomId}/members/${memberId}`, {
       method: "DELETE",
     });
+  },
+
+  async listBans(classroomId: string, signal?: AbortSignal): Promise<ClassroomBan[]> {
+    return request<ClassroomBan[]>(`/classrooms/${classroomId}/bans`, {
+      method: "GET",
+      signal,
+    });
+  },
+
+  async addBan(classroomId: string, username: string): Promise<ClassroomBan> {
+    return request<ClassroomBan>(`/classrooms/${classroomId}/bans`, {
+      method: "POST",
+      body: JSON.stringify({ username }),
+    });
+  },
+
+  async removeBan(classroomId: string, userId: string): Promise<ApiMessageResponse> {
+    return request<ApiMessageResponse>(
+      `/classrooms/${classroomId}/bans/${encodeURIComponent(userId)}`,
+      { method: "DELETE" }
+    );
   },
 
   // Classroom chat endpoints

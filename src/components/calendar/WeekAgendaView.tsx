@@ -143,7 +143,7 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
                               </span>
                             )}
                             {event.audience === "subgroup" && (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-zinc-100 px-1.5 py-0.5 text-[9px] font-bold text-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-300">
                                 <Users className="h-2.5 w-2.5" />
                                 {t.audience_subgroup}
                               </span>

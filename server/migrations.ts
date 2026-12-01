@@ -572,6 +572,30 @@ const migrations: Migration[] = [
       addColumnIfMissing(db, "users", "telegram_username", "TEXT");
     },
   },
+  {
+    version: 14,
+    name: "classroom_bans",
+    up: (db) => {
+      // Owner-managed denylist. A row survives the member row on purpose: it is
+      // checked before every join path (invite code and manual enrolment), so a
+      // removed person cannot silently return with an old invite link.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS classroom_bans (
+          classroom_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          banned_by TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (classroom_id, user_id),
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (banned_by) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_classroom_bans_user
+          ON classroom_bans(user_id, classroom_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

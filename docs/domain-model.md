@@ -47,6 +47,13 @@ Maps a `User` to a `Classroom` with a specific access role.
 * `created_at`: UTC ISO-8601 timestamp of enrollment.
 * *Constraint*: Unique pair `(user_id, classroom_id)`.
 
+### ClassroomBan (`classroom_bans`)
+Owner-managed denylist that survives membership removal.
+* `classroom_id` + `user_id`: composite primary key; both cascade with the group/account.
+* `banned_by`: owner who created the ban; cascades with the account.
+* `created_at`: UTC ISO-8601 timestamp.
+* *Invariant*: a banned user cannot be present in `members`. Adding a ban removes the membership and its group-scoped RSVP/read/mute rows. Both join paths (`POST /classrooms/join` and manual add) check this table before adding anyone, so an old invite code does not restore access. Only the owner can list, add or remove bans.
+
 ### ChatMessage (`messages`)
 A plain-text message in a classroom's group chat.
 * `id`: unique identifier (`msg_...`).
@@ -208,7 +215,7 @@ One-time 6-digit email verification code for password recovery.
 
 ## 2. Roles (`MemberRole`)
 
-* `owner`: Full privileges over the classroom, including updating settings (`name`, `description`, `is_closed`, `max_members`), promoting/demoting `admin`s, managing events, removing members, managing every card in the class store, and deleting the classroom.
+* `owner`: Full privileges over the classroom, including updating settings (`name`, `description`, `is_closed`, `max_members`), promoting/demoting `admin`s, managing events, removing members and managing the group denylist, managing every card in the class store, and deleting the classroom.
 * `admin`: Event management (create, edit, delete), adding `member`s by username, removing regular `member`s, enabling/disabling the group chat, and moving/pinning/deleting any class-store card. Cannot modify other classroom settings or manage `owner` / other `admin`s.
 * `member`: Read-only access to the classroom calendar, event details, member list and shared store; can create class-store cards and edit/move/delete their own cards. Can leave the classroom at any time. May create events when the owner enables `members_can_create_events`; editing/deleting events remains owner/admin-only.
 
@@ -225,7 +232,7 @@ One-time 6-digit email verification code for password recovery.
    * Only `owner` can modify classroom settings (`name`, `description`, `is_closed`, `max_members`, `members_can_create_events`), change member roles (`member <-> admin`), or delete the classroom. `chat_enabled` can also be toggled by an `admin` from the chat header.
 5. **Join & Capacity Controls**:
    * When `is_closed = true`, joining via `invite_code` is rejected (`403`, `CLASSROOM_CLOSED`).
-   * When `max_members > 0` and member count `>= max_members`, both code-joining and manual member addition are rejected (`403`, `CLASSROOM_FULL`).
+   * When `max_members > 0` and member count `>= max_members`, both code-joining and manual member addition are rejected (`403`, `CLASSROOM_FULL`). The owner denylist is checked first: a banned account receives `403 CLASSROOM_BANNED` even if the invite code is valid and capacity is free.
 6. **DateTime Consistency**:
    * `ends_at` must be strictly later than `starts_at`.
    * Timestamps are normalized and persisted in **UTC** ISO-8601 format and sorted chronologically in SQL.

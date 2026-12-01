@@ -887,12 +887,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               .replace("{hours}", String(remaining.hours))
           : t.chat_photo_expires_soon;
       return (
-        <span className="mt-1 flex flex-wrap items-center gap-1.5 pl-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+        <span className="mt-1 flex flex-wrap items-center gap-1.5 pl-1 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
           <span>{label}</span>
           <a
             href={`${message.image_url}?download=1`}
             download
-            className="inline-flex items-center gap-0.5 rounded-full border border-amber-500/40 bg-amber-50 px-1.5 py-0.5 font-bold text-amber-800 transition hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-200"
+            className="inline-flex items-center gap-0.5 rounded-full border border-zinc-300/40 bg-zinc-100 px-1.5 py-0.5 font-bold text-zinc-700 transition hover:bg-zinc-100 dark:bg-zinc-900/40 dark:text-zinc-200"
             title={t.chat_photo_download}
           >
             <Download className="h-2.5 w-2.5" />
@@ -1202,7 +1202,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               {chatEnabled ? (
                 <Check className="h-3.5 w-3.5 text-emerald-600" />
               ) : (
-                <Lock className="h-3.5 w-3.5 text-amber-600" />
+                <Lock className="h-3.5 w-3.5 text-zinc-500" />
               )}
               {chatEnabled ? t.chat_enabled_label : t.chat_disabled_label}
             </span>
@@ -1330,7 +1330,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                         title={muted ? t.chat_unmute : t.chat_mute}
                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold transition disabled:opacity-50 ${
                           muted
-                            ? "border-amber-500/40 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                            ? "border-zinc-300/40 bg-zinc-100 text-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-300"
                             : "border-zinc-200 bg-white/80 text-zinc-600 hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
                         }`}
                       >
@@ -1382,7 +1382,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
                 <span className="truncate">{displayNameOf(activePeer)}</span>
-                {activePeer.muted && <VolumeX className="h-3 w-3 shrink-0 text-amber-600" />}
+                {activePeer.muted && <VolumeX className="h-3 w-3 shrink-0 text-zinc-500" />}
                 {activePeer.blocked && <Ban className="h-3 w-3 shrink-0 text-red-600" />}
               </p>
               <p className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
@@ -1436,7 +1436,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                       className="flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-start transition hover:bg-zinc-100 disabled:opacity-50 dark:hover:bg-zinc-800"
                     >
                       {activePeer.muted ? (
-                        <Bell className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                        <Bell className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500" />
                       ) : (
                         <BellOff className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500" />
                       )}
@@ -1485,8 +1485,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           {tab === "class" ? (
             !chatEnabled ? (
               <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-3 px-8 text-center">
-                <div className="flex h-14 w-14 items-center justify-center rounded-3xl bg-amber-50 ring-1 ring-amber-500/30 dark:bg-amber-950/40">
-                  <Lock className="h-6 w-6 text-amber-700 dark:text-amber-300" />
+                <div className="flex h-14 w-14 items-center justify-center rounded-3xl bg-zinc-100 ring-1 ring-zinc-300/30 dark:bg-zinc-900/40">
+                  <Lock className="h-6 w-6 text-zinc-600 dark:text-zinc-300" />
                 </div>
                 <p className="text-xs font-extrabold text-zinc-700 dark:text-zinc-200">
                   {t.chat_disabled_title}
@@ -1656,7 +1656,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                         <span className="flex min-w-0 items-center gap-1 truncate text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
                           <span className="truncate">{displayNameOf(conversation)}</span>
                           {conversation.muted && (
-                            <VolumeX className="h-3 w-3 shrink-0 text-amber-600" aria-label={t.chat_muted} />
+                            <VolumeX className="h-3 w-3 shrink-0 text-zinc-500" aria-label={t.chat_muted} />
                           )}
                           {conversation.blocked && (
                             <Ban className="h-3 w-3 shrink-0 text-red-600" aria-label={t.chat_blocked} />

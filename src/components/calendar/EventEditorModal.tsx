@@ -862,9 +862,9 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
           {warning && (
             <div
               id="conflict-warning-alert"
-              className="flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-50/80 p-3 text-xs font-semibold text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+              className="flex items-start gap-2 rounded-2xl border border-red-300/70 bg-red-50/80 p-3 text-xs font-semibold text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
             >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
               <span>{warning}</span>
             </div>
           )}

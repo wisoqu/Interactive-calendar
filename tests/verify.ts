@@ -715,7 +715,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 499);
+      assert.equal(referenceKeys.length, 507);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -3261,7 +3261,8 @@ async function runAllTests() {
       });
       assert.equal(avatarFile.status, 200);
       assert.equal(avatarFile.headers.get("content-type"), "image/png");
-      assert.ok((await avatarFile.arrayBuffer()).byteLength > 50);
+      const firstAvatarBytes = (await avatarFile.arrayBuffer()).byteLength;
+      assert.ok(firstAvatarBytes > 50);
 
       const anonymousAvatar = await fetch(`${srv.baseUrl}${avatar.data.avatar_url}`);
       assert.equal(anonymousAvatar.status, 401);
@@ -3436,6 +3437,183 @@ async function runAllTests() {
         ).status,
         200
       );
+
+      // Uploading a new photo must move the URL to the next revision, delete
+      // the old revision from disk, and stop serving it. A cached old URL is
+      // expected to fail instead of quietly returning the new (or old) face.
+      const beforeSecond = await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
+        jar: profileJar,
+      });
+      const firstAvatarUrl = beforeSecond.data.avatar_url as string;
+      assert.match(firstAvatarUrl, /\/api\/auth\/avatar\/usr_[^/]+\/1$/);
+
+      const secondPngBase64 = Buffer.concat([
+        Buffer.from(pngBase64, "base64"),
+        Buffer.from([0x00, 0x01, 0x02, 0x03]),
+      ]).toString("base64");
+      const secondAvatar = await apiRequest(srv.baseUrl, "POST", "/api/auth/me/avatar", {
+        jar: profileJar,
+        body: { image: `data:image/png;base64,${secondPngBase64}` },
+      });
+      assert.equal(secondAvatar.status, 200);
+      assert.match(secondAvatar.data.avatar_url, /\/api\/auth\/avatar\/usr_[^/]+\/2$/);
+      assert.notEqual(secondAvatar.data.avatar_url, firstAvatarUrl);
+
+      const staleAvatar = await fetch(`${srv.baseUrl}${firstAvatarUrl}`, {
+        headers: { Cookie: profileJar.header() },
+      });
+      assert.equal(staleAvatar.status, 404, "the previous revision cannot be served");
+
+      const freshAvatar = await fetch(`${srv.baseUrl}${secondAvatar.data.avatar_url}`, {
+        headers: { Cookie: ownerJar.header() },
+      });
+      assert.equal(freshAvatar.status, 200);
+      assert.ok(
+        (await freshAvatar.arrayBuffer()).byteLength > firstAvatarBytes,
+        "the response contains the newly uploaded bytes"
+      );
+
+      const afterSecond = await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
+        jar: profileJar,
+      });
+      assert.equal(afterSecond.data.avatar_url, secondAvatar.data.avatar_url);
+    });
+
+    await runStep("Owner denylist blocks every re-entry path until unbanned", async () => {
+      const banOwnerJar = new CookieJar();
+      const banTargetJar = new CookieJar();
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+            body: { username: "ban_owner", password: "Password123!" },
+          })
+        ).status,
+        201
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+            body: { username: "ban_target", password: "Password123!" },
+          })
+        ).status,
+        201
+      );
+      await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+        jar: banOwnerJar,
+        body: { username: "ban_owner", password: "Password123!" },
+      });
+      await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+        jar: banTargetJar,
+        body: { username: "ban_target", password: "Password123!" },
+      });
+
+      const group = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: banOwnerJar,
+        body: { name: "Denylist group" },
+      });
+      assert.equal(group.status, 201);
+      const groupId = group.data.id as string;
+      const inviteCode = group.data.invite_code as string;
+
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+            jar: banTargetJar,
+            body: { invite_code: inviteCode },
+          })
+        ).status,
+        200
+      );
+
+      const emptyBans = await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${groupId}/bans`, {
+        jar: banOwnerJar,
+      });
+      assert.equal(emptyBans.status, 200);
+      assert.deepEqual(emptyBans.data, []);
+
+      const memberCannotRead = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${groupId}/bans`,
+        { jar: banTargetJar }
+      );
+      assert.equal(memberCannotRead.status, 403);
+
+      const selfBan = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${groupId}/bans`, {
+        jar: banOwnerJar,
+        body: { username: "ban_owner" },
+      });
+      assert.equal(selfBan.status, 400);
+      assert.equal(selfBan.data.code, "OWNER_IMMUTABLE");
+
+      const banned = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${groupId}/bans`, {
+        jar: banOwnerJar,
+        body: { username: "BAN_TARGET" },
+      });
+      assert.equal(banned.status, 200);
+      assert.equal(banned.data.username, "ban_target");
+
+      const roster = await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${groupId}/members`, {
+        jar: banOwnerJar,
+      });
+      assert.equal(roster.status, 200);
+      assert.equal(
+        (roster.data as Array<{ username: string }>).some((m) => m.username === "ban_target"),
+        false,
+        "blocking also removes the current membership"
+      );
+
+      const accessAfterBan = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${groupId}`,
+        { jar: banTargetJar }
+      );
+      assert.equal(accessAfterBan.status, 403);
+
+      const rejoin = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+        jar: banTargetJar,
+        body: { invite_code: inviteCode },
+      });
+      assert.equal(rejoin.status, 403);
+      assert.equal(rejoin.data.code, "CLASSROOM_BANNED");
+
+      const forceAdd = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${groupId}/members`,
+        { jar: banOwnerJar, body: { username: "ban_target", role: "member" } }
+      );
+      assert.equal(forceAdd.status, 403);
+      assert.equal(forceAdd.data.code, "CLASSROOM_BANNED");
+
+      const stillBanned = await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${groupId}/bans`, {
+        jar: banOwnerJar,
+      });
+      assert.equal(stillBanned.data.length, 1);
+      const bannedUserId = stillBanned.data[0].user_id as string;
+
+      const missingUnban = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/classrooms/${groupId}/bans/usr_missing`,
+        { jar: banOwnerJar }
+      );
+      assert.equal(missingUnban.status, 404);
+
+      const unbanned = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/classrooms/${groupId}/bans/${bannedUserId}`,
+        { jar: banOwnerJar }
+      );
+      assert.equal(unbanned.status, 200);
+
+      const rejoinAfterUnban = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+        jar: banTargetJar,
+        body: { invite_code: inviteCode },
+      });
+      assert.equal(rejoinAfterUnban.status, 200);
     });
 
     await runStep("Class chat permissions, pagination, read state and owner toggle", async () => {
@@ -5108,7 +5286,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 13);
+        assert.equal(version, 14);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -5181,7 +5359,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          13
+          14
         );
       } finally {
         await oldSrvAgain.close();

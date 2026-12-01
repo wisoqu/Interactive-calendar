@@ -906,8 +906,34 @@ async function main() {
     assert.match(birthdayStrip, /birthday-chip-/);
   });
 
-  assert.equal(passed, 16);
-  console.log("\nALL 16 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  await step("Neutral calendar palette, @ prefixed Telegram field and denylist controls stay wired", () => {
+    const root = process.cwd();
+    const calendar = fs.readFileSync(path.join(root, "src/pages/CalendarPage.tsx"), "utf8");
+    assert.doesNotMatch(calendar, /(?:amber|orange)-\d/, "calendar has no orange accent classes");
+    assert.match(calendar, /border-b border-zinc-200/, "calendar uses the plain previous header");
+
+    const members = fs.readFileSync(path.join(root, "src/pages/MembersPage.tsx"), "utf8");
+    assert.match(members, /id="members-blacklist-card"/);
+    assert.match(members, /id="blacklist-username"/);
+    assert.match(members, /id="blacklist-submit"/);
+
+    const account = fs.readFileSync(path.join(root, "src/components/AccountModal.tsx"), "utf8");
+    assert.match(account, /TELEGRAM_USERNAME_PATTERN|isValidTelegramUsername/, "Telegram validation is shared");
+    assert.match(account, /stripTelegramAt/, "the @ prefix is normalised before saving");
+
+    const onboarding = fs.readFileSync(
+      path.join(root, "src/components/OnboardingModal.tsx"),
+      "utf8"
+    );
+    assert.match(onboarding, /role=\{telegramError \? "alert"/, "Telegram errors are announced");
+    assert.match(onboarding, /isValidTelegramUsername/);
+
+    const avatar = fs.readFileSync(path.join(root, "src/components/Avatar.tsx"), "utf8");
+    assert.match(avatar, /<img/);
+  });
+
+  assert.equal(passed, 17);
+  console.log("\nALL 17 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

@@ -196,7 +196,12 @@ export function ensureOwnerMembership(
 
 export function avatarUrlFor(userId: string, avatarVersion: number | null | undefined): string | null {
   const version = Number(avatarVersion || 0);
-  return version > 0 ? `/api/auth/avatar/${encodeURIComponent(userId)}?v=${version}` : null;
+  // The revision lives in the path, not only in a query string. Caches and
+  // reverse proxies that key on the path then cannot serve an old face under
+  // the URL of a freshly uploaded one.
+  return version > 0
+    ? `/api/auth/avatar/${encodeURIComponent(userId)}/${version}`
+    : null;
 }
 
 export function formatClassroomResponse(

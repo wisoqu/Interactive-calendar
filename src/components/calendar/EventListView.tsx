@@ -114,7 +114,7 @@ export const EventListView: React.FC<EventListViewProps> = ({
                 style={{ borderLeftColor: colorStyle.hex }}
               >
                 <div className="flex gap-4">
-                  <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-gradient-to-br from-zinc-50 to-amber-50/70 p-2.5 text-center text-zinc-900 tabular-nums shadow-sm dark:border-zinc-700 dark:from-zinc-800 dark:to-amber-950/20 dark:text-zinc-100">
+                  <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border border-zinc-200 bg-gradient-to-br from-zinc-50 to-zinc-100/70 p-2.5 text-center text-zinc-900 tabular-nums shadow-sm dark:border-zinc-700 dark:from-zinc-800 dark:to-zinc-900/20 dark:text-zinc-100">
                     <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
                       {dateStarts.toLocaleDateString(locale, { month: "short" })}
                     </span>

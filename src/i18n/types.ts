@@ -154,6 +154,14 @@ export interface Translations {
   delete_event_tooltip: string;
   members_roster_title: string;
   manage_roles_desc: string;
+  blacklist_title: string;
+  blacklist_desc: string;
+  blacklist_placeholder: string;
+  blacklist_add: string;
+  blacklist_empty: string;
+  blacklist_remove: string;
+  blacklist_added: string;
+  blacklist_removed: string;
   enrolled_participants: string;
   loading_roster: string;
   force_add: string;

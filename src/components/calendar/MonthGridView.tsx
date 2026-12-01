@@ -96,7 +96,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                     : "bg-zinc-50/70 dark:bg-zinc-950/60 text-zinc-400 dark:text-zinc-600"
                 } ${
                   cellIsToday
-                    ? "bg-amber-50/60 ring-1 ring-inset ring-amber-300/60 dark:bg-amber-950/20 dark:ring-amber-500/25"
+                    ? "bg-zinc-100/60 ring-1 ring-inset ring-zinc-300/60 dark:bg-zinc-900/20 dark:ring-zinc-300/25"
                     : ""
                 } ${
                   canManage ? "hover:bg-zinc-50 dark:hover:bg-zinc-800/50 cursor-pointer" : ""
@@ -130,7 +130,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                   {dayBirthdays.map((birthday) => (
                     <div
                       key={`birthday-${birthday.user_id}-${birthday.date_at}`}
-                      className="flex max-w-full items-center gap-1 rounded-lg border border-rose-200/80 bg-gradient-to-r from-rose-50 to-amber-50/80 px-1.5 py-1 text-[10px] font-bold leading-tight text-rose-800 shadow-sm dark:border-rose-900/50 dark:from-rose-950/40 dark:to-amber-950/20 dark:text-rose-200"
+                      className="flex max-w-full items-center gap-1 rounded-lg border border-rose-200/80 bg-gradient-to-r from-rose-50 to-zinc-100/80 px-1.5 py-1 text-[10px] font-bold leading-tight text-rose-800 shadow-sm dark:border-rose-900/50 dark:from-rose-950/40 dark:to-zinc-900/20 dark:text-rose-200"
                       title={`${t.birthday_label}: ${birthday.display_name}`}
                     >
                       <Cake className="h-2.5 w-2.5 shrink-0" />
@@ -279,7 +279,7 @@ const MobileMonthGrid: React.FC<MobileMonthGridProps> = ({
                     : "bg-zinc-50/70 text-zinc-400 dark:bg-zinc-950/60 dark:text-zinc-600"
                 } ${
                   today
-                    ? "bg-amber-50/70 ring-1 ring-inset ring-amber-300/60 dark:bg-amber-950/20 dark:ring-amber-500/25"
+                    ? "bg-zinc-100/70 ring-1 ring-inset ring-zinc-300/60 dark:bg-zinc-900/20 dark:ring-zinc-300/25"
                     : ""
                 }`}
               >

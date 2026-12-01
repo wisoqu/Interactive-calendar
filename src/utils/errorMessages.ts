@@ -110,6 +110,14 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     ru: "Достигнут максимальный лимит участников группы.",
     en: "This group has reached its maximum member capacity.",
   },
+  CLASSROOM_BANNED: {
+    ru: "Владелец добавил вас в чёрный список группы. Вступить в неё нельзя, пока блокировку не снимут.",
+    en: "The owner blocked you from this group. You cannot re-join until the block is lifted.",
+  },
+  BAN_NOT_FOUND: {
+    ru: "Этого пользователя нет в чёрном списке группы.",
+    en: "This person is not on the group blocklist.",
+  },
   NOT_A_MEMBER: {
     ru: "Вы не состоите в этой группе.",
     en: "You are not a member of this group.",
