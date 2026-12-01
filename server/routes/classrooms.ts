@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import express from "express";
 import type Database from "better-sqlite3";
+import { birthdayDateForYear } from "../birthdayDates.ts";
 import {
   avatarUrlFor,
   ensureOwnerMembership,
@@ -620,6 +621,7 @@ export function createClassroomRouter({
         `SELECT m.id, m.user_id, COALESCE(u.username, 'unknown') as username,
                 COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as display_name,
                 u.avatar_version, u.last_seen_at, u.bio,
+                u.birth_date, u.birthday_visible,
                 CASE WHEN ? = m.user_id THEN 'owner' ELSE m.role END as role,
                 m.created_at
          FROM members m
@@ -635,18 +637,109 @@ export function createClassroomRouter({
         avatar_version: number | null;
         last_seen_at: string | null;
         bio: string | null;
+        birth_date: string | null;
+        birthday_visible: number | null;
         role: MemberRole;
         created_at: string;
       }>;
 
     res.json(
-      rows.map((row) => ({
+      rows.map(({ birth_date, birthday_visible, ...row }) => ({
         ...row,
         bio: row.bio || null,
+        // Peers only ever receive the day and month, never the year. Hiding
+        // the birthday removes it from the roster and from calendar badges.
+        birthday:
+          birth_date && Number(birthday_visible ?? 1) === 1 ? birth_date.slice(5) : null,
         avatar_url: avatarUrlFor(row.user_id, row.avatar_version),
         avatar_version: undefined,
       }))
     );
+  });
+
+  // Birthday occurrences for the visible calendar range. They are computed
+  // from the profile instead of materialised as annual event rows, so the
+  // database does not grow one row per member per year. Only the day and month
+  // leave the server; the birth year stays private.
+  router.get("/:classroom_id/birthdays", authenticateUser, loadClassroomMember, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    const classroom = req.classroom!;
+    const now = new Date();
+    const defaultFrom = `${now.toISOString().slice(0, 7)}-01`;
+    const defaultTo = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0))
+      .toISOString()
+      .slice(0, 10);
+    const from = typeof req.query.from === "string" && req.query.from ? req.query.from : defaultFrom;
+    const to = typeof req.query.to === "string" && req.query.to ? req.query.to : defaultTo;
+
+    if (!isDateAt(from) || !isDateAt(to) || from > to) {
+      res.status(400).json({
+        code: "INVALID_DATE_RANGE",
+        detail: "Укажите корректный диапазон дат в формате ГГГГ-ММ-ДД.",
+      });
+      return;
+    }
+    const fromMs = new Date(`${from}T00:00:00.000Z`).getTime();
+    const toMs = new Date(`${to}T00:00:00.000Z`).getTime();
+    if (toMs - fromMs > 370 * 24 * 60 * 60 * 1000) {
+      res.status(400).json({
+        code: "DATE_RANGE_TOO_LARGE",
+        detail: "Диапазон для дней рождения не должен превышать 370 дней.",
+      });
+      return;
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT m.user_id, u.birth_date, u.avatar_version,
+                COALESCE(NULLIF(u.display_name, ''), u.username, 'unknown') as display_name,
+                COALESCE(u.username, 'unknown') as username
+         FROM members m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.classroom_id = ?
+           AND u.birth_date IS NOT NULL
+           AND length(u.birth_date) = 10
+           AND COALESCE(u.birthday_visible, 1) = 1`
+      )
+      .all(classroom.id) as Array<{
+      user_id: string;
+      birth_date: string;
+      avatar_version: number | null;
+      display_name: string;
+      username: string;
+    }>;
+
+    const fromYear = Number(from.slice(0, 4));
+    const toYear = Number(to.slice(0, 4));
+    const occurrences: Array<{
+      user_id: string;
+      display_name: string;
+      username: string;
+      avatar_url: string | null;
+      date_at: string;
+      month_day: string;
+    }> = [];
+
+    for (const row of rows) {
+      const monthDay = row.birth_date.slice(5);
+      for (let year = fromYear; year <= toYear; year += 1) {
+        const dateAt = birthdayDateForYear(monthDay, year);
+        if (dateAt < from || dateAt > to) continue;
+        occurrences.push({
+          user_id: row.user_id,
+          display_name: row.display_name,
+          username: row.username,
+          avatar_url: avatarUrlFor(row.user_id, row.avatar_version),
+          date_at: dateAt,
+          month_day: monthDay,
+        });
+      }
+    }
+
+    occurrences.sort(
+      (a, b) => a.date_at.localeCompare(b.date_at) || a.display_name.localeCompare(b.display_name)
+    );
+    res.json(occurrences);
   });
 
   router.post(

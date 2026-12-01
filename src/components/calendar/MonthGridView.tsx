@@ -1,10 +1,12 @@
 import React from "react";
-import type { CalendarEvent } from "../../types.ts";
+import { Cake } from "lucide-react";
+import type { BirthdayOccurrence, CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import {
   getEventsForDate,
   getMonthGridCells,
   getWeekdayShortLabels,
+  formatLocalDatePart,
   isSameLocalDay,
   isTodayDate,
 } from "../../utils/calendarDate.ts";
@@ -14,6 +16,7 @@ import { eventColorOption } from "../../utils/eventColors.ts";
 interface MonthGridViewProps {
   currentDate: Date;
   events: CalendarEvent[];
+  birthdays?: BirthdayOccurrence[];
   canManage: boolean;
   lang: Language;
   t: Translations;
@@ -24,6 +27,7 @@ interface MonthGridViewProps {
 export const MonthGridView: React.FC<MonthGridViewProps> = ({
   currentDate,
   events,
+  birthdays = [],
   canManage,
   lang,
   t,
@@ -33,15 +37,20 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
   const cells = getMonthGridCells(currentDate);
   const weekdays = getWeekdayShortLabels(lang);
   const locale = localeFor(lang);
+  const birthdaysByDate = new Map<string, BirthdayOccurrence[]>();
+  for (const birthday of birthdays) {
+    const key = birthday.date_at;
+    birthdaysByDate.set(key, [...(birthdaysByDate.get(key) || []), birthday]);
+  }
 
   return (
     <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
       <div className="min-w-[680px]">
-        <div className="grid grid-cols-7 border-b border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
+        <div className="grid grid-cols-7 border-b border-zinc-200 bg-gradient-to-b from-zinc-50 to-zinc-100/70 dark:border-zinc-700 dark:from-zinc-800 dark:to-zinc-800/60">
           {weekdays.map((d) => (
             <div
               key={d}
-              className="py-2.5 text-center text-xs font-bold text-zinc-600 dark:text-zinc-300 border-r last:border-r-0 border-zinc-200 dark:border-zinc-700"
+              className="border-r border-zinc-200 py-2.5 text-center text-[11px] font-extrabold uppercase tracking-wide text-zinc-500 last:border-r-0 dark:border-zinc-700 dark:text-zinc-400"
             >
               {d}
             </div>
@@ -51,6 +60,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
         <div className="grid grid-cols-7 grid-rows-6">
           {cells.map((cell, idx) => {
             const dayEvents = getEventsForDate(events, cell.date);
+            const dayBirthdays = birthdaysByDate.get(formatLocalDatePart(cell.date)) || [];
             const cellIsToday = isTodayDate(cell.date);
             const isCurrentMonth = cell.currentMonth;
 
@@ -66,7 +76,11 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                   isCurrentMonth
                     ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
                     : "bg-zinc-50/70 dark:bg-zinc-950/60 text-zinc-400 dark:text-zinc-600"
-                } ${cellIsToday ? "bg-amber-50/40 dark:bg-zinc-800/60" : ""} ${
+                } ${
+                  cellIsToday
+                    ? "bg-amber-50/60 ring-1 ring-inset ring-amber-300/60 dark:bg-amber-950/20 dark:ring-amber-500/25"
+                    : ""
+                } ${
                   canManage ? "hover:bg-zinc-50 dark:hover:bg-zinc-800/50 cursor-pointer" : ""
                 }`}
               >
@@ -95,6 +109,16 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                 </div>
 
                 <div className="flex-1 pt-1 space-y-1">
+                  {dayBirthdays.map((birthday) => (
+                    <div
+                      key={`birthday-${birthday.user_id}-${birthday.date_at}`}
+                      className="flex max-w-full items-center gap-1 rounded-lg border border-rose-200/80 bg-gradient-to-r from-rose-50 to-amber-50/80 px-1.5 py-1 text-[10px] font-bold leading-tight text-rose-800 shadow-sm dark:border-rose-900/50 dark:from-rose-950/40 dark:to-amber-950/20 dark:text-rose-200"
+                      title={`${t.birthday_label}: ${birthday.display_name}`}
+                    >
+                      <Cake className="h-2.5 w-2.5 shrink-0" />
+                      <span className="truncate">{birthday.display_name}</span>
+                    </div>
+                  ))}
                   {dayEvents.map((ev) => {
                     const colorStyle = eventColorOption(ev.color);
                     const startsOnThisDay = isSameLocalDay(new Date(ev.starts_at), cell.date);
@@ -123,7 +147,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                           e.stopPropagation();
                           onSelectEvent(ev);
                         }}
-                        className={`flex w-full flex-col justify-center overflow-hidden rounded-md border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-0.5 text-left text-[11px] font-semibold leading-tight text-zinc-900 transition-colors hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
+                        className={`flex w-full flex-col justify-center overflow-hidden rounded-lg border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-1 text-left text-[11px] font-semibold leading-tight text-zinc-900 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
                         style={{ borderLeftColor: colorStyle.hex, minHeight: blockHeight }}
                         title={`${ev.title} (${new Date(ev.starts_at).toLocaleString(
                           locale

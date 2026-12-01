@@ -15,6 +15,7 @@ import {
   Mail,
   Moon,
   RefreshCcw,
+  Send,
   Sun,
   UserPlus,
 } from "lucide-react";
@@ -28,6 +29,7 @@ export const AuthPage: React.FC = () => {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [email, setEmail] = useState("");
+  const [telegramUsername, setTelegramUsername] = useState("");
   const [code, setCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +39,7 @@ export const AuthPage: React.FC = () => {
   const [registerErrors, setRegisterErrors] = useState<{
     username?: string;
     password?: string;
+    telegram?: string;
   }>({});
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
   const [registration, setRegistration] = useState({
@@ -115,7 +118,8 @@ export const AuthPage: React.FC = () => {
     setMessage(null);
 
     const cleanUsername = username.trim();
-    const nextErrors: { username?: string; password?: string } = {};
+    const cleanTelegram = telegramUsername.trim().replace(/^@/, "");
+    const nextErrors: { username?: string; password?: string; telegram?: string } = {};
     if (cleanUsername.length < 3) {
       nextErrors.username = t.username_too_short;
     } else if (cleanUsername.length > 50) {
@@ -125,6 +129,9 @@ export const AuthPage: React.FC = () => {
     }
     if (password.length < 6) {
       nextErrors.password = t.new_password_hint;
+    }
+    if (cleanTelegram && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(cleanTelegram)) {
+      nextErrors.telegram = t.telegram_invalid;
     }
     setRegisterErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
@@ -137,7 +144,8 @@ export const AuthPage: React.FC = () => {
         username,
         password,
         email || undefined,
-        registration.requires_invite ? inviteCode.trim() : undefined
+        registration.requires_invite ? inviteCode.trim() : undefined,
+        cleanTelegram || undefined
       );
       // The server creates the session during registration. Apply the account
       // immediately so the onboarding screen opens over the calendar instead of
@@ -145,6 +153,7 @@ export const AuthPage: React.FC = () => {
       applyUser(registered);
       setShowPassword(false);
       setPassword("");
+      setTelegramUsername("");
       setInviteCode("");
       setRegisterErrors({});
     } catch (err) {
@@ -155,6 +164,8 @@ export const AuthPage: React.FC = () => {
         setRegisterErrors({ username: getLocalizedApiError(err, lang, t.error_generic) });
       } else if (err instanceof ApiError && err.code === "INVALID_PASSWORD") {
         setRegisterErrors({ password: getLocalizedApiError(err, lang, t.error_generic) });
+      } else if (err instanceof ApiError && err.code === "INVALID_TELEGRAM_USERNAME") {
+        setRegisterErrors({ telegram: t.telegram_invalid });
       } else {
         setError(getLocalizedApiError(err, lang, t.error_generic));
       }
@@ -472,6 +483,51 @@ export const AuthPage: React.FC = () => {
                     placeholder={t.email_recovery_help}
                   />
                 </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="register-telegram"
+                  className="mb-1.5 block text-xs font-bold text-zinc-700 dark:text-zinc-300"
+                >
+                  {t.telegram_label}
+                </label>
+                <div className="relative">
+                  <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-zinc-400 dark:text-zinc-500">
+                    <Send className="h-4 w-4" />
+                  </div>
+                  <input
+                    id="register-telegram"
+                    type="text"
+                    maxLength={33}
+                    autoComplete="username"
+                    value={telegramUsername}
+                    aria-invalid={Boolean(registerErrors.telegram)}
+                    aria-describedby="register-telegram-help"
+                    onChange={(e) => {
+                      setTelegramUsername(e.target.value);
+                      if (registerErrors.telegram) {
+                        setRegisterErrors((current) => ({ ...current, telegram: undefined }));
+                      }
+                    }}
+                    className={`block w-full rounded-xl border bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:outline-none focus:ring-2 dark:bg-zinc-800 dark:text-zinc-100 ${
+                      registerErrors.telegram
+                        ? "border-red-500 focus:border-red-600 focus:ring-red-500/15"
+                        : "border-zinc-200 focus:border-zinc-900 focus:ring-zinc-900/10 dark:border-zinc-700 dark:focus:border-zinc-300"
+                    }`}
+                    placeholder={t.telegram_placeholder}
+                  />
+                </div>
+                <p
+                  id="register-telegram-help"
+                  className={`mt-1.5 text-[11px] leading-relaxed ${
+                    registerErrors.telegram
+                      ? "font-semibold text-red-700 dark:text-red-400"
+                      : "text-zinc-500 dark:text-zinc-400"
+                  }`}
+                >
+                  {registerErrors.telegram || t.telegram_help}
+                </p>
               </div>
 
               {registration.requires_invite && (

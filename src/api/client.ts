@@ -1,5 +1,6 @@
 import type { Language } from "../i18n/languages.ts";
 import type {
+  BirthdayOccurrence,
   BoardItem,
   BoardItemKind,
   CalendarEvent,
@@ -202,7 +203,8 @@ export const apiClient = {
     username: string,
     password: string,
     email?: string,
-    inviteCode?: string
+    inviteCode?: string,
+    telegramUsername?: string
   ): Promise<User> {
     return request<User>(
       "/auth/register",
@@ -213,6 +215,7 @@ export const apiClient = {
           password,
           email: email || undefined,
           invite_code: inviteCode || undefined,
+          telegram_username: telegramUsername || undefined,
         }),
       },
       true
@@ -240,6 +243,8 @@ export const apiClient = {
     current_password?: string;
     bio?: string | null;
     birth_date?: string | null;
+    birthday_visible?: boolean;
+    telegram_username?: string | null;
   }): Promise<User> {
     return request<User>("/auth/me", {
       method: "PATCH",
@@ -425,6 +430,19 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ body, image: image || undefined }),
     });
+  },
+
+  async listBirthdays(
+    classroomId: string,
+    from: string,
+    to: string,
+    signal?: AbortSignal
+  ): Promise<BirthdayOccurrence[]> {
+    const params = new URLSearchParams({ from, to });
+    return request<BirthdayOccurrence[]>(
+      `/classrooms/${encodeURIComponent(classroomId)}/birthdays?${params.toString()}`,
+      { method: "GET", signal }
+    );
   },
 
   async listScheduleImages(

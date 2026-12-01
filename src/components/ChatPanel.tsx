@@ -37,7 +37,7 @@ import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { displayNameOf } from "../utils/displayName.ts";
 import { isOnline } from "../utils/presence.ts";
 import { mergeMessageWindow, optimisticReactions } from "../utils/reactions.ts";
-import { prepareImageDataUrl, remainingRetention } from "../utils/imageUpload.ts";
+import { imageFileFromTransfer, prepareImageDataUrl, remainingRetention } from "../utils/imageUpload.ts";
 import {
   CHAT_WINDOW_STORAGE_KEY,
   clampChatWindowGeometry,
@@ -849,10 +849,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     }
   };
 
-  const handleClassPhotoFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  const applyClassPhoto = async (file: File) => {
     setClassError(null);
     setClassPhotoBusy(true);
     try {
@@ -864,6 +861,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     } finally {
       setClassPhotoBusy(false);
     }
+  };
+
+  const handleClassPhotoFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) void applyClassPhoto(file);
+  };
+
+  const handleComposerPaste = (event: React.ClipboardEvent<HTMLFormElement>) => {
+    const file = imageFileFromTransfer(event.clipboardData);
+    if (!file) return;
+    event.preventDefault();
+    if (!classSending && !classPhotoBusy && chatEnabled) void applyClassPhoto(file);
   };
 
   const renderPhotoRetention = (message: ChatMessage) => {
@@ -1788,6 +1798,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         {tab === "class" && chatEnabled && (
           <form
             onSubmit={sendClassMessage}
+            onPaste={handleComposerPaste}
+            onDoubleClick={(event) => {
+              const target = event.target as HTMLElement;
+              if (target.closest("textarea, input, button, a")) return;
+              if (!classSending && chatEnabled) classPhotoInputRef.current?.click();
+            }}
             className="border-t border-zinc-200/70 bg-white/60 p-3 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/60"
           >
             {classPhoto && (
@@ -1825,7 +1841,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                 onClick={() => classPhotoInputRef.current?.click()}
                 disabled={classSending || classPhotoBusy}
                 className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-2xl border border-zinc-200 bg-white/80 text-zinc-600 transition hover:bg-white disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-300 dark:hover:bg-zinc-700"
-                title={t.chat_attach_photo}
+                title={t.paste_photo_hint}
                 aria-label={t.chat_attach_photo}
               >
                 {classPhotoBusy ? (
@@ -1868,9 +1884,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                 )}
               </button>
             </div>
-            <p className="mt-1.5 text-right text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500">
-              {classDraft.length}/2000
-            </p>
+            <div className="mt-1.5 flex items-center justify-between gap-3 text-[10px] text-zinc-400 dark:text-zinc-500">
+              <span className="hidden min-w-0 truncate sm:inline">{t.paste_photo_hint}</span>
+              <span className="ml-auto shrink-0 tabular-nums">{classDraft.length}/2000</span>
+            </div>
           </form>
         )}
 

@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { CalendarEvent } from "../../types.ts";
+import { Cake } from "lucide-react";
+import type { BirthdayOccurrence, CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
-import { getEventsForDate, getWeekHourSlots, isTodayDate } from "../../utils/calendarDate.ts";
+import {
+  formatLocalDatePart,
+  getEventsForDate,
+  getWeekHourSlots,
+  isTodayDate,
+} from "../../utils/calendarDate.ts";
 import { HOUR_HEIGHT, layoutDay } from "../../utils/weekLayout.ts";
 import { localeFor } from "../../i18n/languages.ts";
 import { eventColorOption } from "../../utils/eventColors.ts";
@@ -9,6 +15,7 @@ import { eventColorOption } from "../../utils/eventColors.ts";
 interface WeekGridViewProps {
   weekDays: Date[];
   events: CalendarEvent[];
+  birthdays?: BirthdayOccurrence[];
   canManage: boolean;
   lang: Language;
   t: Translations;
@@ -27,6 +34,7 @@ function formatDuration(minutes: number, t: Translations): string {
 export const WeekGridView: React.FC<WeekGridViewProps> = ({
   weekDays,
   events,
+  birthdays = [],
   canManage,
   lang,
   t,
@@ -37,6 +45,11 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
   const minHour = hourSlots[0] ?? 8;
   const maxHour = hourSlots[hourSlots.length - 1] ?? 22;
   const locale = localeFor(lang);
+  const birthdaysByDate = new Map<string, BirthdayOccurrence[]>();
+  for (const birthday of birthdays) {
+    const key = birthday.date_at;
+    birthdaysByDate.set(key, [...(birthdaysByDate.get(key) || []), birthday]);
+  }
   const bodyHeight = (maxHour - minHour + 1) * HOUR_HEIGHT;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -65,17 +78,20 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
   return (
     <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
       <div className="min-w-[760px]">
-        <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800">
+        <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-zinc-200 bg-gradient-to-b from-zinc-50 to-zinc-100/70 dark:border-zinc-700 dark:from-zinc-800 dark:to-zinc-800/60">
           <div className="flex items-center justify-center border-r border-zinc-200 py-2.5 text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
             {t.time}
           </div>
           {weekDays.map((day) => {
             const today = isTodayDate(day);
+            const dayBirthdays = birthdaysByDate.get(formatLocalDatePart(day)) || [];
             return (
               <div
                 key={day.toISOString()}
                 className={`border-r border-zinc-200 py-2 text-center last:border-r-0 dark:border-zinc-700 ${
-                  today ? "bg-zinc-200/70 dark:bg-zinc-700/60" : ""
+                  today
+                    ? "bg-gradient-to-b from-amber-100/80 to-amber-50/40 dark:from-amber-950/30 dark:to-zinc-800/40"
+                    : ""
                 }`}
               >
                 <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
@@ -90,6 +106,14 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                 >
                   {day.getDate()}
                 </div>
+                {dayBirthdays.length > 0 && (
+                  <div className="mt-1 flex items-center justify-center gap-0.5 px-1 text-rose-600 dark:text-rose-300">
+                    <Cake className="h-3 w-3" />
+                    <span className="max-w-full truncate text-[9px] font-bold">
+                      {dayBirthdays.map((birthday) => birthday.display_name).join(", ")}
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -119,7 +143,9 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                 <div
                   key={`body-${day.toISOString()}`}
                   className={`relative border-r border-zinc-200 last:border-r-0 dark:border-zinc-800 ${
-                    today ? "bg-amber-50/30 dark:bg-zinc-800/30" : ""
+                    today
+                      ? "bg-gradient-to-b from-amber-50/70 via-amber-50/30 to-transparent dark:from-amber-950/15 dark:via-zinc-800/30 dark:to-transparent"
+                      : ""
                   }`}
                   style={{ height: bodyHeight }}
                   onClick={(event) => {
@@ -148,7 +174,7 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
 
                   {today && nowTop >= 0 && nowTop <= bodyHeight && (
                     <div
-                      className="pointer-events-none absolute inset-x-0 z-20 border-t-2 border-red-500"
+                      className="pointer-events-none absolute inset-x-0 z-20 border-t-2 border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.55)]"
                       style={{ top: nowTop }}
                       aria-hidden="true"
                     >
@@ -182,7 +208,7 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                           event.stopPropagation();
                           onSelectEvent(ev);
                         }}
-                        className={`absolute z-10 overflow-hidden rounded-md border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-1 text-left text-[11px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
+                        className={`absolute z-10 overflow-hidden rounded-lg border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-1 text-left text-[11px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:shadow-md hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
                         style={{
                           top,
                           height,

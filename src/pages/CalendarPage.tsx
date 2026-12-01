@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import type {
+  BirthdayOccurrence,
   CalendarEvent,
   ClassMember,
   ClassScheduleImage,
@@ -15,6 +16,7 @@ import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import {
   formatLocalDatePart,
   formatLocalInput,
+  getMonthGridCells,
   getMonthName,
   getWeekDays,
 } from "../utils/calendarDate.ts";
@@ -27,6 +29,7 @@ import { WeekGridView } from "../components/calendar/WeekGridView.tsx";
 import { WeekAgendaView } from "../components/calendar/WeekAgendaView.tsx";
 import { CalendarFeedCard } from "../components/calendar/CalendarFeedCard.tsx";
 import { SchedulePhotoBar } from "../components/calendar/SchedulePhotoBar.tsx";
+import { BirthdayStrip } from "../components/calendar/BirthdayStrip.tsx";
 import { SchedulePhotoDialog } from "../components/calendar/SchedulePhotoDialog.tsx";
 import { EventListView } from "../components/calendar/EventListView.tsx";
 import { EVENT_TYPE_OPTIONS } from "../utils/eventTypes.ts";
@@ -80,6 +83,7 @@ export const CalendarPage: React.FC = () => {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [members, setMembers] = useState<ClassMember[]>([]);
   const [scheduleImages, setScheduleImages] = useState<ClassScheduleImage[]>([]);
+  const [birthdays, setBirthdays] = useState<BirthdayOccurrence[]>([]);
   const [scheduleDialogDate, setScheduleDialogDate] = useState<Date | null>(null);
   const [scheduleDialogImage, setScheduleDialogImage] = useState<ClassScheduleImage | null>(null);
   const [scheduleBusy, setScheduleBusy] = useState(false);
@@ -278,6 +282,35 @@ export const CalendarPage: React.FC = () => {
   const weekDays = getWeekDays(currentDate);
   const locale = localeFor(lang);
 
+  const birthdayRange = useMemo(() => {
+    const cells = getMonthGridCells(currentDate);
+    const dates = [...cells.map((cell) => cell.date), ...weekDays];
+    const start = dates.reduce((min, date) => (date < min ? date : min), dates[0]);
+    const end = dates.reduce((max, date) => (date > max ? date : max), dates[0]);
+    return { from: formatLocalDatePart(start), to: formatLocalDatePart(end) };
+  }, [currentDate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    // Never show the previous group's birthdays while the next request is in
+    // flight, and never keep a stale month when the range request fails.
+    setBirthdays([]);
+  }, [currentClassroom?.id]);
+
+  useEffect(() => {
+    if (!currentClassroom) return;
+    const controller = new AbortController();
+    apiClient
+      .listBirthdays(currentClassroom.id, birthdayRange.from, birthdayRange.to, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setBirthdays(items);
+      })
+      .catch(() => {
+        // Birthdays are supplementary and must not hide the calendar.
+        if (!controller.signal.aborted) setBirthdays([]);
+      });
+    return () => controller.abort();
+  }, [currentClassroom?.id, birthdayRange.from, birthdayRange.to]);
+
   useEffect(() => {
     if (!currentClassroom) return;
     const controller = new AbortController();
@@ -363,24 +396,33 @@ export const CalendarPage: React.FC = () => {
   const viewButtonClass = (mode: ViewMode) =>
     `flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
       viewMode === mode
-        ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+        ? "bg-zinc-900 text-white shadow-sm shadow-zinc-900/25 dark:bg-zinc-100 dark:text-zinc-900 dark:shadow-black/20"
         : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
     }`;
 
   return (
     <div id="calendar-view-container" className="space-y-6 py-2">
-      <div className="flex flex-col gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-3xl">
-            <CalendarIcon className="h-6 w-6 shrink-0" />
-            <span>{t.classroom_events}</span>
-          </h1>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            {t.sorted_schedules}{" "}
-            <span className="font-bold text-zinc-900 dark:text-zinc-100">
-              {currentClassroom.name}
-            </span>
-          </p>
+      <div className="relative overflow-hidden rounded-[28px] border border-zinc-200/80 bg-gradient-to-br from-white via-white to-amber-50/70 p-5 shadow-sm dark:border-zinc-700/80 dark:from-zinc-900 dark:via-zinc-900 dark:to-amber-950/20 sm:p-6">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-amber-300/25 blur-3xl dark:bg-amber-500/10"
+        />
+        <div className="relative flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 via-orange-400 to-amber-300 text-white shadow-lg shadow-orange-500/25">
+            <CalendarIcon className="h-6 w-6" />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-3xl">
+              {t.classroom_events}
+            </h1>
+            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+              {t.sorted_schedules}{" "}
+              <span className="font-bold text-zinc-900 dark:text-zinc-100">
+                {currentClassroom.name}
+              </span>
+            </p>
+          </div>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -406,6 +448,7 @@ export const CalendarPage: React.FC = () => {
               <span>{t.add_event}</span>
             </button>
           )}
+        </div>
         </div>
       </div>
 
@@ -562,10 +605,13 @@ export const CalendarPage: React.FC = () => {
         }}
       />
 
+      <BirthdayStrip birthdays={birthdays} lang={lang} t={t} />
+
       {viewMode === "grid" && (
         <MonthGridView
           currentDate={currentDate}
           events={filteredEvents}
+          birthdays={birthdays}
           canManage={canCreate}
           lang={lang}
           t={t}
@@ -578,6 +624,7 @@ export const CalendarPage: React.FC = () => {
         <WeekGridView
           weekDays={weekDays}
           events={filteredEvents}
+          birthdays={birthdays}
           canManage={canCreate}
           lang={lang}
           t={t}
@@ -590,6 +637,7 @@ export const CalendarPage: React.FC = () => {
         <WeekAgendaView
           weekDays={weekDays}
           events={filteredEvents}
+          birthdays={birthdays}
           canManage={canCreate}
           lang={lang}
           t={t}

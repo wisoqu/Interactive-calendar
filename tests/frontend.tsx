@@ -717,11 +717,17 @@ async function main() {
     assert.match(account, /account-birth-date-input/);
     assert.match(account, /KeyDatesEditor/);
     assert.match(account, /account-modal-close/);
+    assert.match(account, /account-unsaved-overlay/, "unsaved profile changes prompt before closing");
+    assert.match(account, /account-save-before-close/);
+    assert.match(account, /account-birthday-visible/, "birthday visibility is configurable");
+    assert.match(account, /account-telegram-input/, "Telegram handle is editable in the profile");
+    assert.match(account, /backdrop-blur/, "profile dialog keeps the translucent surface");
 
     const onboarding = fs.readFileSync(path.join(root, "src/components/OnboardingModal.tsx"), "utf8");
     assert.match(onboarding, /id="onboarding-modal"/);
     assert.match(onboarding, /id="onboarding-bio"/);
     assert.match(onboarding, /id="onboarding-birth-date"/);
+    assert.match(onboarding, /id="onboarding-telegram"/);
     assert.match(onboarding, /id="onboarding-skip"/);
     assert.match(onboarding, /onboarding-finish/);
     assert.match(onboarding, /#\/classroom\/\$\{encodeURIComponent\(target\.id\)\}\/calendar/);
@@ -736,6 +742,8 @@ async function main() {
 
     const authPage = fs.readFileSync(path.join(root, "src/pages/AuthPage.tsx"), "utf8");
     assert.match(authPage, /const registered = await apiClient\.register/);
+    assert.match(authPage, /id="register-telegram"/);
+    assert.match(authPage, /cleanTelegram/);
     assert.match(authPage, /applyUser\(registered\)/);
 
     const chat = fs.readFileSync(path.join(root, "src/components/ChatPanel.tsx"), "utf8");
@@ -744,11 +752,34 @@ async function main() {
     assert.match(chat, /chat_photo_expires/);
     assert.match(chat, /\?download=1/);
     assert.match(chat, /h-\[44px\]/, "photo/send controls keep a thumb-sized target");
+    assert.match(chat, /onPaste=\{handleComposerPaste\}/, "Ctrl+V attaches a photo");
+    assert.match(chat, /onDoubleClick=/, "double-click attaches a photo");
+    assert.match(chat, /imageFileFromTransfer/);
+
+    const scheduleDialog = fs.readFileSync(
+      path.join(root, "src/components/calendar/SchedulePhotoDialog.tsx"),
+      "utf8"
+    );
+    assert.match(scheduleDialog, /onPaste=\{handlePaste\}/);
+    assert.match(scheduleDialog, /onDoubleClick=/);
+    assert.match(scheduleDialog, /imageFileFromTransfer/);
 
     const calendar = fs.readFileSync(path.join(root, "src/pages/CalendarPage.tsx"), "utf8");
     assert.match(calendar, /SchedulePhotoBar/);
     assert.match(calendar, /SchedulePhotoDialog/);
     assert.match(calendar, /open-schedule-photo-btn/);
+    assert.match(calendar, /BirthdayStrip/);
+    assert.match(calendar, /<BirthdayStrip birthdays=\{birthdays\}/, "birthday strip is rendered");
+    const authContext = fs.readFileSync(path.join(root, "src/store/AuthContext.tsx"), "utf8");
+    assert.match(authContext, /birthday_visible: data\.birthday_visible/);
+    assert.match(authContext, /telegram_username: data\.telegram_username/);
+
+    const birthdayStrip = fs.readFileSync(
+      path.join(root, "src/components/calendar/BirthdayStrip.tsx"),
+      "utf8"
+    );
+    assert.match(birthdayStrip, /id="birthday-strip"/);
+    assert.match(birthdayStrip, /birthday-chip-/);
   });
 
   assert.equal(passed, 14);

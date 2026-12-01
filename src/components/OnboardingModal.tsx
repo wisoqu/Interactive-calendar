@@ -8,6 +8,7 @@ import {
   Images,
   Loader2,
   NotepadText,
+  Send,
 } from "lucide-react";
 import { apiClient } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
@@ -25,6 +26,7 @@ export const OnboardingModal: React.FC = () => {
   const [step, setStep] = useState(0);
   const [bio, setBio] = useState(user?.bio || "");
   const [birthDate, setBirthDate] = useState(user?.birth_date || "");
+  const [telegramUsername, setTelegramUsername] = useState(user?.telegram_username || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,9 +39,22 @@ export const OnboardingModal: React.FC = () => {
     try {
       if (save && !skipProfile) {
         const cleanBio = bio.trim();
-        const updates: { bio?: string | null; birth_date?: string | null } = {};
+        const cleanTelegram = telegramUsername.trim().replace(/^@/, "");
+        if (cleanTelegram && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(cleanTelegram)) {
+          setError(t.telegram_invalid);
+          setBusy(false);
+          return;
+        }
+        const updates: {
+          bio?: string | null;
+          birth_date?: string | null;
+          telegram_username?: string | null;
+        } = {};
         if (cleanBio !== (user.bio || "")) updates.bio = cleanBio || null;
         if (birthDate !== (user.birth_date || "")) updates.birth_date = birthDate || null;
+        if (cleanTelegram !== (user.telegram_username || "")) {
+          updates.telegram_username = cleanTelegram || null;
+        }
         if (Object.keys(updates).length > 0) {
           await apiClient.updateProfile(updates);
         }
@@ -163,6 +178,27 @@ export const OnboardingModal: React.FC = () => {
                     />
                     <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
                       {t.birth_date_help}
+                    </p>
+                  </div>
+                  <div className="mt-4 space-y-1.5">
+                    <label
+                      htmlFor="onboarding-telegram"
+                      className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      {t.telegram_label}
+                    </label>
+                    <input
+                      id="onboarding-telegram"
+                      type="text"
+                      maxLength={33}
+                      placeholder={t.telegram_placeholder}
+                      value={telegramUsername}
+                      onChange={(event) => setTelegramUsername(event.target.value)}
+                      className="w-full rounded-xl border border-zinc-200 bg-white/80 px-3 py-2.5 text-sm font-medium text-zinc-900 outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:focus:border-zinc-300"
+                    />
+                    <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                      {t.telegram_help}
                     </p>
                   </div>
                 </div>

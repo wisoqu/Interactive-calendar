@@ -20,6 +20,20 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+/** First PNG/JPEG file from a paste or drop, if the clipboard has one. */
+export function imageFileFromTransfer(transfer: DataTransfer | null): File | null {
+  if (!transfer) return null;
+  for (const item of Array.from(transfer.items || [])) {
+    if (item.kind !== "file" || !/^image\/(jpeg|png)$/i.test(item.type)) continue;
+    const file = item.getAsFile();
+    if (file) return file;
+  }
+  for (const file of Array.from(transfer.files || [])) {
+    if (/^image\/(jpeg|png)$/i.test(file.type)) return file;
+  }
+  return null;
+}
+
 export function dataUrlByteSize(dataUrl: string): number {
   const comma = dataUrl.indexOf(",");
   if (comma < 0) return 0;

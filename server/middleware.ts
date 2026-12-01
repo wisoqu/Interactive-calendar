@@ -510,6 +510,8 @@ export function createAuthenticateUser(db: Database.Database): RequestHandler {
       last_seen_at: presence || user.last_seen_at || null,
       bio: user.bio || null,
       birth_date: user.birth_date || null,
+      birthday_visible: Number(user.birthday_visible ?? 1) === 1,
+      telegram_username: user.telegram_username || null,
       onboarding_completed: Boolean(user.onboarding_completed_at),
     };
     next();

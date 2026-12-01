@@ -53,10 +53,10 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
             <div
               key={dateKey}
               id={`schedule-day-${dateKey}`}
-              className={`relative w-[118px] shrink-0 snap-start overflow-hidden rounded-2xl border bg-white shadow-sm dark:bg-zinc-900 ${
+              className={`relative w-[118px] shrink-0 snap-start overflow-hidden rounded-2xl border shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${
                 dateKey === todayKey
-                  ? "border-zinc-900/30 ring-2 ring-zinc-900/10 dark:border-zinc-100/30 dark:ring-white/10"
-                  : "border-zinc-200 dark:border-zinc-700"
+                  ? "border-amber-300/80 bg-gradient-to-b from-amber-50/80 to-white ring-2 ring-amber-300/30 dark:border-amber-500/30 dark:from-amber-950/25 dark:to-zinc-900 dark:ring-amber-500/15"
+                  : "border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900"
               }`}
             >
               <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[10px] font-extrabold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">

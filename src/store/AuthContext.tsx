@@ -28,6 +28,8 @@ function toUser(data: User): User {
     avatar_url: data.avatar_url,
     bio: data.bio,
     birth_date: data.birth_date,
+    birthday_visible: data.birthday_visible,
+    telegram_username: data.telegram_username,
     onboarding_completed: data.onboarding_completed,
   };
 }

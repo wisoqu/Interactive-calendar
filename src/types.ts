@@ -6,6 +6,8 @@ export interface User {
   avatar_url?: string | null;
   bio?: string | null;
   birth_date?: string | null;
+  birthday_visible?: boolean;
+  telegram_username?: string | null;
   onboarding_completed?: boolean;
 }
 
@@ -16,6 +18,15 @@ export interface KeyDate {
   recurring: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface BirthdayOccurrence {
+  user_id: string;
+  display_name: string;
+  username: string;
+  avatar_url?: string | null;
+  date_at: string;
+  month_day: string;
 }
 
 export type ClassMemberRole = "owner" | "admin" | "member";
@@ -65,6 +76,7 @@ export interface ClassMember {
   display_name?: string;
   avatar_url?: string | null;
   bio?: string | null;
+  birthday?: string | null;
   role: ClassMemberRole;
   last_seen_at?: string | null;
   created_at: string;
