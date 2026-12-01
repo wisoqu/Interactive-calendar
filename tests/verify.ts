@@ -255,6 +255,30 @@ async function runAllTests() {
     assert.equal(expandedSlots[0], 6);
     assert.equal(expandedSlots[expandedSlots.length - 1], 23);
 
+    // A long evening event must extend the grid to the hour it ends in, even
+    // though it starts inside the default 08..22 window.
+    const eveningEv = makeEv(
+      "ev_evening",
+      new Date(2026, 9, 14, 20, 0, 0).toISOString(),
+      new Date(2026, 9, 14, 23, 30, 0).toISOString()
+    );
+    const eveningSlots = getWeekHourSlots(weekDays, [eveningEv]);
+    assert.equal(eveningSlots[0], 8);
+    assert.equal(
+      eveningSlots[eveningSlots.length - 1],
+      23,
+      "20:00-23:30 needs the 23:00 slot"
+    );
+
+    // Event ending exactly at 23:00 is fully visible in the 22:00 slot.
+    const untilEleven = makeEv(
+      "ev_until_eleven",
+      new Date(2026, 9, 14, 20, 0, 0).toISOString(),
+      new Date(2026, 9, 14, 23, 0, 0).toISOString()
+    );
+    const untilElevenSlots = getWeekHourSlots(weekDays, [untilEleven]);
+    assert.equal(untilElevenSlots[untilElevenSlots.length - 1], 22);
+
     // Conflict detection ignores self when editing
     const conflictRu = findEventConflict(
       [earlyEv, lateEv],
@@ -1054,6 +1078,7 @@ async function runAllTests() {
     console.log("\n4. Classrooms, Partial PATCH, Closure, Capacity & Full RBAC Matrix");
 
     let classroomId = "";
+    let subgroupId = "";
     let inviteCode = "";
     let adminMembershipId = "";
     let memberMembershipId = "";
@@ -1585,7 +1610,7 @@ async function runAllTests() {
         },
       });
       assert.equal(subgroup.status, 201);
-      const subgroupId = subgroup.data.id;
+      subgroupId = subgroup.data.id;
       assert.deepEqual(subgroup.data.recipient_ids, [memberUserId]);
       assert.equal(subgroup.data.reminder_minutes, 30);
       assert.deepEqual(subgroup.data.reminder_channels.sort(), ["email", "push"]);
@@ -1676,6 +1701,147 @@ async function runAllTests() {
         { jar: outsiderJar, body: { status: "going" } }
       );
       assert.equal(outsiderRsvp.status, 404, "non-recipient cannot RSVP to a hidden event");
+    });
+
+    await runStep("Removing a member purges class-scoped state and stale targeting", async () => {
+      // Give the subgroup two recipients so removing one leaves a valid event.
+      const addOwnerRecipient = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}/events/${subgroupId}`,
+        {
+          jar: adminJar,
+          body: { recipient_ids: [memberUserId, ownerId] },
+        }
+      );
+      assert.equal(addOwnerRecipient.status, 200);
+
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "PUT",
+            `/api/classrooms/${classroomId}/events/${subgroupId}/rsvp`,
+            { jar: memberJar, body: { status: "going" } }
+          )
+        ).status,
+        200
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/chat/read`, {
+            jar: memberJar,
+            body: { last_read_at: new Date().toISOString() },
+          })
+        ).status,
+        200
+      );
+      const muteRes = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}/chat/mutes/${ownerId}`,
+        { jar: memberJar, body: { muted: true } }
+      );
+      assert.equal(muteRes.status, 200);
+      srv.db
+        .prepare(
+          `INSERT INTO event_reminder_deliveries
+             (event_id, user_id, offset_minutes, channel, sent_at)
+           VALUES (?, ?, 30, 'push', ?)`
+        )
+        .run(subgroupId, memberUserId, new Date().toISOString());
+
+      const rosterBeforeRemoval = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classroomId}/members`,
+        { jar: ownerJar }
+      );
+      const memberMembership = (rosterBeforeRemoval.data as any[]).find(
+        (m: any) => m.user_id === memberUserId
+      );
+      assert.ok(memberMembership);
+
+      const removed = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/classrooms/${classroomId}/members/${memberMembership.id}`,
+        { jar: ownerJar }
+      );
+      assert.equal(removed.status, 200);
+
+      const memberScopedCounts = {
+        recipients: (
+          srv.db
+            .prepare("SELECT COUNT(*) AS c FROM event_recipients WHERE event_id = ? AND user_id = ?")
+            .get(subgroupId, memberUserId) as { c: number }
+        ).c,
+        rsvps: (
+          srv.db
+            .prepare("SELECT COUNT(*) AS c FROM event_rsvps WHERE event_id = ? AND user_id = ?")
+            .get(subgroupId, memberUserId) as { c: number }
+        ).c,
+        reminders: (
+          srv.db
+            .prepare(
+              "SELECT COUNT(*) AS c FROM event_reminder_deliveries WHERE event_id = ? AND user_id = ?"
+            )
+            .get(subgroupId, memberUserId) as { c: number }
+        ).c,
+        readState: (
+          srv.db
+            .prepare("SELECT COUNT(*) AS c FROM chat_read_state WHERE classroom_id = ? AND user_id = ?")
+            .get(classroomId, memberUserId) as { c: number }
+        ).c,
+        mutes: (
+          srv.db
+            .prepare("SELECT COUNT(*) AS c FROM class_chat_mutes WHERE classroom_id = ? AND user_id = ?")
+            .get(classroomId, memberUserId) as { c: number }
+        ).c,
+      };
+      assert.deepEqual(memberScopedCounts, {
+        recipients: 0,
+        rsvps: 0,
+        reminders: 0,
+        readState: 0,
+        mutes: 0,
+      });
+
+      const afterRemoval = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classroomId}/events/${subgroupId}`,
+        { jar: adminJar }
+      );
+      assert.equal(afterRemoval.status, 200);
+      assert.deepEqual(afterRemoval.data.recipient_ids, [ownerId]);
+      assert.equal(afterRemoval.data.going_count, 0, "removed member no longer counts in RSVP");
+      assert.equal(afterRemoval.data.not_going_count, 0);
+
+      // The cleaned event remains editable by its remaining audience.
+      const partialEdit = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}/events/${subgroupId}`,
+        { jar: adminJar, body: { description: "Обновлено после выхода участника" } }
+      );
+      assert.equal(partialEdit.status, 200);
+
+      // Restore membership for the remaining suite. RSVP/read/mute state must
+      // not silently come back with the old membership.
+      const rejoin = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+        jar: memberJar,
+        body: { invite_code: inviteCode },
+      });
+      assert.equal(rejoin.status, 200);
+      assert.equal(
+        (
+          srv.db
+            .prepare("SELECT COUNT(*) AS c FROM chat_read_state WHERE classroom_id = ? AND user_id = ?")
+            .get(classroomId, memberUserId) as { c: number }
+        ).c,
+        0
+      );
     });
 
     await runStep("Reminder engine is idempotent across repeated scheduler passes", async () => {
@@ -2293,6 +2459,22 @@ async function runAllTests() {
         assert.equal(badPosition.data.code, "INVALID_BOARD_POSITION");
       }
 
+      // Arrays/objects must not be coerced by Number() into valid coordinates,
+      // and z is a 1-based layer (0 would end up below the board).
+      for (const body of [
+        { title: "Массив вместо координаты", x: [] },
+        { title: "Объект вместо координаты", y: {} },
+        { title: "Нулевой слой", z: 0 },
+        { title: "Слишком высокий слой", z: 100_001 },
+      ]) {
+        const badPosition = await apiRequest(srv.baseUrl, "POST", boardPath, {
+          jar: memberJar,
+          body,
+        });
+        assert.equal(badPosition.status, 400);
+        assert.equal(badPosition.data.code, "INVALID_BOARD_POSITION");
+      }
+
       const tooLong = await apiRequest(srv.baseUrl, "POST", boardPath, {
         jar: memberJar,
         body: { title: "x".repeat(141) },
@@ -2542,35 +2724,140 @@ async function runAllTests() {
       assert.equal(boardAfterRestart.data.length, 3);
     });
 
-    await runStep("Deleting classroom cascades to members & events via SQLite FK", async () => {
+    await runStep("Deleting classroom cascades to every class-scoped row via SQLite FK", async () => {
+      const adminUserId = (
+        srv.db.prepare("SELECT id FROM users WHERE username = 'class_admin'").get() as {
+          id: string;
+        }
+      ).id;
+      const nowIso = new Date().toISOString();
+      const cascadeEventId = "ev_cascade_check";
+      const cascadeMessageId = "msg_cascade_check";
+
+      // Seed one row in every class-scoped child table, including tables that
+      // are easy to forget because they are not touched by the delete route
+      // (reactions, cancellation tombstones, RSVP/reminder ledgers).
+      srv.db.transaction(() => {
+        srv.db
+          .prepare(
+            `INSERT INTO events
+               (id, classroom_id, creator_id, title, starts_at, ends_at, created_at, updated_at,
+                color, event_type, audience, sequence, reminder_minutes, reminder_channels)
+             VALUES (?, ?, ?, 'Каскадная проверка', ?, ?, ?, ?, 'zinc', 'general', 'class', 0, NULL, 'push')`
+          )
+          .run(
+            cascadeEventId,
+            classroomId,
+            ownerId,
+            "2027-01-10T09:00:00.000Z",
+            "2027-01-10T10:00:00.000Z",
+            nowIso,
+            nowIso
+          );
+        srv.db
+          .prepare(
+            "INSERT INTO event_recipients (event_id, user_id, created_at) VALUES (?, ?, ?)"
+          )
+          .run(cascadeEventId, adminUserId, nowIso);
+        srv.db
+          .prepare(
+            "INSERT INTO event_rsvps (event_id, user_id, status, updated_at) VALUES (?, ?, 'going', ?)"
+          )
+          .run(cascadeEventId, adminUserId, nowIso);
+        srv.db
+          .prepare(
+            `INSERT INTO event_reminder_deliveries
+               (event_id, user_id, offset_minutes, channel, sent_at)
+             VALUES (?, ?, 30, 'push', ?)`
+          )
+          .run(cascadeEventId, adminUserId, nowIso);
+        srv.db
+          .prepare(
+            `INSERT INTO event_cancellations
+               (uid, classroom_id, title, starts_at, ends_at, sequence, audience, recipient_ids, canceled_at)
+             VALUES ('event-cascade@test', ?, 'Отменённое', ?, ?, 1, 'class', '', ?)`
+          )
+          .run(
+            classroomId,
+            "2027-01-10T09:00:00.000Z",
+            "2027-01-10T10:00:00.000Z",
+            nowIso
+          );
+        srv.db
+          .prepare(
+            "INSERT INTO messages (id, classroom_id, sender_id, body, created_at) VALUES (?, ?, ?, 'История', ?)"
+          )
+          .run(cascadeMessageId, classroomId, ownerId, nowIso);
+        srv.db
+          .prepare(
+            "INSERT INTO class_message_reactions (message_id, user_id, reaction, created_at) VALUES (?, ?, 'like', ?)"
+          )
+          .run(cascadeMessageId, adminUserId, nowIso);
+        srv.db
+          .prepare(
+            "INSERT INTO chat_read_state (user_id, classroom_id, last_read_at) VALUES (?, ?, ?)"
+          )
+          .run(adminUserId, classroomId, nowIso);
+        srv.db
+          .prepare(
+            "INSERT INTO class_chat_mutes (user_id, classroom_id, sender_id, created_at) VALUES (?, ?, ?, ?)"
+          )
+          .run(adminUserId, classroomId, ownerId, nowIso);
+        srv.db
+          .prepare(
+            `INSERT INTO class_board_items
+               (id, classroom_id, creator_id, kind, title, body, date_at, color, pinned, x, y, z, created_at, updated_at)
+             VALUES ('bi_cascade_check', ?, ?, 'note', 'Каскад', NULL, NULL, 'zinc', 0, 24, 24, 50, ?, ?)`
+          )
+          .run(classroomId, ownerId, nowIso, nowIso);
+      })();
+
+      const ownerFeed = await apiRequest(srv.baseUrl, "POST", "/api/calendar/feed", {
+        jar: ownerJar,
+      });
+      assert.equal(ownerFeed.status, 201);
+      assert.equal((await apiRequest(srv.baseUrl, "GET", ownerFeed.data.path)).status, 200);
+
       const delRes = await apiRequest(srv.baseUrl, "DELETE", `/api/classrooms/${classroomId}`, {
         jar: ownerJar,
       });
       assert.equal(delRes.status, 200);
 
-      const remainingClassrooms = (
-        srv.db.prepare("SELECT COUNT(*) AS c FROM classrooms WHERE id = ?").get(classroomId) as any
-      ).c;
-      const remainingMembers = (
-        srv.db
-          .prepare("SELECT COUNT(*) AS c FROM members WHERE classroom_id = ?")
-          .get(classroomId) as any
-      ).c;
-      const remainingEvents = (
-        srv.db
-          .prepare("SELECT COUNT(*) AS c FROM events WHERE classroom_id = ?")
-          .get(classroomId) as any
-      ).c;
-      const remainingBoardItems = (
-        srv.db
-          .prepare("SELECT COUNT(*) AS c FROM class_board_items WHERE classroom_id = ?")
-          .get(classroomId) as any
-      ).c;
+      // The feed token is user-scoped and survives, but with no classrooms left
+      // there is nothing to publish: subscribers get 404, not cancellations.
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", ownerFeed.data.path)).status,
+        404
+      );
 
-      assert.equal(remainingClassrooms, 0);
-      assert.equal(remainingMembers, 0);
-      assert.equal(remainingEvents, 0);
-      assert.equal(remainingBoardItems, 0);
+      const count = (sql: string, ...params: unknown[]) =>
+        (srv.db.prepare(sql).get(...params) as { c: number }).c;
+      assert.equal(count("SELECT COUNT(*) AS c FROM classrooms WHERE id = ?", classroomId), 0);
+      assert.equal(count("SELECT COUNT(*) AS c FROM members WHERE classroom_id = ?", classroomId), 0);
+      assert.equal(count("SELECT COUNT(*) AS c FROM events WHERE classroom_id = ?", classroomId), 0);
+      assert.equal(count("SELECT COUNT(*) AS c FROM event_recipients WHERE event_id = ?", cascadeEventId), 0);
+      assert.equal(count("SELECT COUNT(*) AS c FROM event_rsvps WHERE event_id = ?", cascadeEventId), 0);
+      assert.equal(
+        count("SELECT COUNT(*) AS c FROM event_reminder_deliveries WHERE event_id = ?", cascadeEventId),
+        0
+      );
+      assert.equal(
+        count("SELECT COUNT(*) AS c FROM event_cancellations WHERE classroom_id = ?", classroomId),
+        0
+      );
+      assert.equal(count("SELECT COUNT(*) AS c FROM messages WHERE classroom_id = ?", classroomId), 0);
+      assert.equal(
+        count("SELECT COUNT(*) AS c FROM class_message_reactions WHERE message_id = ?", cascadeMessageId),
+        0
+      );
+      assert.equal(count("SELECT COUNT(*) AS c FROM chat_read_state WHERE classroom_id = ?", classroomId), 0);
+      assert.equal(count("SELECT COUNT(*) AS c FROM class_chat_mutes WHERE classroom_id = ?", classroomId), 0);
+      assert.equal(
+        count("SELECT COUNT(*) AS c FROM class_board_items WHERE classroom_id = ?", classroomId),
+        0
+      );
+      // User-scoped data must survive: deleting a class is not account deletion.
+      assert.ok(count("SELECT COUNT(*) AS c FROM users WHERE id = ?", ownerId) > 0);
     });
 
     console.log("\n8. Rate Limiting Protection");
@@ -3285,6 +3572,24 @@ async function runAllTests() {
       assert.ok(
         older.data.messages.every((message: any) => message.id !== page.data.next_before)
       );
+
+      // A cursor that points at a message soft-deleted after the client loaded
+      // it must still be usable; the page query itself hides deleted messages.
+      srv.db
+        .prepare("UPDATE messages SET deleted_at = ? WHERE id = ?")
+        .run(new Date().toISOString(), first.data.id);
+      const afterDeletedCursor = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${chatClassId}/chat/messages?after=${encodeURIComponent(first.data.id)}`,
+        { jar: chatMemberJar }
+      );
+      assert.equal(afterDeletedCursor.status, 200);
+      assert.equal(
+        afterDeletedCursor.data.messages.some((message: any) => message.id === first.data.id),
+        false
+      );
+      assert.equal(afterDeletedCursor.data.messages.length, 3);
     });
 
     await runStep("Direct messages require a shared class, paginate and keep history private", async () => {

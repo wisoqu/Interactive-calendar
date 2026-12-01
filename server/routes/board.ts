@@ -175,12 +175,12 @@ export function createBoardRouter({ db, enableRateLimit }: BoardRouterDeps) {
       const placement = defaultBoardPlacement(db, classroomId);
       const x = normalizeBoardCoordinate(body.x, placement.x);
       const y = normalizeBoardCoordinate(body.y, placement.y);
-      const z = normalizeBoardCoordinate(body.z, placement.z, BOARD_MAX_Z);
+      const z = normalizeBoardCoordinate(body.z, placement.z, BOARD_MAX_Z, 1);
       if (x === null || y === null || z === null) {
         invalid(
           res,
           "INVALID_BOARD_POSITION",
-          `Координаты — целые числа от 0 до ${BOARD_MAX_COORD}, слой — до ${BOARD_MAX_Z}.`
+          `Координаты — целые числа от 0 до ${BOARD_MAX_COORD}, слой — от 1 до ${BOARD_MAX_Z}.`
         );
         return;
       }
@@ -300,12 +300,12 @@ export function createBoardRouter({ db, enableRateLimit }: BoardRouterDeps) {
 
       const x = normalizeBoardCoordinate(body.x, item.x);
       const y = normalizeBoardCoordinate(body.y, item.y);
-      const z = normalizeBoardCoordinate(body.z, item.z, BOARD_MAX_Z);
+      const z = normalizeBoardCoordinate(body.z, item.z, BOARD_MAX_Z, 1);
       if (x === null || y === null || z === null) {
         invalid(
           res,
           "INVALID_BOARD_POSITION",
-          `Координаты — целые числа от 0 до ${BOARD_MAX_COORD}, слой — до ${BOARD_MAX_Z}.`
+          `Координаты — целые числа от 0 до ${BOARD_MAX_COORD}, слой — от 1 до ${BOARD_MAX_Z}.`
         );
         return;
       }

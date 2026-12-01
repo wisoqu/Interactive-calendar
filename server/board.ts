@@ -74,12 +74,17 @@ export function normalizeBoardDate(value: unknown): string | null | undefined {
 export function normalizeBoardCoordinate(
   value: unknown,
   fallback: number,
-  max = BOARD_MAX_COORD
+  max = BOARD_MAX_COORD,
+  min = 0
 ): number | null {
   if (value === undefined) return fallback;
-  if (typeof value === "boolean" || value === "" || value === null) return null;
+  // `Number([]) === 0` and `Number(true) === 1`, so a plain Number() coercion
+  // would silently accept arrays and booleans as coordinates. Only numbers and
+  // numeric strings are valid API input.
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  if (typeof value === "string" && value.trim() === "") return null;
   const parsed = typeof value === "number" ? value : Number(value);
-  if (!Number.isInteger(parsed) || parsed < 0 || parsed > max) return null;
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) return null;
   return parsed;
 }
 
@@ -117,12 +122,28 @@ export function defaultBoardPlacement(
     y = 32 + Math.floor(slot / 3) * 196;
     if (!occupied.has(`${x}:${y}`)) break;
   }
-  const maxZ = (
-    db
-      .prepare("SELECT COALESCE(MAX(z), 0) AS max_z FROM class_board_items WHERE classroom_id = ?")
-      .get(classroomId) as { max_z: number }
-  ).max_z;
-  return { x, y, z: Math.min(BOARD_MAX_Z, Number(maxZ) + 1) };
+  const maxZ = Number(
+    (
+      db
+        .prepare("SELECT COALESCE(MAX(z), 0) AS max_z FROM class_board_items WHERE classroom_id = ?")
+        .get(classroomId) as { max_z: number }
+    ).max_z
+  );
+  let z = maxZ + 1;
+  if (z > BOARD_MAX_Z) {
+    // A client may have painted a card at the topmost legal layer. Do not give
+    // every later card the same z; reuse the first free layer instead.
+    const used = new Set(
+      (
+        db
+          .prepare("SELECT z FROM class_board_items WHERE classroom_id = ?")
+          .all(classroomId) as Array<{ z: number }>
+      ).map((row) => Number(row.z))
+    );
+    z = 1;
+    while (used.has(z) && z < BOARD_MAX_Z) z += 1;
+  }
+  return { x, y, z };
 }
 
 export function formatBoardItem(row: BoardItemRow) {

@@ -93,13 +93,37 @@ export function getWeekHourSlots(weekDays: Date[], events: CalendarEvent[]): num
   let maxHour = 22;
 
   for (const day of weekDays) {
+    const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, 0, 0, 0);
+    const nextDayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1, 0, 0, 0, 0);
     for (const ev of events) {
       if (!eventOverlapsDay(ev, day)) continue;
       const evStart = new Date(ev.starts_at);
+      const evEnd = new Date(ev.ends_at);
       if (isSameLocalDay(evStart, day)) {
         const h = evStart.getHours();
         if (h < minHour) minHour = h;
         if (h > maxHour) maxHour = h;
+      }
+      // A 20:00–23:30 event must extend the visible grid even though it starts
+      // inside the default 08..22 window. Use the last hour the segment touches:
+      // an event ending exactly at 23:00 is fully visible in the 22:00 slot,
+      // while one ending at 23:30 needs the 23:00 slot too.
+      const segmentEnd = Math.min(evEnd.getTime(), nextDayStart.getTime());
+      if (segmentEnd > dayStart.getTime()) {
+        // Use wall-clock hours rather than elapsed milliseconds: on a DST
+        // transition day the latter is 23 or 25 hours long.
+        const lastTouchedHour = isSameLocalDay(evEnd, day)
+          ? Math.max(
+              0,
+              evEnd.getHours() -
+                (evEnd.getMinutes() === 0 &&
+                evEnd.getSeconds() === 0 &&
+                evEnd.getMilliseconds() === 0
+                  ? 1
+                  : 0)
+            )
+          : 23;
+        if (lastTouchedHour > maxHour) maxHour = Math.min(23, lastTouchedHour);
       }
     }
   }
