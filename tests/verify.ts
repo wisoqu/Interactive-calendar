@@ -21,7 +21,9 @@ import {
   getEventsForDate,
   getWeekDays,
   getWeekHourSlots,
+  shiftCalendarPeriod,
 } from "../src/utils/calendarDate.ts";
+import { periodDirection, swipeDirection } from "../src/utils/swipe.ts";
 import { getLocalizedApiError } from "../src/utils/errorMessages.ts";
 import {
   clampCropOffset,
@@ -299,6 +301,28 @@ async function runAllTests() {
       "en"
     );
     assert.equal(conflictIgnoringSelf, null);
+  });
+
+  await runStep("Mobile calendar paging uses stable months and decisive swipes", () => {
+    const december = new Date(2026, 11, 15);
+    const previousMonth = shiftCalendarPeriod(december, "month", -1);
+    assert.equal(previousMonth.getFullYear(), 2026);
+    assert.equal(previousMonth.getMonth(), 10);
+    assert.equal(previousMonth.getDate(), 1, "month navigation lands on day one");
+
+    const nextWeek = shiftCalendarPeriod(december, "week", 1);
+    assert.equal(nextWeek.getFullYear(), 2026);
+    assert.equal(nextWeek.getMonth(), 11);
+    assert.equal(nextWeek.getDate(), 22, "week navigation keeps the weekday");
+
+    assert.equal(swipeDirection(-80, 12), 1, "swipe left means next");
+    assert.equal(swipeDirection(80, -10), -1, "swipe right means previous");
+    assert.equal(swipeDirection(-30, 4), 0, "short jitter is ignored");
+    assert.equal(swipeDirection(-60, 55), 0, "vertical scrolling wins over a diagonal pan");
+    assert.equal(periodDirection(-80, 12, false), 1, "LTR swipe left turns to the next period");
+    assert.equal(periodDirection(-80, 12, true), -1, "RTL swipe left turns to the previous period");
+    assert.equal(periodDirection(80, 12, true), 1, "RTL swipe right turns to the next period");
+    assert.equal(periodDirection(-20, 4, true), 0, "RTL also ignores short jitter");
   });
 
   await runStep("Frontend API error localization (RU & EN)", () => {
@@ -691,7 +715,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 498);
+      assert.equal(referenceKeys.length, 499);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];

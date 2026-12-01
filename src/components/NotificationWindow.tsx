@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, ChevronDown, GripVertical, Minus, Trash2, X } from "lucide-react";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
+import { useIsMobile } from "../hooks/useIsMobile.ts";
 
 export interface NotificationPayload {
   title?: string;
@@ -37,10 +38,10 @@ interface WindowGeometry {
 }
 
 function defaultGeometry(): WindowGeometry {
-  const width = 340;
-  const height = 300;
+  const width = Math.max(240, Math.min(340, window.innerWidth - 24));
+  const height = Math.max(160, Math.min(300, window.innerHeight - 24));
   return {
-    x: Math.max(12, window.innerWidth - width - 20),
+    x: Math.max(12, window.innerWidth - width - 12),
     y: Math.max(12, window.innerHeight - height - 20),
     width,
     height,
@@ -60,10 +61,11 @@ function loadGeometry(): WindowGeometry {
       typeof parsed.width === "number" &&
       typeof parsed.height === "number"
     ) {
+      const width = Math.max(240, Math.min(560, parsed.width, window.innerWidth - 24));
       return {
-        x: Math.min(Math.max(0, parsed.x), window.innerWidth - 120),
-        y: Math.min(Math.max(0, parsed.y), window.innerHeight - 60),
-        width: Math.max(260, Math.min(560, parsed.width)),
+        x: Math.min(Math.max(0, parsed.x), Math.max(0, window.innerWidth - width - 12)),
+        y: Math.min(Math.max(0, parsed.y), Math.max(0, window.innerHeight - 60)),
+        width,
         height: Math.max(160, Math.min(620, parsed.height)),
         minimized: Boolean(parsed.minimized),
         hidden: parsed.hidden !== false,
@@ -105,6 +107,7 @@ function playChime(): void {
  */
 export const NotificationWindow: React.FC<NotificationWindowProps> = ({ onOpen }) => {
   const { t } = useThemeLanguage();
+  const isMobile = useIsMobile();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [geometry, setGeometry] = useState<WindowGeometry>(loadGeometry);
   const [dragging, setDragging] = useState(false);
@@ -228,7 +231,7 @@ export const NotificationWindow: React.FC<NotificationWindowProps> = ({ onOpen }
         type="button"
         id="notification-window-restore"
         onClick={() => persist({ ...geometry, hidden: false })}
-        className="fixed bottom-5 end-5 z-[85] flex h-11 w-11 items-center justify-center rounded-full bg-zinc-900 text-white shadow-lg shadow-zinc-900/25 transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
+        className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] end-5 z-[85] flex h-11 w-11 items-center justify-center rounded-full bg-zinc-900 text-white shadow-lg shadow-zinc-900/25 transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
         aria-label={t.notifications_show}
         title={t.notifications_show}
       >
@@ -247,24 +250,44 @@ export const NotificationWindow: React.FC<NotificationWindowProps> = ({ onOpen }
       ref={panelRef}
       id="notification-window"
       className="fixed z-[85] flex flex-col overflow-hidden rounded-2xl border border-zinc-200/80 bg-white/95 shadow-2xl shadow-zinc-950/20 backdrop-blur-xl dark:border-zinc-700/80 dark:bg-zinc-900/95"
-      style={{
-        left: geometry.x,
-        top: geometry.y,
-        width: geometry.width,
-        height: geometry.minimized ? 48 : geometry.height,
-        resize: geometry.minimized ? "none" : "both",
-        minWidth: 260,
-        minHeight: 48,
-      }}
+      style={
+        isMobile
+          ? {
+              left: 12,
+              right: 12,
+              top: "auto",
+              bottom: "calc(0.75rem + env(safe-area-inset-bottom))",
+              width: "auto",
+              height: geometry.minimized
+                ? 48
+                : Math.min(geometry.height, Math.round(window.innerHeight * 0.55)),
+              resize: "none",
+              minWidth: 0,
+              minHeight: 48,
+            }
+          : {
+              left: geometry.x,
+              top: geometry.y,
+              width: geometry.width,
+              height: geometry.minimized ? 48 : geometry.height,
+              resize: geometry.minimized ? "none" : "both",
+              minWidth: 260,
+              minHeight: 48,
+            }
+      }
       onPointerUp={handleResizeEnd}
       role="dialog"
       aria-label={t.notifications_title}
     >
       <div
-        className="flex cursor-move touch-none items-center gap-2 border-b border-zinc-200/70 bg-gradient-to-r from-zinc-900 to-zinc-800 px-2.5 py-2 text-white dark:from-zinc-950 dark:to-zinc-900"
-        onPointerDown={startDrag}
+        className={`flex touch-none items-center gap-2 border-b border-zinc-200/70 bg-gradient-to-r from-zinc-900 to-zinc-800 px-2.5 py-2 text-white dark:from-zinc-950 dark:to-zinc-900 ${
+          isMobile ? "" : "cursor-move"
+        }`}
+        onPointerDown={isMobile ? undefined : startDrag}
       >
-        <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+        {!isMobile && (
+          <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+        )}
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] font-extrabold">
           <Bell className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{t.notifications_title}</span>
@@ -277,7 +300,7 @@ export const NotificationWindow: React.FC<NotificationWindowProps> = ({ onOpen }
         <button
           type="button"
           onClick={clearAll}
-          className="rounded-full p-1 text-zinc-300 transition hover:bg-white/10 hover:text-white"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white"
           aria-label={t.notifications_clear}
           title={t.notifications_clear}
         >
@@ -286,7 +309,7 @@ export const NotificationWindow: React.FC<NotificationWindowProps> = ({ onOpen }
         <button
           type="button"
           onClick={toggleMinimized}
-          className="rounded-full p-1 text-zinc-300 transition hover:bg-white/10 hover:text-white"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white"
           aria-label={geometry.minimized ? t.notifications_expand : t.notifications_minimize}
           title={geometry.minimized ? t.notifications_expand : t.notifications_minimize}
         >
@@ -295,7 +318,7 @@ export const NotificationWindow: React.FC<NotificationWindowProps> = ({ onOpen }
         <button
           type="button"
           onClick={hide}
-          className="rounded-full p-1 text-zinc-300 transition hover:bg-white/10 hover:text-white"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-300 transition hover:bg-white/10 hover:text-white"
           aria-label={t.notifications_hide}
           title={t.notifications_hide}
         >

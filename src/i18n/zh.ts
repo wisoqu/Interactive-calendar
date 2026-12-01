@@ -355,6 +355,7 @@ export const zh: Translations = {
   agenda: '日程',
   agenda_empty: '本周没有事件',
   agenda_day_empty: '没有事件',
+  swipe_hint: '左右滑动切换日期范围',
   event_type: '事件类型',
   type_general: '普通',
   type_test: '测验',

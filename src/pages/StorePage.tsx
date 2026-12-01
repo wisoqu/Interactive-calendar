@@ -67,7 +67,7 @@ const CardMenu: React.FC<CardMenuProps> = ({
   onDelete,
 }) => {
   const menuItemClass =
-    "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-700";
+    "flex min-h-10 w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-700";
   return (
     <div className="relative shrink-0" data-board-menu-root={item.id}>
       <button
@@ -79,7 +79,7 @@ const CardMenu: React.FC<CardMenuProps> = ({
         }}
         aria-label={t.board_card_menu}
         aria-expanded={open}
-        className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+        className="flex h-10 w-10 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
       >
         <MoreHorizontal className="h-4 w-4" />
       </button>
@@ -573,7 +573,7 @@ export const StorePage: React.FC = () => {
                 type="button"
                 onClick={() => setView("list")}
                 aria-pressed={view === "list"}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
                   view === "list"
                     ? "bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900"
                     : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
@@ -587,7 +587,7 @@ export const StorePage: React.FC = () => {
                 type="button"
                 onClick={() => setView("board")}
                 aria-pressed={view === "board"}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
                   view === "board"
                     ? "bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900"
                     : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
@@ -601,7 +601,7 @@ export const StorePage: React.FC = () => {
               id="store-add-btn"
               type="button"
               onClick={() => setEditor({ item: null })}
-              className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
             >
               <Plus className="h-4 w-4" />
               {t.board_add}
@@ -628,7 +628,7 @@ export const StorePage: React.FC = () => {
               type="button"
               onClick={() => setFilter(entry.value)}
               aria-pressed={active}
-              className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+              className={`min-h-10 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
                 active
                   ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
                   : "bg-white text-zinc-500 ring-1 ring-zinc-200 hover:text-zinc-900 dark:bg-zinc-900 dark:text-zinc-400 dark:ring-zinc-700 dark:hover:text-zinc-100"

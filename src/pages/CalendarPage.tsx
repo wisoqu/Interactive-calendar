@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import type {
@@ -19,11 +19,13 @@ import {
   getMonthGridCells,
   getMonthName,
   getWeekDays,
+  shiftCalendarPeriod,
 } from "../utils/calendarDate.ts";
+import { periodDirection } from "../utils/swipe.ts";
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
 import { EventViewModal } from "../components/calendar/EventViewModal.tsx";
 import { EventEditorModal } from "../components/calendar/EventEditorModal.tsx";
-import { localeFor } from "../i18n/languages.ts";
+import { isRtlLanguage, localeFor } from "../i18n/languages.ts";
 import { MonthGridView } from "../components/calendar/MonthGridView.tsx";
 import { WeekGridView } from "../components/calendar/WeekGridView.tsx";
 import { WeekAgendaView } from "../components/calendar/WeekAgendaView.tsx";
@@ -281,6 +283,7 @@ export const CalendarPage: React.FC = () => {
 
   const weekDays = getWeekDays(currentDate);
   const locale = localeFor(lang);
+  const isRtl = isRtlLanguage(lang);
 
   const birthdayRange = useMemo(() => {
     const cells = getMonthGridCells(currentDate);
@@ -381,6 +384,69 @@ export const CalendarPage: React.FC = () => {
     [events, typeFilter]
   );
 
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressSwipeClickRef = useRef(false);
+  const suppressSwipeTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (suppressSwipeTimerRef.current !== null) {
+        window.clearTimeout(suppressSwipeTimerRef.current);
+      }
+    },
+    []
+  );
+
+  const shiftPeriod = useCallback(
+    (direction: -1 | 1) => {
+      if (viewMode === "list") return;
+      setCurrentDate((previous) =>
+        shiftCalendarPeriod(previous, viewMode === "grid" ? "month" : "week", direction)
+      );
+    },
+    [viewMode]
+  );
+
+  const handleCalendarTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (event.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-swipe-ignore], input, textarea, select")) {
+      swipeStartRef.current = null;
+      return;
+    }
+    swipeStartRef.current = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+  };
+
+  const handleCalendarTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || viewMode === "list") return;
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-swipe-ignore], input, textarea, select")) return;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const direction = periodDirection(
+      touch.clientX - start.x,
+      touch.clientY - start.y,
+      isRtl
+    );
+    if (direction === 0) return;
+    shiftPeriod(direction);
+    // A pan across a day cell can still produce a synthetic click in some
+    // browsers. Swallow exactly the click that follows this swipe.
+    suppressSwipeClickRef.current = true;
+    if (suppressSwipeTimerRef.current !== null) {
+      window.clearTimeout(suppressSwipeTimerRef.current);
+    }
+    suppressSwipeTimerRef.current = window.setTimeout(() => {
+      suppressSwipeClickRef.current = false;
+      suppressSwipeTimerRef.current = null;
+    }, 450);
+  };
+
   if (!currentClassroom) {
     return (
       <div className="rounded-[28px] border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
@@ -394,7 +460,7 @@ export const CalendarPage: React.FC = () => {
   }
 
   const viewButtonClass = (mode: ViewMode) =>
-    `flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+    `calendar-view-tab flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-bold transition-colors sm:min-h-0 sm:rounded-full sm:px-3 sm:text-xs ${
       viewMode === mode
         ? "bg-zinc-900 text-white shadow-sm shadow-zinc-900/25 dark:bg-zinc-100 dark:text-zinc-900 dark:shadow-black/20"
         : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -402,7 +468,7 @@ export const CalendarPage: React.FC = () => {
 
   return (
     <div id="calendar-view-container" className="space-y-6 py-2">
-      <div className="relative overflow-hidden rounded-[28px] border border-zinc-200/80 bg-gradient-to-br from-white via-white to-amber-50/70 p-5 shadow-sm dark:border-zinc-700/80 dark:from-zinc-900 dark:via-zinc-900 dark:to-amber-950/20 sm:p-6">
+      <div className="relative overflow-hidden rounded-[24px] border border-zinc-200/80 bg-gradient-to-br from-white via-white to-amber-50/70 p-4 shadow-sm dark:border-zinc-700/80 dark:from-zinc-900 dark:via-zinc-900 dark:to-amber-950/20 sm:rounded-[28px] sm:p-6">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -right-16 -top-24 h-56 w-56 rounded-full bg-amber-300/25 blur-3xl dark:bg-amber-500/10"
@@ -416,22 +482,22 @@ export const CalendarPage: React.FC = () => {
             <h1 className="text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-3xl">
               {t.classroom_events}
             </h1>
-            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+            <p className="mt-1 line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">
               {t.sorted_schedules}{" "}
-              <span className="font-bold text-zinc-900 dark:text-zinc-100">
+              <span dir="auto" className="font-bold text-zinc-900 dark:text-zinc-100">
                 {currentClassroom.name}
               </span>
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:flex sm:w-auto sm:flex-row sm:items-center">
           {canManage && (
             <button
               id="open-schedule-photo-btn"
               type="button"
               onClick={() => openScheduleDialog(new Date())}
-              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white px-4 py-2.5 text-xs font-bold text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+              className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white px-4 py-2.5 text-xs font-bold text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:w-auto"
             >
               <ImagePlus className="h-4 w-4" />
               <span>{t.schedule_add}</span>
@@ -442,7 +508,7 @@ export const CalendarPage: React.FC = () => {
               id="open-create-event-btn"
               type="button"
               onClick={handleOpenCreateForm}
-              className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 focus:outline-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+              className="inline-flex min-h-11 w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 focus:outline-none dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:w-auto"
             >
               <Plus className="h-4 w-4" />
               <span>{t.add_event}</span>
@@ -461,98 +527,112 @@ export const CalendarPage: React.FC = () => {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex max-w-full overflow-x-auto rounded-full border border-zinc-200 bg-white p-1 shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
-          <button type="button" onClick={() => setViewMode("grid")} className={viewButtonClass("grid")}>
-            <CalendarDays className="h-3.5 w-3.5" />
-            <span>{t.month}</span>
-          </button>
-          <button type="button" onClick={() => setViewMode("week")} className={viewButtonClass("week")}>
-            <Layers className="h-3.5 w-3.5" />
-            <span>{t.week}</span>
-          </button>
-          <button type="button" onClick={() => setViewMode("agenda")} className={viewButtonClass("agenda")}>
-            <CalendarRange className="h-3.5 w-3.5" />
-            <span>{t.agenda}</span>
-          </button>
-          <button type="button" onClick={() => setViewMode("list")} className={viewButtonClass("list")}>
-            <List className="h-3.5 w-3.5" />
-            <span>{t.list}</span>
-          </button>
-        </div>
-
-        {viewMode !== "list" && (
-          <div className="flex items-center gap-2 rounded-full border border-zinc-200 bg-white p-1.5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="space-y-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <div className="grid w-full grid-cols-4 gap-1 rounded-2xl border border-zinc-200 bg-white p-1 shadow-sm dark:border-zinc-700 dark:bg-zinc-900 sm:inline-flex sm:w-auto sm:max-w-full sm:overflow-x-auto sm:rounded-full">
             <button
               type="button"
-              onClick={() => {
-                if (viewMode === "grid") {
-                  setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1));
-                } else {
-                  setCurrentDate(
-                    new Date(
-                      currentDate.getFullYear(),
-                      currentDate.getMonth(),
-                      currentDate.getDate() - 7
-                    )
-                  );
-                }
-              }}
-              className="cursor-pointer rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
-              title={t.previous}
+              onClick={() => setViewMode("grid")}
+              aria-pressed={viewMode === "grid"}
+              className={viewButtonClass("grid")}
             >
-              <ChevronLeft className="h-4 w-4" />
+              <CalendarDays className="hidden h-3.5 w-3.5 sm:block" />
+              <span>{t.month}</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (viewMode === "grid") {
-                  setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1));
-                } else {
-                  setCurrentDate(
-                    new Date(
-                      currentDate.getFullYear(),
-                      currentDate.getMonth(),
-                      currentDate.getDate() + 7
-                    )
-                  );
-                }
-              }}
-              className="cursor-pointer rounded-full border border-zinc-300 bg-zinc-50 p-1.5 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
-              title={t.next}
+              onClick={() => setViewMode("week")}
+              aria-pressed={viewMode === "week"}
+              className={viewButtonClass("week")}
             >
-              <ChevronRight className="h-4 w-4" />
+              <Layers className="hidden h-3.5 w-3.5 sm:block" />
+              <span>{t.week}</span>
             </button>
             <button
               type="button"
-              onClick={() => setCurrentDate(new Date())}
-              className="cursor-pointer whitespace-nowrap rounded-full border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+              onClick={() => setViewMode("agenda")}
+              aria-pressed={viewMode === "agenda"}
+              className={viewButtonClass("agenda")}
             >
-              {t.today}
+              <CalendarRange className="hidden h-3.5 w-3.5 sm:block" />
+              <span>{t.agenda}</span>
             </button>
-
-            <span className="px-1 text-sm font-extrabold tracking-tight text-zinc-900 tabular-nums dark:text-zinc-100">
-              {viewMode === "grid"
-                ? getMonthName(currentDate, lang)
-                : `${weekDays[0].toLocaleDateString(locale, {
-                    month: "short",
-                    day: "numeric",
-                  })} – ${weekDays[6].toLocaleDateString(locale, {
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                  })}`}
-            </span>
+            <button
+              type="button"
+              onClick={() => setViewMode("list")}
+              aria-pressed={viewMode === "list"}
+              className={viewButtonClass("list")}
+            >
+              <List className="hidden h-3.5 w-3.5 sm:block" />
+              <span>{t.list}</span>
+            </button>
           </div>
+
+          {viewMode !== "list" && (
+            <div className="flex w-full items-center gap-1 rounded-2xl border border-zinc-200 bg-white p-1 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:w-auto sm:gap-2 sm:rounded-full sm:p-1.5">
+              <button
+                id="calendar-prev-btn"
+                type="button"
+                onClick={() => shiftPeriod(-1)}
+                aria-label={t.previous}
+                title={t.previous}
+                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-zinc-300 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:rounded-full"
+              >
+                {isRtl ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
+              </button>
+              <span
+                aria-live="polite"
+                className="min-w-0 flex-1 truncate px-1 text-center text-xs font-extrabold tracking-tight text-zinc-900 tabular-nums dark:text-zinc-100 sm:flex-none sm:px-1 sm:text-sm"
+              >
+                {viewMode === "grid"
+                  ? getMonthName(currentDate, lang)
+                  : `${weekDays[0].toLocaleDateString(locale, {
+                      month: "short",
+                      day: "numeric",
+                    })} – ${weekDays[6].toLocaleDateString(locale, {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}`}
+              </span>
+              <button
+                id="calendar-next-btn"
+                type="button"
+                onClick={() => shiftPeriod(1)}
+                aria-label={t.next}
+                title={t.next}
+                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-zinc-300 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:rounded-full"
+              >
+                {isRtl ? <ChevronLeft className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentDate(new Date())}
+                className="inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border border-zinc-300 bg-zinc-50 px-3 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:rounded-full sm:px-3 sm:py-1.5"
+              >
+                {t.today}
+              </button>
+            </div>
+          )}
+        </div>
+        {viewMode !== "list" && (
+          <p className="text-center text-[10px] font-semibold text-zinc-400 dark:text-zinc-500 sm:hidden">
+            {t.swipe_hint}
+          </p>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t.filter_type}>
+      <div
+        className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5"
+        role="group"
+        aria-label={t.filter_type}
+        data-swipe-ignore
+      >
         <button
           type="button"
           onClick={() => setTypeFilter("all")}
           aria-pressed={typeFilter === "all"}
-          className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
+          className={`min-h-10 shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
             typeFilter === "all"
               ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
               : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
@@ -566,7 +646,7 @@ export const CalendarPage: React.FC = () => {
             type="button"
             onClick={() => setTypeFilter(option.value)}
             aria-pressed={typeFilter === option.value}
-            className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
+            className={`min-h-10 shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
               typeFilter === option.value
                 ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                 : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
@@ -607,6 +687,22 @@ export const CalendarPage: React.FC = () => {
 
       <BirthdayStrip birthdays={birthdays} lang={lang} t={t} />
 
+      <div
+        id="calendar-period-view"
+        key={`${viewMode}-${formatLocalDatePart(currentDate)}`}
+        className="calendar-period-view"
+        onTouchStart={handleCalendarTouchStart}
+        onTouchEnd={handleCalendarTouchEnd}
+        onTouchCancel={() => {
+          swipeStartRef.current = null;
+        }}
+        onClickCapture={(event) => {
+          if (!suppressSwipeClickRef.current) return;
+          suppressSwipeClickRef.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
       {viewMode === "grid" && (
         <MonthGridView
           currentDate={currentDate}
@@ -657,6 +753,8 @@ export const CalendarPage: React.FC = () => {
           onDelete={handleDelete}
         />
       )}
+
+      </div>
 
       <CalendarFeedCard collapsible />
 

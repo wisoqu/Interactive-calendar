@@ -344,7 +344,7 @@ export const SettingsPage: React.FC = () => {
             type="button"
             onClick={handleReset}
             disabled={!dirty || loading}
-            className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 px-3 py-1.5 text-[11px] font-bold text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 px-3 py-1.5 text-[11px] font-bold text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
             <Undo2 className="h-3.5 w-3.5" />
             {t.settings_reset}
@@ -477,7 +477,7 @@ export const SettingsPage: React.FC = () => {
                   <input
                     type="range"
                     min="0"
-                    max="100"
+                    max="1000"
                     value={parsedMaxMembers}
                     onChange={(e) => setMaxMembersInput(e.target.value)}
                     aria-label={t.max_members_label}
@@ -565,7 +565,7 @@ export const SettingsPage: React.FC = () => {
               id="save-settings-btn"
               type="submit"
               disabled={loading || !name.trim() || !dirty}
-              className="inline-flex items-center justify-center gap-2 rounded-full bg-zinc-900 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer focus:outline-none"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-zinc-900 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-colors hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer focus:outline-none"
             >
               <Save className="h-4 w-4" />
               <span>{t.save_configs}</span>
@@ -636,7 +636,7 @@ export const SettingsPage: React.FC = () => {
             <button
               type="button"
               onClick={handleCopyCode}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 cursor-pointer"
+              className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-800 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 cursor-pointer"
             >
               {copied ? (
                 <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -663,7 +663,7 @@ export const SettingsPage: React.FC = () => {
               type="button"
               onClick={handleDelete}
               disabled={loading}
-              className="w-full rounded-full bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-red-600/20 transition-colors hover:bg-red-700 disabled:opacity-40 cursor-pointer focus:outline-none"
+              className="min-h-11 w-full rounded-full bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-red-600/20 transition-colors hover:bg-red-700 disabled:opacity-40 cursor-pointer focus:outline-none"
             >
               {t.terminate_btn}
             </button>

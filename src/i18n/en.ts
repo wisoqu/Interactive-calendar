@@ -355,6 +355,7 @@ export const en: Translations = {
   agenda: 'Agenda',
   agenda_empty: 'No events in this week',
   agenda_day_empty: 'No events',
+  swipe_hint: 'Swipe left or right to change the period',
   event_type: 'Event type',
   type_general: 'General',
   type_test: 'Test',

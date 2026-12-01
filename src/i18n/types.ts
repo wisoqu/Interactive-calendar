@@ -367,6 +367,7 @@ export interface Translations {
   agenda: string;
   agenda_empty: string;
   agenda_day_empty: string;
+  swipe_hint: string;
   event_type: string;
   type_general: string;
   type_test: string;

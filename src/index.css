@@ -11,6 +11,53 @@ html, body {
   @apply bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 antialiased transition-colors duration-150;
 }
 
+html {
+  height: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body,
+#root {
+  min-height: 100dvh;
+}
+
+#workspace-app {
+  min-height: 100dvh;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overscroll-behavior-x: contain;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes calendar-period-in {
+  from { opacity: 0.4; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.calendar-period-view {
+  animation: calendar-period-in 160ms ease-out;
+  touch-action: pan-y;
+}
+
+@keyframes day-sheet-in {
+  from { transform: translateY(14px); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.day-sheet {
+  animation: day-sheet-in 180ms ease-out;
+}
+
+.chat-mobile-height {
+  height: var(--visual-viewport-height, 100dvh);
+}
+
 /* Side drawer and modal entry animations (kept subtle and disabled for reduced motion). */
 @keyframes chat-drawer-in {
   from { transform: translateX(100%); }
@@ -37,7 +84,9 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   #chat-drawer > aside,
   #chat-drawer > button:first-child,
-  #account-modal > div {
+  #account-modal > div,
+  .calendar-period-view,
+  .day-sheet {
     animation: none;
   }
 }
@@ -45,10 +94,29 @@ html, body {
 /* iOS Safari zooms the whole page when a focused field is smaller than 16px.
    Keep form controls at 16px on phones; the Tailwind text sizes stay for
    larger screens and for non-editable labels. */
-@media (max-width: 640px) {
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   textarea,
   select {
     font-size: 16px !important;
+  }
+}
+
+/*
+ * A phone in landscape is wider than the `sm` breakpoint, so Tailwind's
+ * desktop sizing would otherwise shrink every header control below the
+ * comfortable touch size. Coarse pointers always get 44px targets.
+ */
+@media (hover: none) and (pointer: coarse) {
+  #app-header-nav button {
+    min-height: 2.75rem;
+  }
+
+  #app-header-nav button[aria-label] {
+    min-width: 2.75rem;
+  }
+
+  .calendar-view-tab {
+    min-height: 2.75rem;
   }
 }

@@ -75,6 +75,33 @@ const ClassroomDashboard: React.FC = () => {
   }, []);
   const closeAccount = useCallback(() => setAccountOpen(false), []);
 
+  // iOS keeps fixed elements at the layout viewport when the keyboard opens.
+  // Publish the visual viewport height so full-height panels can shrink with it.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const apply = () => {
+      document.documentElement.style.setProperty(
+        "--visual-viewport-height",
+        `${Math.round(viewport.height)}px`
+      );
+    };
+    apply();
+    viewport.addEventListener("resize", apply);
+    viewport.addEventListener("scroll", apply);
+    return () => {
+      viewport.removeEventListener("resize", apply);
+      viewport.removeEventListener("scroll", apply);
+      document.documentElement.style.removeProperty("--visual-viewport-height");
+    };
+  }, []);
+
+  // Keep the active section visible when the tab strip overflows on a phone.
+  useEffect(() => {
+    const tab = document.getElementById(`tab-${activeTab}`);
+    tab?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [activeTab, currentClassroom?.id]);
+
   // Presence heartbeat: keeps "online / last seen" fresh even when the user is
   // reading the timetable and never opens the chat.
   useEffect(() => {
@@ -201,6 +228,7 @@ const ClassroomDashboard: React.FC = () => {
       {/* Top Navigation Header */}
       <header
         id="app-header-nav"
+        style={{ paddingTop: "env(safe-area-inset-top)" }}
         className="sticky top-0 z-40 border-b border-zinc-200/70 bg-white/80 backdrop-blur-xl transition-colors duration-150 dark:border-zinc-800/80 dark:bg-zinc-900/80"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -211,7 +239,7 @@ const ClassroomDashboard: React.FC = () => {
               onClick={() => setActiveTab("home")}
               className="flex items-center gap-3 cursor-pointer text-left focus:outline-none whitespace-nowrap shrink-0"
             >
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-md shadow-zinc-900/20 dark:bg-zinc-100 dark:text-zinc-900">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-md shadow-zinc-900/20 dark:bg-zinc-100 dark:text-zinc-900 sm:h-9 sm:w-9">
                 <Calendar className="h-4 w-4" />
               </div>
               <span className="font-extrabold text-sm tracking-tight text-zinc-900 dark:text-zinc-50 hidden sm:inline">
@@ -226,10 +254,14 @@ const ClassroomDashboard: React.FC = () => {
                   id="classroom-switcher-btn"
                   type="button"
                   onClick={() => setClassDropdownOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-zinc-50/80 px-3 py-1.5 text-xs font-bold text-zinc-900 shadow-sm transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer whitespace-nowrap"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-full border border-zinc-200 bg-zinc-50/80 px-3 py-1.5 text-xs font-bold text-zinc-900 shadow-sm transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer whitespace-nowrap"
                 >
                   <span className="hidden text-zinc-500 dark:text-zinc-400 sm:inline">{t.group}:</span>
-                  <span className="min-w-0 max-w-[105px] truncate font-extrabold sm:max-w-[200px]">
+                  <span
+                    dir="auto"
+                    title={currentClassroom?.name}
+                    className="min-w-0 max-w-[105px] truncate font-extrabold sm:max-w-[200px]"
+                  >
                     {currentClassroom ? currentClassroom.name : t.choose_group}
                   </span>
                   <ChevronDown className="h-3.5 w-3.5 text-zinc-600 dark:text-zinc-400 shrink-0" />
@@ -243,7 +275,7 @@ const ClassroomDashboard: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleSelectClassroom(null)}
-                      className="block w-full text-left px-4 py-2.5 text-xs font-bold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                      className="flex min-h-11 w-full items-center px-4 py-2.5 text-left text-xs font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
                     >
                       {t.overview}
                     </button>
@@ -255,13 +287,13 @@ const ClassroomDashboard: React.FC = () => {
                           key={cr.id}
                           type="button"
                           onClick={() => handleSelectClassroom(cr)}
-                          className={`w-full text-left px-4 py-2.5 text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          className={`flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs cursor-pointer transition-colors ${
                             isSelected
                               ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-bold"
                               : "text-zinc-700 dark:text-zinc-300 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
                           }`}
                         >
-                          <span className="truncate">{cr.name}</span>
+                          <span dir="auto" className="min-w-0 flex-1 whitespace-normal break-words">{cr.name}</span>
                           <span
                             className={`text-[11px] shrink-0 ${
                               isSelected
@@ -280,12 +312,12 @@ const ClassroomDashboard: React.FC = () => {
             )}
 
             {/* Right Controls: Theme, Language, User, Logout */}
-            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
               <button
                 id="theme-toggle-btn"
                 type="button"
                 onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:w-9"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:w-9"
                 title={t.toggle_theme}
                 aria-label={t.toggle_theme}
               >
@@ -294,7 +326,7 @@ const ClassroomDashboard: React.FC = () => {
 
               <LanguagePickerButton
                 id="lang-toggle-btn"
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9"
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:px-2.5"
               />
 
               {currentClassroom && (
@@ -302,7 +334,7 @@ const ClassroomDashboard: React.FC = () => {
                   id="chat-toggle-header"
                   type="button"
                   onClick={() => setChatOpen(true)}
-                  className="relative inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:w-9"
+                  className="relative inline-flex h-11 w-11 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:w-9"
                   title={t.chat_open}
                   aria-label={t.chat_open}
                 >
@@ -320,8 +352,9 @@ const ClassroomDashboard: React.FC = () => {
                   id="account-btn"
                   type="button"
                   onClick={() => setAccountOpen(true)}
-                  className="flex h-8 items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-100 px-1.5 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:h-9 sm:px-2"
+                  className="flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-100 px-1.5 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:h-9 sm:min-w-0 sm:px-2"
                   title={t.account_title}
+                  aria-label={t.account_title}
                 >
                   <Avatar username={displayNameOf(user)} url={user.avatar_url} size="xs" />
                   <span className="hidden max-w-[120px] truncate md:inline">{displayNameOf(user)}</span>
@@ -332,8 +365,9 @@ const ClassroomDashboard: React.FC = () => {
                 id="logout-btn"
                 type="button"
                 onClick={logout}
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-zinc-900 px-3 text-xs font-bold text-white shadow-sm transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:h-9 sm:px-3.5"
+                className="inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-full bg-zinc-900 px-0 text-xs font-bold text-white shadow-sm transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:h-9 sm:w-auto sm:px-3.5"
                 title={t.logout}
+                aria-label={t.logout}
               >
                 <LogOut className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{t.logout}</span>
@@ -347,12 +381,12 @@ const ClassroomDashboard: React.FC = () => {
       {currentClassroom && (
         <div className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 transition-colors duration-150">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <nav className="flex space-x-6 overflow-x-auto -mb-px" aria-label="Tabs" id="classroom-tabs-nav">
+            <nav className="no-scrollbar -mb-px flex snap-x space-x-6 overflow-x-auto" aria-label="Tabs" id="classroom-tabs-nav">
               <button
                 id="tab-home"
                 type="button"
                 onClick={() => setActiveTab("home")}
-                className={`flex items-center gap-2 py-3.5 px-1 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex min-h-11 snap-start items-center gap-2 px-1 py-3.5 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   activeTab === "home"
                     ? "border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100"
                     : "border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
@@ -366,7 +400,7 @@ const ClassroomDashboard: React.FC = () => {
                 id="tab-calendar"
                 type="button"
                 onClick={() => setActiveTab("calendar")}
-                className={`flex items-center gap-2 py-3.5 px-1 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex min-h-11 snap-start items-center gap-2 px-1 py-3.5 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   activeTab === "calendar"
                     ? "border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100"
                     : "border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
@@ -380,7 +414,7 @@ const ClassroomDashboard: React.FC = () => {
                 id="tab-store"
                 type="button"
                 onClick={() => setActiveTab("store")}
-                className={`flex items-center gap-2 py-3.5 px-1 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex min-h-11 snap-start items-center gap-2 px-1 py-3.5 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   activeTab === "store"
                     ? "border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100"
                     : "border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
@@ -394,7 +428,7 @@ const ClassroomDashboard: React.FC = () => {
                 id="tab-members"
                 type="button"
                 onClick={() => setActiveTab("members")}
-                className={`flex items-center gap-2 py-3.5 px-1 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex min-h-11 snap-start items-center gap-2 px-1 py-3.5 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   activeTab === "members"
                     ? "border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100"
                     : "border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
@@ -409,7 +443,7 @@ const ClassroomDashboard: React.FC = () => {
                   id="tab-settings"
                   type="button"
                   onClick={() => setActiveTab("settings")}
-                  className={`flex items-center gap-2 py-3.5 px-1 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`flex min-h-11 snap-start items-center gap-2 px-1 py-3.5 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     activeTab === "settings"
                       ? "border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100"
                       : "border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
@@ -425,7 +459,7 @@ const ClassroomDashboard: React.FC = () => {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-4 sm:px-6 sm:py-8 lg:px-8">
         {!currentClassroom || activeTab === "home" ? (
           <HomePage onOpenCalendar={() => setActiveTab("calendar")} />
         ) : activeTab === "calendar" ? (
@@ -440,7 +474,7 @@ const ClassroomDashboard: React.FC = () => {
       </main>
 
       {/* Quiet Footer */}
-      <footer className="bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 py-4 text-center mt-auto text-xs text-zinc-500 dark:text-zinc-400 transition-colors duration-150">
+      <footer className="mt-auto border-t border-zinc-200 bg-white pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center text-xs text-zinc-500 transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
         <div>{t.footer_text}</div>
       </footer>
 

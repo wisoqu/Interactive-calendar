@@ -82,7 +82,7 @@ export const OnboardingModal: React.FC = () => {
     >
       <div className="flex min-h-[100dvh] items-stretch justify-center">
         <div className="flex min-h-[100dvh] w-full max-w-3xl flex-col bg-white shadow-2xl dark:bg-zinc-900">
-          <header className="flex items-start justify-between gap-4 border-b border-zinc-200/80 px-5 py-5 dark:border-zinc-800 sm:px-8">
+          <header className="flex items-start justify-between gap-4 border-b border-zinc-200/80 px-5 pb-5 pt-[calc(1.25rem+env(safe-area-inset-top))] dark:border-zinc-800 sm:px-8 sm:pt-5">
             <div className="min-w-0">
               <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-400">
                 {t.app_title}
@@ -217,7 +217,7 @@ export const OnboardingModal: React.FC = () => {
             )}
           </div>
 
-          <footer className="flex flex-col-reverse gap-2 border-t border-zinc-200/80 px-5 py-4 dark:border-zinc-800 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <footer className="flex flex-col-reverse gap-2 border-t border-zinc-200/80 px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-4 dark:border-zinc-800 sm:flex-row sm:items-center sm:justify-between sm:px-8 sm:py-4">
             <button
               type="button"
               onClick={() => setStep((value) => Math.max(0, value - 1))}

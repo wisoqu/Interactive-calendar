@@ -1116,13 +1116,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         className={`absolute flex flex-col overflow-hidden bg-white/90 shadow-[0_0_80px_-20px_rgba(24,24,27,0.6)] backdrop-blur-2xl dark:bg-zinc-900/90 ${
           isDesktop
             ? "rounded-[30px] border border-white/60 dark:border-zinc-700/70"
-            : "right-0 top-0 h-full w-full"
+            : "chat-mobile-height right-0 top-0 w-full"
         }`}
         aria-label={t.chat_title}
       >
         <header
           onPointerDown={startWindowDrag}
-          className={`bg-gradient-to-br from-zinc-900 via-zinc-900 to-zinc-800 px-4 pb-4 pt-4 text-white dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900 ${
+          className={`bg-gradient-to-br from-zinc-900 via-zinc-900 to-zinc-800 px-4 pb-3 pt-[calc(1rem+env(safe-area-inset-top))] text-white dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900 sm:pb-4 sm:pt-4 ${
             isDesktop ? "cursor-move touch-none select-none" : ""
           }`}
         >
@@ -1146,7 +1146,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               id="chat-close-btn"
               type="button"
               onClick={onClose}
-              className="shrink-0 rounded-full p-1.5 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
               aria-label={t.close}
             >
               <X className="h-5 w-5" />
@@ -1577,6 +1577,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                                 )}
                                 {message.body && (
                                   <div
+                                    dir="auto"
                                     className={`whitespace-pre-wrap px-2 py-1.5 text-[12px] leading-relaxed ${
                                       message.image_url ? "" : "px-0 py-0"
                                     }`}
@@ -1749,6 +1750,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                               </span>
                             )}
                             <div
+                              dir="auto"
                               className={`whitespace-pre-wrap break-words px-3.5 py-2 text-[12px] leading-relaxed shadow-sm ${
                                 mine
                                   ? "rounded-2xl rounded-br-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
@@ -1804,7 +1806,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               if (target.closest("textarea, input, button, a")) return;
               if (!classSending && chatEnabled) classPhotoInputRef.current?.click();
             }}
-            className="border-t border-zinc-200/70 bg-white/60 p-3 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/60"
+            className="border-t border-zinc-200/70 bg-white/60 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/60 sm:pb-3"
           >
             {classPhoto && (
               <div className="mb-2 flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white/80 p-2 dark:border-zinc-700 dark:bg-zinc-800/70">
@@ -1906,7 +1908,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         {tab === "direct" && activePeer && !peerBlocked && (
           <form
             onSubmit={sendDirectMessage}
-            className="border-t border-zinc-200/70 bg-white/60 p-3 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/60"
+            className="border-t border-zinc-200/70 bg-white/60 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/60 sm:pb-3"
           >
             <div className="flex items-end gap-2">
               <textarea

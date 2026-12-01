@@ -414,7 +414,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
           onClick={(event) => event.stopPropagation()}
           className="my-auto h-[100dvh] w-full max-w-3xl overflow-y-auto rounded-none border border-white/70 bg-white/90 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/90 sm:h-[calc(100dvh-2rem)] sm:rounded-[28px]"
         >
-          <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-zinc-200/70 bg-white/70 px-5 py-4 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/70 sm:px-6">
+          <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-zinc-200/70 bg-white/70 px-5 pb-4 pt-[calc(1rem+env(safe-area-inset-top))] backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/70 sm:px-6 sm:pt-4">
             <div>
               <h2
                 id="account-modal-title"
@@ -474,7 +474,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                   type="button"
                   disabled={avatarBusy}
                   onClick={() => fileInputRef.current?.click()}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                  className="mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
                 >
                   {avatarBusy ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -540,7 +540,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                   type="button"
                   disabled={pushBusy || pushState === "unsupported" || pushState === "denied"}
                   onClick={handleTogglePush}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
                     pushState === "enabled"
                       ? "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
                       : "bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
@@ -820,7 +820,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                 id="account-save-username"
                 type="submit"
                 disabled={profileBusy || !isProfileDirty}
-                className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               >
                 {profileBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {profileBusy ? t.saving : t.save}
@@ -875,7 +875,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                 id="account-save-password"
                 type="submit"
                 disabled={passwordBusy || !currentPassword || !newPassword || !confirmPassword}
-                className="inline-flex items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               >
                 {passwordBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {passwordBusy ? t.saving : t.change_password}

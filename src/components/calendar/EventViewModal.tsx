@@ -80,7 +80,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-[28px] border border-white/70 bg-white/85 p-6 text-zinc-900 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/85 dark:text-zinc-100"
+        className="relative max-h-[90dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-[28px] border border-white/70 bg-white/85 p-5 text-zinc-900 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/85 dark:text-zinc-100 sm:p-6"
       >
         <button
           type="button"
@@ -93,7 +93,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({
 
         <div className="flex items-center gap-2 pe-6">
           <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${colorStyle.dot}`} />
-          <h3 className="min-w-0 text-lg font-extrabold tracking-tight">{event.title}</h3>
+          <h3 dir="auto" className="min-w-0 text-lg font-extrabold tracking-tight">{event.title}</h3>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

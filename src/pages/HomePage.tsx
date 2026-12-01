@@ -114,18 +114,10 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
     return t.member_role;
   };
 
-  const groupsCountLabel = (count: number) => {
-    if (lang === "en") return `${count} ${count === 1 ? "group" : "groups"}`;
-    const mod10 = count % 10;
-    const mod100 = count % 100;
-    const word = mod10 === 1 && mod100 !== 11 ? "группа" : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? "группы" : "групп";
-    return `${count} ${word}`;
-  };
-
   return (
     <div id="home-view-container" className="space-y-8 py-2">
       {/* Intro Banner */}
-      <div className="rounded-[30px] bg-zinc-900 p-6 text-white shadow-[0_24px_60px_-32px_rgba(24,24,27,0.8)] sm:p-8 dark:bg-zinc-900">
+      <div className="rounded-[26px] bg-zinc-900 p-5 text-white shadow-[0_24px_60px_-32px_rgba(24,24,27,0.8)] dark:bg-zinc-900 sm:rounded-[30px] sm:p-8">
         <div className="max-w-2xl">
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-balance">
             {t.welcome_title}
@@ -141,13 +133,16 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
             <h2 className="text-xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">
               {t.registered_classrooms}
             </h2>
-            <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 tabular-nums">
-              {groupsCountLabel(classrooms.length)}
+            <span
+              className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 tabular-nums"
+              aria-label={`${t.registered_classrooms}: ${classrooms.length}`}
+            >
+              {classrooms.length}
             </span>
           </div>
 
           {classrooms.length === 0 ? (
-            <div className="rounded-[28px] border border-dashed border-zinc-300 bg-white/70 p-12 text-center backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/70">
+            <div className="rounded-[24px] border border-dashed border-zinc-300 bg-white/70 p-8 text-center backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/70 sm:rounded-[28px] sm:p-12">
               <Users className="mx-auto h-10 w-10 text-zinc-400 dark:text-zinc-500" />
               <h3 className="mt-4 text-sm font-bold text-zinc-900 dark:text-zinc-100">
                 {t.no_classrooms}
@@ -229,7 +224,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
         {/* Join & Create Forms */}
         <div className="space-y-6">
           {/* Join Classroom Card */}
-          <div className="rounded-[28px] border border-zinc-200 bg-white p-6 shadow-[0_16px_40px_-32px_rgba(24,24,27,0.5)] dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="rounded-[24px] border border-zinc-200 bg-white p-5 shadow-[0_16px_40px_-32px_rgba(24,24,27,0.5)] dark:border-zinc-800 dark:bg-zinc-900 sm:rounded-[28px] sm:p-6">
             <div className="flex items-center gap-2 text-zinc-900 dark:text-zinc-50 font-extrabold text-sm mb-4">
               <Code2 className="h-4 w-4 shrink-0" />
               <span>{t.join_by_code}</span>
@@ -251,7 +246,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                 id="join-class-btn"
                 type="submit"
                 disabled={joining || !inviteCode.trim()}
-                className="flex w-full items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-all hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer"
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-all hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer"
               >
                 <span>{t.enroll_btn}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -260,7 +255,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
           </div>
 
           {/* Create Classroom Card */}
-          <div className="rounded-[28px] border border-zinc-200 bg-white p-6 shadow-[0_16px_40px_-32px_rgba(24,24,27,0.5)] dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="rounded-[24px] border border-zinc-200 bg-white p-5 shadow-[0_16px_40px_-32px_rgba(24,24,27,0.5)] dark:border-zinc-800 dark:bg-zinc-900 sm:rounded-[28px] sm:p-6">
             <div className="flex items-center gap-2 text-zinc-900 dark:text-zinc-50 font-extrabold text-sm mb-4">
               <Plus className="h-4 w-4 shrink-0" />
               <span>{t.create_classroom}</span>
@@ -308,7 +303,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
                 id="create-class-btn"
                 type="submit"
                 disabled={creating || !newClassName.trim()}
-                className="flex w-full items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-all hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer"
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-zinc-900 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-zinc-900/15 transition-all hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer"
               >
                 <span>{t.establish_btn}</span>
               </button>

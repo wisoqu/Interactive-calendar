@@ -106,7 +106,7 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
                 className="flex items-center gap-2 border-b border-rose-100 bg-rose-50/70 px-4 py-2 text-[11px] font-bold text-rose-800 dark:border-rose-950/60 dark:bg-rose-950/20 dark:text-rose-200"
               >
                 <Cake className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{birthday.display_name}</span>
+                <span dir="auto" className="truncate">{birthday.display_name}</span>
                 <span className="text-[9px] font-extrabold uppercase tracking-wide text-rose-500 dark:text-rose-300/80">
                   {t.birthday_label}
                 </span>

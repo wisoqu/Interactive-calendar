@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Cake } from "lucide-react";
 import type { BirthdayOccurrence, CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
@@ -12,6 +12,8 @@ import {
 } from "../../utils/calendarDate.ts";
 import { localeFor } from "../../i18n/languages.ts";
 import { eventColorOption } from "../../utils/eventColors.ts";
+import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { DayEventsSheet } from "./DayEventsSheet.tsx";
 
 interface MonthGridViewProps {
   currentDate: Date;
@@ -41,6 +43,22 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
   for (const birthday of birthdays) {
     const key = birthday.date_at;
     birthdaysByDate.set(key, [...(birthdaysByDate.get(key) || []), birthday]);
+  }
+  const isMobile = useIsMobile();
+
+  if (isMobile) {
+    return (
+      <MobileMonthGrid
+        currentDate={currentDate}
+        events={events}
+        birthdays={birthdays}
+        canManage={canManage}
+        lang={lang}
+        t={t}
+        onCreateForDate={onCreateForDate}
+        onSelectEvent={onSelectEvent}
+      />
+    );
   }
 
   return (
@@ -180,5 +198,136 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
         </div>
       </div>
     </div>
+  );
+};
+
+
+interface MobileMonthGridProps extends MonthGridViewProps {
+  birthdays: BirthdayOccurrence[];
+}
+
+/**
+ * Phone month view: seven columns always fit, days carry dots instead of
+ * clipped chips, and tapping a day opens the full agenda in a bottom sheet.
+ */
+const MobileMonthGrid: React.FC<MobileMonthGridProps> = ({
+  currentDate,
+  events,
+  birthdays,
+  canManage,
+  lang,
+  t,
+  onCreateForDate,
+  onSelectEvent,
+}) => {
+  const cells = getMonthGridCells(currentDate);
+  const weekdays = getWeekdayShortLabels(lang);
+  const locale = localeFor(lang);
+  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+
+  useEffect(() => {
+    setSelectedDate(null);
+  }, [currentDate.getFullYear(), currentDate.getMonth()]);
+
+  const birthdaysByDate = new Map<string, BirthdayOccurrence[]>();
+  for (const birthday of birthdays) {
+    const key = birthday.date_at;
+    birthdaysByDate.set(key, [...(birthdaysByDate.get(key) || []), birthday]);
+  }
+
+  const selectedBirthdays = selectedDate
+    ? birthdaysByDate.get(formatLocalDatePart(selectedDate)) || []
+    : [];
+  const selectedEvents = selectedDate ? getEventsForDate(events, selectedDate) : [];
+
+  return (
+    <>
+      <div
+        id="month-grid-mobile"
+        className="overflow-hidden rounded-[24px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+      >
+        <div className="grid grid-cols-7 border-b border-zinc-200 bg-gradient-to-b from-zinc-50 to-zinc-100/70 dark:border-zinc-700 dark:from-zinc-800 dark:to-zinc-800/60">
+          {weekdays.map((day) => (
+            <div
+              key={day}
+              className="border-r border-zinc-200 py-2 text-center text-[10px] font-extrabold uppercase tracking-wide text-zinc-500 last:border-r-0 dark:border-zinc-700 dark:text-zinc-400"
+            >
+              {day}
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7">
+          {cells.map((cell, index) => {
+            const dayEvents = getEventsForDate(events, cell.date);
+            const dayBirthdays = birthdaysByDate.get(formatLocalDatePart(cell.date)) || [];
+            const today = isTodayDate(cell.date);
+            const dateLabel = cell.date.toLocaleDateString(locale, {
+              weekday: "long",
+              day: "numeric",
+              month: "long",
+            });
+            const extra = Math.max(0, dayEvents.length - 4);
+            return (
+              <button
+                key={index}
+                type="button"
+                onClick={() => setSelectedDate(cell.date)}
+                aria-label={`${dateLabel}, ${dayEvents.length}`}
+                className={`relative flex min-h-[58px] touch-manipulation flex-col items-center border-r border-b border-zinc-200 px-0.5 pb-1 pt-1.5 transition-colors last:border-r-0 active:bg-zinc-100 dark:border-zinc-800 dark:active:bg-zinc-800 ${
+                  cell.currentMonth
+                    ? "bg-white text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100"
+                    : "bg-zinc-50/70 text-zinc-400 dark:bg-zinc-950/60 dark:text-zinc-600"
+                } ${
+                  today
+                    ? "bg-amber-50/70 ring-1 ring-inset ring-amber-300/60 dark:bg-amber-950/20 dark:ring-amber-500/25"
+                    : ""
+                }`}
+              >
+                <span
+                  className={`flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-extrabold tabular-nums ${
+                    today
+                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                      : ""
+                  }`}
+                >
+                  {cell.dayNum}
+                </span>
+                <span className="mt-1 flex min-h-2.5 max-w-full flex-wrap items-center justify-center gap-[3px]" aria-hidden="true">
+                  {dayBirthdays.length > 0 && (
+                    <Cake className="h-2.5 w-2.5 shrink-0 text-rose-500 dark:text-rose-300" />
+                  )}
+                  {dayEvents.slice(0, 4).map((event) => (
+                    <span
+                      key={event.id}
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: eventColorOption(event.color).hex }}
+                    />
+                  ))}
+                  {extra > 0 && (
+                    <span className="text-[8px] font-extrabold tabular-nums text-zinc-400">
+                      +{extra}
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {selectedDate && (
+        <DayEventsSheet
+          date={selectedDate}
+          events={selectedEvents}
+          birthdays={selectedBirthdays}
+          canManage={canManage}
+          lang={lang}
+          t={t}
+          onCreate={onCreateForDate}
+          onSelectEvent={onSelectEvent}
+          onClose={() => setSelectedDate(null)}
+        />
+      )}
+    </>
   );
 };
