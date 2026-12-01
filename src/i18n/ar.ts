@@ -355,6 +355,7 @@ export const ar: Translations = {
   agenda: 'الجدول',
   agenda_empty: 'لا توجد أحداث هذا الأسبوع',
   agenda_day_empty: 'لا توجد أحداث',
+  swipe_hint: 'اسحب لليسار أو لليمين لتغيير الفترة',
   event_type: 'نوع الحدث',
   type_general: 'عام',
   type_test: 'اختبار',

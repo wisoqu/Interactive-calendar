@@ -56,7 +56,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             id="modal-cancel-btn"
             type="button"
             onClick={onClose}
-            className="flex-1 rounded-2xl bg-white/70 px-4 py-2.5 text-xs font-bold text-zinc-700 ring-1 ring-zinc-200 transition hover:bg-white dark:bg-zinc-800/70 dark:text-zinc-200 dark:ring-zinc-700 dark:hover:bg-zinc-800"
+            className="min-h-11 flex-1 rounded-2xl bg-white/70 px-4 py-2.5 text-xs font-bold text-zinc-700 ring-1 ring-zinc-200 transition hover:bg-white dark:bg-zinc-800/70 dark:text-zinc-200 dark:ring-zinc-700 dark:hover:bg-zinc-800"
           >
             {cancelLabel}
           </button>
@@ -68,7 +68,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               onClose();
               await cb();
             }}
-            className="flex-1 rounded-2xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-red-600/20 transition hover:bg-red-700"
+            className="min-h-11 flex-1 rounded-2xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-red-600/20 transition hover:bg-red-700"
           >
             {state.confirmLabel}
           </button>

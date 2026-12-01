@@ -82,7 +82,7 @@ export const BoardItemEditor: React.FC<BoardItemEditorProps> = ({
     >
       <div
         onClick={(event) => event.stopPropagation()}
-        className="max-h-[92vh] w-full overflow-y-auto rounded-t-[28px] border border-white/70 bg-white/95 p-5 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/95 sm:max-w-lg sm:rounded-[28px] sm:p-6"
+        className="max-h-[92dvh] w-full overflow-y-auto rounded-t-[28px] border border-white/70 bg-white/95 p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/95 sm:max-w-lg sm:rounded-[28px] sm:p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <div>

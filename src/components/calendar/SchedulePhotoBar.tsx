@@ -44,7 +44,7 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
           {t.schedule_expires}
         </span>
       </div>
-      <div className="flex snap-x gap-2 overflow-x-auto pb-1">
+      <div className="no-scrollbar flex snap-x gap-2 overflow-x-auto pb-1" data-swipe-ignore>
         {days.map((day) => {
           const dateKey = formatLocalDatePart(day);
           const image = byDate.get(dateKey);

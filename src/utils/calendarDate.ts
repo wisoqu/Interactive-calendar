@@ -240,3 +240,18 @@ export function findEventConflict(
   }
   return null;
 }
+
+/**
+ * Move the visible period by one unit. Months always land on the first day so
+ * the grid does not accumulate day-of-month drift; weeks keep the weekday.
+ */
+export function shiftCalendarPeriod(
+  date: Date,
+  period: "month" | "week",
+  direction: -1 | 1
+): Date {
+  if (period === "month") {
+    return new Date(date.getFullYear(), date.getMonth() + direction, 1);
+  }
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + direction * 7);
+}

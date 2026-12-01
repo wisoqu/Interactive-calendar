@@ -355,6 +355,7 @@ export const ko: Translations = {
   agenda: '일정',
   agenda_empty: '이번 주 일정이 없습니다',
   agenda_day_empty: '일정 없음',
+  swipe_hint: '좌우로 스와이프하여 기간을 전환하세요',
   event_type: '일정 유형',
   type_general: '일반',
   type_test: '시험',

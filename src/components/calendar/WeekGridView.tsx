@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Cake } from "lucide-react";
+import { Cake, Plus } from "lucide-react";
 import type { BirthdayOccurrence, CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import {
@@ -11,6 +11,8 @@ import {
 import { HOUR_HEIGHT, layoutDay } from "../../utils/weekLayout.ts";
 import { localeFor } from "../../i18n/languages.ts";
 import { eventColorOption } from "../../utils/eventColors.ts";
+import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { swipeDirection } from "../../utils/swipe.ts";
 
 interface WeekGridViewProps {
   weekDays: Date[];
@@ -74,6 +76,22 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
       ),
     [weekDays, events, minHour, maxHour]
   );
+  const isMobile = useIsMobile();
+
+  if (isMobile) {
+    return (
+      <MobileWeekGrid
+        weekDays={weekDays}
+        events={events}
+        birthdays={birthdays}
+        canManage={canManage}
+        lang={lang}
+        t={t}
+        onCreateForDateHour={onCreateForDateHour}
+        onSelectEvent={onSelectEvent}
+      />
+    );
+  }
 
   return (
     <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
@@ -238,6 +256,210 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
             })}
           </div>
         </div>
+      </div>
+    </div>
+  );
+};
+
+
+/**
+ * Phone week view. The seven-day time grid is unusable at 320–390 px, so the
+ * same data becomes a day strip plus a readable agenda for the selected day.
+ * Horizontal swipes inside the agenda move between days, not between weeks.
+ */
+const MobileWeekGrid: React.FC<WeekGridViewProps> = ({
+  weekDays,
+  events,
+  birthdays = [],
+  canManage,
+  lang,
+  t,
+  onCreateForDateHour,
+  onSelectEvent,
+}) => {
+  const locale = localeFor(lang);
+  const todayIndex = weekDays.findIndex((day) => isTodayDate(day));
+  const [selectedIndex, setSelectedIndex] = useState(todayIndex >= 0 ? todayIndex : 0);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const weekKey = weekDays[0]?.getTime() ?? 0;
+
+  useEffect(() => {
+    const index = weekDays.findIndex((day) => isTodayDate(day));
+    setSelectedIndex(index >= 0 ? index : 0);
+  }, [weekKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectedDay = weekDays[selectedIndex] || weekDays[0];
+  const dayEvents = getEventsForDate(events, selectedDay).sort(
+    (a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()
+  );
+  const dayBirthdays = birthdays.filter(
+    (birthday) => birthday.date_at === formatLocalDatePart(selectedDay)
+  );
+  const selectedBirthdayCount = dayBirthdays.length;
+
+  return (
+    <div id="week-grid-mobile" className="space-y-3">
+      <div
+        className="grid grid-cols-7 gap-1 rounded-2xl border border-zinc-200 bg-white p-1 shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+        role="tablist"
+        aria-label={t.week}
+      >
+        {weekDays.map((day, index) => {
+          const active = index === selectedIndex;
+          const today = isTodayDate(day);
+          const count = getEventsForDate(events, day).length;
+          return (
+            <button
+              key={day.toISOString()}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSelectedIndex(index)}
+              className={`relative flex min-h-[54px] flex-col items-center justify-center rounded-xl px-0.5 py-1.5 transition ${
+                active
+                  ? "bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900"
+                  : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              }`}
+            >
+              <span className="text-[9px] font-extrabold uppercase tracking-wide opacity-70">
+                {day.toLocaleDateString(locale, { weekday: "short" })}
+              </span>
+              <span
+                className={`mt-0.5 flex h-6 min-w-6 items-center justify-center rounded-full text-sm font-extrabold tabular-nums ${
+                  today && !active
+                    ? "bg-amber-300/70 text-zinc-900 dark:bg-amber-500/30 dark:text-amber-100"
+                    : ""
+                }`}
+              >
+                {day.getDate()}
+              </span>
+              <span className="mt-0.5 flex h-1.5 items-center justify-center gap-0.5" aria-hidden="true">
+                {count > 0 &&
+                  Array.from({ length: Math.min(count, 3) }).map((_, dot) => (
+                    <span
+                      key={dot}
+                      className={`h-1 w-1 rounded-full ${active ? "bg-white/80 dark:bg-zinc-800/80" : "bg-zinc-400"}`}
+                    />
+                  ))}
+              </span>
+              {count > 0 && <span className="sr-only">{count}</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        data-swipe-ignore
+        onTouchStart={(event) => {
+          if (event.touches.length !== 1) return;
+          touchStart.current = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+        }}
+        onTouchEnd={(event) => {
+          const start = touchStart.current;
+          touchStart.current = null;
+          if (!start) return;
+          const touch = event.changedTouches[0];
+          const direction = swipeDirection(touch.clientX - start.x, touch.clientY - start.y);
+          if (direction === 0) return;
+          setSelectedIndex((previous) =>
+            Math.min(weekDays.length - 1, Math.max(0, previous + direction))
+          );
+        }}
+        className="overflow-hidden rounded-[24px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+      >
+        <div
+          className={`flex items-center justify-between gap-3 px-4 py-3 ${
+            isTodayDate(selectedDay)
+              ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+              : "bg-zinc-50 text-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-200"
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="truncate text-xs font-extrabold uppercase tracking-wide">
+              {selectedDay.toLocaleDateString(locale, { weekday: "long" })}
+            </p>
+            <p className="text-[11px] font-bold tabular-nums opacity-70">
+              {selectedDay.toLocaleDateString(locale, { day: "numeric", month: "long" })}
+              {selectedBirthdayCount > 0 ? ` · ${t.birthday_label}` : ""}
+            </p>
+          </div>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => onCreateForDateHour(selectedDay, 10)}
+              className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-extrabold ${
+                isTodayDate(selectedDay)
+                  ? "border-white/25 text-white hover:bg-white/10 dark:border-zinc-900/20 dark:text-zinc-900"
+                  : "border-zinc-300 text-zinc-700 hover:bg-white dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-900"
+              }`}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t.add_short}
+            </button>
+          )}
+        </div>
+
+        {dayBirthdays.map((birthday) => (
+          <div
+            key={`${birthday.user_id}-${birthday.date_at}`}
+            className="flex items-center gap-2 border-b border-rose-100 bg-rose-50/70 px-4 py-2 text-[11px] font-bold text-rose-800 dark:border-rose-950/60 dark:bg-rose-950/20 dark:text-rose-200"
+          >
+            <Cake className="h-3.5 w-3.5 shrink-0" />
+            <span dir="auto" className="min-w-0 flex-1 truncate">{birthday.display_name}</span>
+            <span className="text-[9px] font-extrabold uppercase tracking-wide text-rose-500 dark:text-rose-300/80">
+              {t.birthday_label}
+            </span>
+          </div>
+        ))}
+
+        {dayEvents.length === 0 ? (
+          <p className="px-4 py-8 text-center text-xs font-semibold text-zinc-400 dark:text-zinc-500">
+            {t.agenda_day_empty}
+          </p>
+        ) : (
+          <div className="space-y-2 p-3">
+            {dayEvents.map((event) => {
+              const color = eventColorOption(event.color);
+              const start = new Date(event.starts_at);
+              const end = new Date(event.ends_at);
+              const duration = Math.max(1, Math.round((end.getTime() - start.getTime()) / 60_000));
+              return (
+                <button
+                  key={event.id}
+                  type="button"
+                  onClick={() => onSelectEvent(event)}
+                  className="flex w-full items-start gap-3 rounded-2xl border border-zinc-200/90 bg-white/80 p-3 text-left shadow-sm transition active:scale-[0.99] dark:border-zinc-700/80 dark:bg-zinc-800/70"
+                  style={{ borderLeft: `4px solid ${color.hex}` }}
+                >
+                  <span className="w-[78px] shrink-0 font-mono text-[11px] font-bold leading-relaxed tabular-nums text-zinc-500 dark:text-zinc-400">
+                    {start.toLocaleTimeString(locale, {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    })}
+                    <br />
+                    {end.toLocaleTimeString(locale, {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    })}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span
+                      dir="auto"
+                      className="block truncate text-sm font-extrabold text-zinc-900 dark:text-zinc-50"
+                    >
+                      {event.title}
+                    </span>
+                    <span className="mt-1 block text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+                      {formatDuration(duration, t)}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

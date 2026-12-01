@@ -230,10 +230,10 @@ export const AuthPage: React.FC = () => {
   return (
     <div
       id="auth-page-container"
-      className="relative flex min-h-screen items-center justify-center bg-gradient-to-br from-zinc-100 via-white to-zinc-200 px-4 py-12 transition-colors duration-150 dark:from-zinc-950 dark:via-zinc-900 dark:to-zinc-950 sm:px-6 lg:px-8"
+      className="relative flex min-h-[100dvh] items-center justify-center bg-gradient-to-br from-zinc-100 via-white to-zinc-200 px-4 py-10 transition-colors duration-150 dark:from-zinc-950 dark:via-zinc-900 dark:to-zinc-950 sm:px-6 sm:py-12 lg:px-8"
     >
       {/* Theme & Language Toggles */}
-      <div className="absolute top-4 right-4 flex items-center gap-2">
+      <div className="absolute right-4 top-[calc(1rem+env(safe-area-inset-top))] flex items-center gap-2">
         <button
           id="auth-theme-toggle-btn"
           type="button"
@@ -253,7 +253,7 @@ export const AuthPage: React.FC = () => {
 
       <div
         id="auth-form-card"
-        className="w-full max-w-md space-y-6 rounded-[34px] border border-zinc-200/80 bg-white/85 p-8 shadow-[0_24px_80px_-32px_rgba(24,24,27,0.35)] backdrop-blur-xl transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900/85"
+        className="w-full max-w-md space-y-5 rounded-[28px] border border-zinc-200/80 bg-white/85 p-5 shadow-[0_24px_80px_-32px_rgba(24,24,27,0.35)] backdrop-blur-xl transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900/85 sm:space-y-6 sm:rounded-[34px] sm:p-8"
       >
         <div className="flex flex-col items-center text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-lg shadow-zinc-900/20 dark:bg-zinc-100 dark:text-zinc-900">

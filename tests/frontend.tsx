@@ -230,6 +230,130 @@ async function main() {
     await view.unmount();
   });
 
+  await step("Phone month grid fits seven columns and opens a day sheet", async () => {
+    const originalMatchMedia = window.matchMedia;
+    const query = "(max-width: 767px)";
+    const media = {
+      matches: true,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    };
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: () => media,
+    });
+
+    const day = new Date(2026, 2, 2);
+    const event = {
+      id: "phone-month-event",
+      classroom_id: "c1",
+      creator_id: "u1",
+      creator_username: "u1",
+      title: "Phone month event",
+      starts_at: new Date(2026, 2, 2, 9).toISOString(),
+      ends_at: new Date(2026, 2, 2, 11).toISOString(),
+      created_at: "",
+      updated_at: "",
+    };
+    const view = await render(
+      <MonthGridView
+        currentDate={day}
+        events={[event]}
+        canManage
+        lang="en"
+        t={en}
+        onCreateForDate={() => undefined}
+        onSelectEvent={() => undefined}
+      />
+    );
+    const mobileGrid = container.querySelector("#month-grid-mobile");
+    assert.ok(mobileGrid, "phone month grid is rendered");
+    assert.equal(container.querySelector(".min-w-\\[680px\\]"), null);
+    const dayButtons = Array.from(
+      mobileGrid?.querySelectorAll(":scope > div:last-child > button") || []
+    );
+    assert.equal(dayButtons.length, 42, "six weeks stay inside the viewport");
+    const secondDay = dayButtons.find((button) =>
+      (button.getAttribute("aria-label") || "").startsWith("Monday, March 2")
+    );
+    assert.ok(secondDay, "day cell carries an accessible date label");
+    await act(async () => {
+      secondDay.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    const sheet = container.querySelector("#day-events-sheet");
+    assert.ok(sheet, "tapping a day opens the translucent day sheet");
+    assert.match(sheet?.textContent || "", /Phone month event/);
+    assert.equal(document.body.style.overflow, "hidden", "sheet locks background scroll");
+    await act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    assert.equal(container.querySelector("#day-events-sheet"), null);
+    assert.equal(document.body.style.overflow, "", "scroll lock is restored");
+    await view.unmount();
+    window.matchMedia = originalMatchMedia;
+  });
+
+  await step("Phone week view replaces the clipped time grid with a day agenda", async () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: () => ({
+        matches: true,
+        media: "",
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+    const monday = new Date(2026, 2, 2);
+    const tuesday = new Date(2026, 2, 3);
+    const day = (offset: number) => new Date(2026, 2, 2 + offset);
+    const event = {
+      id: "phone-week-event",
+      classroom_id: "c1",
+      creator_id: "u1",
+      creator_username: "u1",
+      title: "Tuesday phone event",
+      starts_at: new Date(2026, 2, 3, 9).toISOString(),
+      ends_at: new Date(2026, 2, 3, 10).toISOString(),
+      created_at: "",
+      updated_at: "",
+    };
+    const view = await render(
+      <WeekGridView
+        weekDays={[monday, tuesday, ...Array.from({ length: 5 }, (_, index) => day(index + 2))]}
+        events={[event]}
+        canManage
+        lang="en"
+        t={en}
+        onCreateForDateHour={() => undefined}
+        onSelectEvent={() => undefined}
+      />
+    );
+    assert.ok(container.querySelector("#week-grid-mobile"));
+    assert.equal(container.querySelector(".min-w-\\[760px\\]"), null);
+    const tabs = Array.from(container.querySelectorAll('#week-grid-mobile [role="tab"]'));
+    assert.equal(tabs.length, 7);
+    const tuesdayTab = tabs[1] as HTMLElement;
+    await act(async () => {
+      tuesdayTab.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.match(container.textContent || "", /Tuesday phone event/);
+    assert.match(container.textContent || "", /Tuesday/);
+    await view.unmount();
+    window.matchMedia = originalMatchMedia;
+  });
+
   await step("Week agenda groups events by day and shows type/audience badges", async () => {
     const monday = new Date(2026, 2, 2);
     const tuesday = new Date(2026, 2, 3);
@@ -782,8 +906,8 @@ async function main() {
     assert.match(birthdayStrip, /birthday-chip-/);
   });
 
-  assert.equal(passed, 14);
-  console.log("\nALL 14 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  assert.equal(passed, 16);
+  console.log("\nALL 16 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

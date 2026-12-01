@@ -355,6 +355,7 @@ export const ru: Translations = {
   agenda: 'Повестка',
   agenda_empty: 'На эту неделю событий нет',
   agenda_day_empty: 'Нет событий',
+  swipe_hint: 'Смахните влево или вправо, чтобы листать',
   event_type: 'Тип события',
   type_general: 'Обычное',
   type_test: 'Контрольная',

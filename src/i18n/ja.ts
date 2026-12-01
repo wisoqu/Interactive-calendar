@@ -355,6 +355,7 @@ export const ja: Translations = {
   agenda: '予定表',
   agenda_empty: '今週の予定はありません',
   agenda_day_empty: '予定なし',
+  swipe_hint: '左右にスワイプして期間を切り替えます',
   event_type: '予定の種類',
   type_general: '通常',
   type_test: 'テスト',

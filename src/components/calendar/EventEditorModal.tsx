@@ -396,7 +396,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
           onClick={() => openDatePicker(target)}
           aria-expanded={dateTarget === target}
           aria-controls="event-date-panel"
-          className="flex w-full items-center gap-2 rounded-xl border border-zinc-200/90 bg-white/85 px-2.5 py-2 text-start text-[11px] font-bold text-zinc-800 shadow-sm outline-none transition hover:border-zinc-400 focus-visible:ring-2 focus-visible:ring-zinc-900/20 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100"
+          className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-zinc-200/90 bg-white/85 px-2.5 py-2 text-start text-[11px] font-bold text-zinc-800 shadow-sm outline-none transition hover:border-zinc-400 focus-visible:ring-2 focus-visible:ring-zinc-900/20 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100"
         >
           <CalendarDays className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
           <span className="min-w-0 flex-1 truncate">{formatScheduleDate(parts.date)}</span>
@@ -433,12 +433,12 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-[30px] border border-white/70 bg-white/90 p-6 text-zinc-900 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/90 dark:text-zinc-100"
+        className="relative max-h-[92dvh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-[24px] border border-white/70 bg-white/90 p-4 py-5 text-zinc-900 shadow-[0_30px_90px_-24px_rgba(24,24,27,0.55)] backdrop-blur-2xl dark:border-zinc-700/70 dark:bg-zinc-900/90 dark:text-zinc-100 sm:max-h-[90vh] sm:rounded-[30px] sm:p-6"
       >
         <button
           type="button"
           onClick={onClose}
-          className="absolute end-4 top-4 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-white"
+          className="absolute end-3 top-3 inline-flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-white"
           aria-label={t.close}
         >
           <X className="h-5 w-5" />
@@ -538,7 +538,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                     aria-label={t[option.labelKey]}
                     title={t[option.labelKey]}
                     onClick={() => setColor(option.value)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border py-1 ps-1 pe-2.5 text-[10px] font-bold transition ${
+                    className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border py-1 ps-1 pe-2.5 text-[10px] font-bold transition ${
                       selected
                         ? "border-zinc-900 bg-zinc-900 text-white shadow-sm dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                         : "border-zinc-200 bg-white/80 text-zinc-600 hover:border-zinc-400 hover:text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-zinc-100"
@@ -568,7 +568,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                       setEventType(option.value);
                       setColor(colorForEventType(option.value));
                     }}
-                    className={`rounded-xl border px-2 py-2 text-[11px] font-bold transition ${
+                    className={`min-h-11 rounded-xl border px-2 py-2 text-[11px] font-bold transition ${
                       selected
                         ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                         : "border-zinc-200 bg-white/80 text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
@@ -590,7 +590,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                 type="button"
                 aria-pressed={audience === "class"}
                 onClick={() => setAudience("class")}
-                className={`rounded-full border px-3 py-1.5 text-[11px] font-bold ${
+                className={`min-h-10 rounded-full border px-3 py-1.5 text-[11px] font-bold ${
                   audience === "class"
                     ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                     : "border-zinc-200 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"
@@ -602,7 +602,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                 type="button"
                 aria-pressed={audience === "subgroup"}
                 onClick={() => setAudience("subgroup")}
-                className={`rounded-full border px-3 py-1.5 text-[11px] font-bold ${
+                className={`min-h-10 rounded-full border px-3 py-1.5 text-[11px] font-bold ${
                   audience === "subgroup"
                     ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                     : "border-zinc-200 text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"
@@ -732,7 +732,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                 type="button"
                 id={`event-duration-${minutes}`}
                 onClick={() => setEndsAt(shiftLocal(startsAt, minutes))}
-                className="rounded-full border border-zinc-200 bg-white/80 px-2.5 py-1 text-[10px] font-bold text-zinc-600 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
+                className="min-h-10 rounded-full border border-zinc-200 bg-white/80 px-2.5 py-1 text-[10px] font-bold text-zinc-600 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
               >
                 +{minutes} {t.clock_minutes}
               </button>
@@ -829,7 +829,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                         if (dateTarget === "start") updateStartDate(cellDateStr);
                         else updateEndDate(cellDateStr);
                       }}
-                      className={`rounded-lg border py-1.5 text-center text-xs font-bold tabular-nums transition-colors ${
+                      className={`min-h-10 rounded-lg border py-1.5 text-center text-xs font-bold tabular-nums transition-colors ${
                         isSelected
                           ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                           : cell.currentMonth
@@ -876,7 +876,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                   type="button"
                   disabled={submitting}
                   onClick={() => onDelete(editingEventId)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-600/30 bg-white/80 px-3 py-2 text-xs font-bold text-red-600 transition hover:bg-red-50 disabled:opacity-40 dark:bg-zinc-900/80 dark:text-red-400 dark:hover:bg-red-950/40"
+                  className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-red-600/30 bg-white/80 px-3 py-2 text-xs font-bold text-red-600 transition hover:bg-red-50 disabled:opacity-40 dark:bg-zinc-900/80 dark:text-red-400 dark:hover:bg-red-950/40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{t.delete}</span>
@@ -888,7 +888,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="cursor-pointer rounded-xl border border-zinc-200 bg-white/80 px-4 py-2 text-xs font-bold text-zinc-700 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                className="min-h-11 cursor-pointer rounded-xl border border-zinc-200 bg-white/80 px-4 py-2 text-xs font-bold text-zinc-700 transition hover:bg-white dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
                 {t.cancel}
               </button>
@@ -896,7 +896,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                 id="save-event-btn"
                 type="submit"
                 disabled={submitting || !title.trim() || !startsAt || !endsAt}
-                className="cursor-pointer rounded-xl bg-zinc-900 px-5 py-2 text-xs font-bold text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 focus:outline-none disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                className="min-h-11 cursor-pointer rounded-xl bg-zinc-900 px-5 py-2 text-xs font-bold text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 focus:outline-none disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
               >
                 {editingEventId ? t.save_changes : t.publish_event}
               </button>

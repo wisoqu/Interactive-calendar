@@ -40,7 +40,7 @@ export const BirthdayStrip: React.FC<BirthdayStripProps> = ({ birthdays, lang, t
           {sorted.length}
         </span>
       </div>
-      <div className="flex snap-x gap-2 overflow-x-auto pb-1">
+      <div className="no-scrollbar flex snap-x gap-2 overflow-x-auto pb-1" data-swipe-ignore>
         {sorted.map((birthday) => {
           const isToday = birthday.date_at === today;
           const date = new Date(`${birthday.date_at}T00:00:00`);
@@ -56,7 +56,7 @@ export const BirthdayStrip: React.FC<BirthdayStripProps> = ({ birthdays, lang, t
             >
               <Cake className={`h-4 w-4 shrink-0 ${isToday ? "text-white" : "text-rose-500"}`} />
               <div className="min-w-0">
-                <p className="truncate text-[11px] font-extrabold">{birthday.display_name}</p>
+                <p dir="auto" className="truncate text-[11px] font-extrabold">{birthday.display_name}</p>
                 <p
                   className={`text-[10px] font-semibold tabular-nums ${
                     isToday ? "text-rose-50" : "text-zinc-500 dark:text-zinc-400"
