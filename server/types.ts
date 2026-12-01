@@ -112,6 +112,22 @@ export interface RateLimitRule {
 }
 
 export interface RateLimitConfig {
+  /** Last-resort per-IP cap for every HTTP request, including static files. */
+  trafficTotal: RateLimitRule;
+  /** Per-IP cap for API traffic, applied before JSON parsing. */
+  apiTotal: RateLimitRule;
+  /** Per-IP cap for large (6 MB) JSON upload bodies, applied before parsing. */
+  apiUpload: RateLimitRule;
+  /** Per-IP budget for each GET/HEAD route, isolated per endpoint. */
+  apiRouteRead: RateLimitRule;
+  /** Per-IP budget for each POST/PUT/PATCH/DELETE route, isolated per endpoint. */
+  apiRouteWrite: RateLimitRule;
+  /** Per-account budget across all authenticated routes of one router. */
+  apiAccount: RateLimitRule;
+  /** Per-account budget for avatar image reads. */
+  avatarRead: RateLimitRule;
+  /** Per-account cap on creating new groups. */
+  createClassroom: RateLimitRule;
   login: RateLimitRule;
   /** Broad anti-abuse cap for all login attempts from one IP. */
   loginIp: RateLimitRule;
@@ -120,6 +136,7 @@ export interface RateLimitConfig {
   register: RateLimitRule;
   resetRequest: RateLimitRule;
   resetConfirm: RateLimitRule;
+  resetConfirmIp: RateLimitRule;
   joinClassroom: RateLimitRule;
   chatMessage: RateLimitRule;
 }

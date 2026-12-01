@@ -2,7 +2,11 @@ import crypto from "crypto";
 import express from "express";
 import type Database from "better-sqlite3";
 import { avatarUrlFor } from "../db.ts";
-import { createAuthenticateUser, createRateLimiter } from "../middleware.ts";
+import {
+  createAccountRateLimiter,
+  createAuthenticateUser,
+  installRouteRateLimits,
+} from "../middleware.ts";
 import { rejectUnknownFields } from "../validation.ts";
 import { notifyDirectMessage } from "../notifications.ts";
 import {
@@ -105,16 +109,17 @@ export function createDirectMessageRouter({
   rateLimits,
 }: DirectMessageRouterDeps) {
   const router = express.Router();
-  const authenticateUser = createAuthenticateUser(db);
-  const messageLimiter = createRateLimiter(
-    rateLimits.chatMessage,
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
-  );
-  const reactionLimiter = createRateLimiter(
+  installRouteRateLimits(router, {
+    enabled: enableRateLimit,
+    read: rateLimits.apiRouteRead,
+    write: rateLimits.apiRouteWrite,
+  });
+  const accountLimiter = createAccountRateLimiter(rateLimits.apiAccount, enableRateLimit);
+  const authenticateUser = createAuthenticateUser(db, accountLimiter);
+  const messageLimiter = createAccountRateLimiter(rateLimits.chatMessage, enableRateLimit);
+  const reactionLimiter = createAccountRateLimiter(
     { windowMs: 60_000, max: 120 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
+    enableRateLimit
   );
 
   const getPeer = db.prepare(

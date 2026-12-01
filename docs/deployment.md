@@ -55,6 +55,14 @@ SMTP_SECURE=false
 | `SMTP_PORT` | `587` | `465` implies `SMTP_SECURE=true` |
 | `SMTP_FROM` | localized brand | Sender address/name; placeholders with `@example.com` are replaced automatically |
 | `SMTP_SECURE` | `false` | Implicit TLS (SMTPS) |
+| `RATE_LIMIT_TRAFFIC_MAX` | `3000` | All HTTP requests (static included) per IP per minute, enforced before JSON parsing |
+| `RATE_LIMIT_API_TOTAL_MAX` | `1800` | All API-like requests per IP per minute, including the public ICS feed |
+| `RATE_LIMIT_UPLOAD_MAX` | `60` | Large (up to 6 MB) photo upload attempts per IP per 15 min, before parsing |
+| `RATE_LIMIT_ROUTE_READ_MAX` | `600` | GET/HEAD requests per individual route and IP per minute |
+| `RATE_LIMIT_ROUTE_WRITE_MAX` | `120` | POST/PUT/PATCH/DELETE requests per individual route and IP per minute |
+| `RATE_LIMIT_ACCOUNT_MAX` | `600` | Authenticated requests per account per router per minute, regardless of IP |
+| `RATE_LIMIT_AVATAR_READ_MAX` | `240` | Avatar image reads per account per minute |
+| `RATE_LIMIT_CREATE_GROUP_MAX` | `10` | New groups created per account per hour |
 | `RATE_LIMIT_LOGIN_MAX` | `20` | Login attempts per `IP + username` per 15 min |
 | `RATE_LIMIT_LOGIN_IP_MAX` | `600` | All login attempts per IP per 15 min |
 | `RATE_LIMIT_LOGIN_FAIL_MAX` | `200` | Failed credentials per IP per 15 min; a correct password still passes (soft NAT policy) |
@@ -65,6 +73,7 @@ SMTP_SECURE=false
 | `RATE_LIMIT_REGISTER_MAX` | `50` | Registrations per IP per hour |
 | `RATE_LIMIT_RESET_REQUEST_MAX` | `5` | Reset requests per email per 15 min (plus 100/IP/15 min) |
 | `RATE_LIMIT_RESET_CONFIRM_MAX` | `15` | Reset confirmations per email per 15 min |
+| `RATE_LIMIT_RESET_CONFIRM_IP_MAX` | `60` | Reset confirmations per IP per 15 min, across all emails |
 | `RATE_LIMIT_JOIN_MAX` | `25` | Invite-code joins per authenticated user per 15 min |
 
 ## 2. Docker & Persistent SQLite Volume (`Dockerfile` + `docker-compose.yml`)
@@ -209,7 +218,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 52 integration/unit checks + 18 DOM checks, включая CORS/same-origin и brute-force бюджеты
+npm test              # 56 integration/unit checks + 18 DOM checks, включая CORS/same-origin и brute-force бюджеты
 npm run test:install  # 89 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```

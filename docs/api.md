@@ -11,18 +11,25 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
 ### Authentication & Security Model
 * **Sessions**: Strictly cookie-based using the `session_id` `HttpOnly` cookie (`SameSite=Strict`, 7-day `Max-Age`). The `Secure` flag is added when the request is HTTPS, either directly or via `X-Forwarded-Proto: https` **from a trusted proxy** (`TRUST_PROXY=1`, set by `install.sh` for the Nginx profile; the code default is `0`). Session tokens are **never** exposed in JSON responses and are **never** accepted from `X-Session-Token` headers. The SQLite `sessions.session_id` column stores only a `sha256$…` digest; the raw `sess_…` token exists only in the cookie, so a read-only database leak cannot be replayed. Legacy plaintext rows are upgraded on their next request. Logout, password change and password reset revoke server-side sessions.
 * **Transport hardening**: over HTTPS the server also sends `Strict-Transport-Security: max-age=15552000; includeSubDomains`. With `TRUST_PROXY=0` (direct `IP:3000` access) `X-Forwarded-*` headers are ignored entirely.
-* **Same-origin & CSRF**: every `/api/*`, `/auth/*`, `/classrooms/*`, `/dm/*` and `/health*` request that carries `Origin` must match the request scheme + `Host`; mismatches return `403 CORS_REJECTED`. Cross-origin preflights are rejected, same-origin `OPTIONS` returns `204` without any CORS allow headers. State-changing requests without `Origin` fall back to a same-origin `Referer` check (`403 CSRF_REJECTED`). The cookie is also `SameSite=Strict` as defense in depth.
-* **Rate Limiting**: Sliding-window limits return `429 Too Many Requests` with `code: "RATE_LIMITED"` and a `Retry-After` header. Keys are scoped so a shared school NAT does not lock out an entire class:
-  * login — `IP + username`, 20 / 15 min;
-  * login from one IP — all attempts, 600 / 15 min;
-  * login from one IP — **failed credentials only**, 200 / 15 min. A correct password is always accepted, so one mistyping student cannot lock out a whole school NAT; after the failure budget is exhausted, only further wrong passwords receive `429`;
+* **Same-origin & CSRF**: every `/api/*`, `/auth/*`, `/classrooms/*`, `/dm/*`, `/push/*` and `/health*` request that carries `Origin` must match the request scheme + `Host`; mismatches return `403 CORS_REJECTED`. Cross-origin preflights are rejected, same-origin `OPTIONS` returns `204` without any CORS allow headers. State-changing requests without `Origin` fall back to a same-origin `Referer` check (`403 CSRF_REJECTED`). The cookie is also `SameSite=Strict` as defense in depth.
+* **Rate Limiting**: Every HTTP route is protected by sliding-window limits. A refusal returns `429 Too Many Requests` with `code: "RATE_LIMITED"` and a `Retry-After` header, and consumes only that route's budget: a flooded `/api/health` does not stop `/api/auth/config` or a user's calendar. The layers are:
+  * all traffic — `IP`, 3000 / minute, counted before JSON parsing and including static files;
+  * all API-like traffic (including the public ICS feed) — `IP`, 1800 / minute, counted before JSON parsing;
+  * each individual route — `IP`, 600 / minute for GET/HEAD and 120 / minute for POST/PUT/PATCH/DELETE. The bucket key contains the matched route pattern, so changing an id does not mint a new budget;
+  * authenticated traffic — the account id, 600 / minute per router, independent of the client IP. Rotating IPs does not reset this budget;
+  * login — `IP + username`, 20 / 15 min; all attempts from one IP — 600 / 15 min; **failed credentials only** from one IP — 200 / 15 min. A correct password is always accepted, so one mistyping student cannot lock out a whole school NAT;
   * registration — `IP`, 50 / hour;
-  * password-reset request — `IP + email`, 5 / 15 min (plus a 100 / 15 min per-IP anti-abuse cap);
-  * password-reset confirm — `IP + email`, 15 / 15 min;
-  * invite-code join — `IP + authenticated user`, 25 / 15 min;
-  * chat message — authenticated user, 30 / minute;
-  * class-store create/update/delete — authenticated user, 90 / minute (fixed, not env-tunable).
-  Login always performs one PBKDF2 verification, using a dummy hash for unknown usernames, so response timing does not reveal whether an account exists. Values are tunable via `RATE_LIMIT_LOGIN_MAX`, `RATE_LIMIT_LOGIN_IP_MAX`, `RATE_LIMIT_LOGIN_FAIL_MAX`, `RATE_LIMIT_REGISTER_MAX`, `RATE_LIMIT_RESET_REQUEST_MAX`, `RATE_LIMIT_RESET_CONFIRM_MAX`, `RATE_LIMIT_JOIN_MAX`, `RATE_LIMIT_CHAT_MAX`. In-memory counters reset on restart.
+  * password-reset request — `IP + email`, 5 / 15 min (plus 100 / IP / 15 min);
+  * password-reset confirm — `IP + email`, 15 / 15 min (plus 60 / IP / 15 min);
+  * invite-code join — authenticated account, 25 / 15 min;
+  * chat message and direct message — authenticated account, 30 / minute;
+  * reactions — authenticated account, 120 / minute;
+  * avatar reads — authenticated account, 240 / minute;
+  * avatar upload — authenticated account, 20 / hour;
+  * new group creation — authenticated account, 10 / hour;
+  * profile, password, key dates, push test and class-store mutations keep their dedicated tighter limits.
+  The public secret-token feed `/ics/:token.ics` is additionally capped at 120 / minute per IP. The two routes that accept a 6 MB base64 photo are throttled before the body parser (60 attempts / 15 min per IP), and compressed request bodies are rejected with `415 UNSUPPORTED_ENCODING` instead of being inflated.
+  Login always performs one PBKDF2 verification, using a dummy hash for unknown usernames, so response timing does not reveal whether an account exists. Every default is tunable through the `RATE_LIMIT_*` variables (see `.env.example`) without recompiling. Counters are in-memory, bounded to 20 000 keys, and reset on restart; the high-volume guards keep only two adjacent window counts per key (constant memory), while the small credential gates retain exact timestamps. A multi-process deployment needs a shared store or an upstream WAF.
 * **Caching & headers**: API responses are `Cache-Control: no-store`; production static files are served with hashed-asset caching, while `server.cjs`, `*.map` and dotfiles are never exposed.
 
 ---

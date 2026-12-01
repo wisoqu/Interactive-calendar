@@ -23,9 +23,12 @@ import {
 } from "../registration.ts";
 import {
   bodyFieldKey,
+  createAccountRateLimiter,
   createAuthenticateUser,
   createLoginFailureGate,
   createRateLimiter,
+  createSlidingWindowLimiter,
+  installRouteRateLimits,
   extractSessionCookie,
   getCookieOptions,
   SESSION_COOKIE_NAME,
@@ -152,7 +155,13 @@ export function createAuthRouter({
   onResetCodeGenerated,
 }: AuthRouterDeps) {
   const router = express.Router();
-  const authenticateUser = createAuthenticateUser(db);
+  installRouteRateLimits(router, {
+    enabled: enableRateLimit,
+    read: rateLimits.apiRouteRead,
+    write: rateLimits.apiRouteWrite,
+  });
+  const accountLimiter = createAccountRateLimiter(rateLimits.apiAccount, enableRateLimit);
+  const authenticateUser = createAuthenticateUser(db, accountLimiter);
 
   /** Avatars are visible to the owner and to people in a shared classroom. */
   const canViewAvatar = (viewerId: string, targetId: string): boolean => {
@@ -183,7 +192,7 @@ export function createAuthRouter({
   );
   // The username-scoped limit above is bypassable with credential stuffing;
   // these per-IP layers count all attempts and failed credentials respectively.
-  const loginIpLimiter = createRateLimiter(rateLimits.loginIp, enableRateLimit);
+  const loginIpLimiter = createSlidingWindowLimiter(rateLimits.loginIp, enableRateLimit);
   const loginFailureGate = createLoginFailureGate(rateLimits.loginFailure, enableRateLimit);
   const registerLimiter = createRateLimiter(rateLimits.register, enableRateLimit);
   // Per-account limit (5 requests / 15 min) plus a broader per-IP anti-abuse cap so
@@ -193,7 +202,7 @@ export function createAuthRouter({
     enableRateLimit,
     bodyFieldKey("email")
   );
-  const resetRequestIpLimiter = createRateLimiter(
+  const resetRequestIpLimiter = createSlidingWindowLimiter(
     { windowMs: 15 * 60 * 1000, max: 100 },
     enableRateLimit
   );
@@ -201,6 +210,10 @@ export function createAuthRouter({
     rateLimits.resetConfirm,
     enableRateLimit,
     bodyFieldKey("email")
+  );
+  const resetConfirmIpLimiter = createRateLimiter(
+    rateLimits.resetConfirmIp,
+    enableRateLimit
   );
 
   router.get("/config", (_req, res) => {
@@ -475,21 +488,23 @@ export function createAuthRouter({
     res.json({ ok: true, last_seen_at: req.user!.last_seen_at || new Date().toISOString() });
   });
 
-  const changePasswordLimiter = createRateLimiter(
+  const changePasswordLimiter = createAccountRateLimiter(
     { windowMs: 15 * 60 * 1000, max: 10 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || "anonymous"
+    enableRateLimit
   );
-  const profileLimiter = createRateLimiter(
+  const profileLimiter = createAccountRateLimiter(
     { windowMs: 15 * 60 * 1000, max: 20 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || "anonymous"
+    enableRateLimit
   );
-  const avatarLimiter = createRateLimiter(
+  const accountDeleteLimiter = createAccountRateLimiter(
+    { windowMs: 15 * 60 * 1000, max: 5 },
+    enableRateLimit
+  );
+  const avatarLimiter = createAccountRateLimiter(
     { windowMs: 60 * 60 * 1000, max: 20 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || "anonymous"
+    enableRateLimit
   );
+  const avatarReadLimiter = createAccountRateLimiter(rateLimits.avatarRead, enableRateLimit);
 
   /**
    * Avatar upload is intentionally a small JSON data URL rather than multipart:
@@ -579,7 +594,7 @@ export function createAuthRouter({
     }
   });
 
-  router.get("/avatar/:user_id/:version", authenticateUser, (rawReq, res) => {
+  router.get("/avatar/:user_id/:version", authenticateUser, avatarReadLimiter, (rawReq, res) => {
     const req = rawReq as AppRequest;
     const userId = String(req.params.user_id || "");
     const requestedVersion = String(req.params.version || "");
@@ -850,10 +865,9 @@ export function createAuthRouter({
     res.json({ onboarding_completed: true });
   });
 
-  const keyDateLimiter = createRateLimiter(
+  const keyDateLimiter = createAccountRateLimiter(
     { windowMs: 15 * 60 * 1000, max: 120 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || "anonymous"
+    enableRateLimit
   );
 
   router.get("/me/key-dates", authenticateUser, (rawReq, res) => {
@@ -1117,7 +1131,7 @@ export function createAuthRouter({
    * Uploaded bytes live on disk outside SQLite and are removed afterwards,
    * best effort, because a failed unlink must not resurrect the account.
    */
-  router.delete("/me", authenticateUser, profileLimiter, async (rawReq, res, next) => {
+  router.delete("/me", authenticateUser, accountDeleteLimiter, async (rawReq, res, next) => {
     try {
       const req = rawReq as AppRequest;
       if (!rejectUnknownFields(req, res, ["password"])) return;
@@ -1282,7 +1296,7 @@ export function createAuthRouter({
       });
   });
 
-  router.post("/password-reset/confirm", resetConfirmLimiter, async (req, res, next) => {
+  router.post("/password-reset/confirm", resetConfirmIpLimiter, resetConfirmLimiter, async (req, res, next) => {
     try {
       if (!rejectUnknownFields(req, res, ["email", "code", "new_password"])) return;
       const { email, code, new_password } = req.body || {};

@@ -1,6 +1,11 @@
 import express from "express";
 import type Database from "better-sqlite3";
-import { createAuthenticateUser, createLoadClassroomMember, createRateLimiter } from "../middleware.ts";
+import {
+  createAccountRateLimiter,
+  createAuthenticateUser,
+  createLoadClassroomMember,
+  installRouteRateLimits,
+} from "../middleware.ts";
 import { rejectUnknownFields } from "../validation.ts";
 import {
   BOARD_BODY_MAX,
@@ -21,11 +26,12 @@ import {
   normalizeBoardPinned,
   type BoardItemRow,
 } from "../board.ts";
-import type { AppRequest } from "../types.ts";
+import type { AppRequest, RateLimitConfig } from "../types.ts";
 
 interface BoardRouterDeps {
   db: Database.Database;
   enableRateLimit: boolean;
+  rateLimits: RateLimitConfig;
 }
 
 const BOARD_FIELDS = [
@@ -76,14 +82,19 @@ function invalid(res: express.Response, code: string, detail: string): void {
   res.status(400).json({ code, detail });
 }
 
-export function createBoardRouter({ db, enableRateLimit }: BoardRouterDeps) {
+export function createBoardRouter({ db, enableRateLimit, rateLimits }: BoardRouterDeps) {
   const router = express.Router();
-  const authenticateUser = createAuthenticateUser(db);
+  installRouteRateLimits(router, {
+    enabled: enableRateLimit,
+    read: rateLimits.apiRouteRead,
+    write: rateLimits.apiRouteWrite,
+  });
+  const accountLimiter = createAccountRateLimiter(rateLimits.apiAccount, enableRateLimit);
+  const authenticateUser = createAuthenticateUser(db, accountLimiter);
   const loadClassroomMember = createLoadClassroomMember(db);
-  const mutateLimiter = createRateLimiter(
+  const mutateLimiter = createAccountRateLimiter(
     { windowMs: 60_000, max: 90 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
+    enableRateLimit
   );
 
   router.get(

@@ -7,7 +7,12 @@ import { getSchemaVersion } from "./server/migrations.ts";
 import { hashPassword, verifyPassword } from "./server/crypto.ts";
 import {
   cookieParserMiddleware,
+  createRateLimiter,
+  createRouteRateLimiter,
+  createSlidingWindowLimiter,
   DEFAULT_RATE_LIMITS,
+  isLargeJsonUploadPath,
+  isRateLimitedApiPath,
   isSensitiveStaticPath,
   originPolicyMiddleware,
   securityHeadersMiddleware,
@@ -112,16 +117,49 @@ export async function createServerApp(options: ServerOptions = {}) {
   app.set("trust proxy", resolveTrustProxy());
 
   app.use(securityHeadersMiddleware);
+  // Three flood layers run before any JSON parsing or SQLite work:
+  // 1) all HTTP requests per IP (static files included),
+  // 2) all API-like requests per IP (including the public ICS feed),
+  // 3) the two 6 MB photo routes per IP.
+  // Every layer has its own map, so exhausting one does not stop the others.
+  const trafficLimiter = createSlidingWindowLimiter(
+    rateLimits.trafficTotal,
+    enableRateLimit
+  );
+  const apiTotalLimiter = createSlidingWindowLimiter(
+    rateLimits.apiTotal,
+    enableRateLimit
+  );
+  const uploadBodyLimiter = createSlidingWindowLimiter(
+    rateLimits.apiUpload,
+    enableRateLimit
+  );
+  app.use(trafficLimiter);
+  app.use((req, res, next) => {
+    if (!isRateLimitedApiPath(req.path)) {
+      next();
+      return;
+    }
+    apiTotalLimiter(req, res, next);
+  });
+  app.use((req, res, next) => {
+    if (req.method !== "POST" || !isLargeJsonUploadPath(req.path)) {
+      next();
+      return;
+    }
+    uploadBodyLimiter(req, res, next);
+  });
   // Reject cross-origin API traffic before spending CPU on JSON parsing.
   app.use(originPolicyMiddleware);
   // Photos travel as base64 JSON like avatars. Only the two upload routes get a
   // larger body ceiling; every other endpoint keeps the small 256 KB limit.
-  const smallJson = express.json({ limit: "256kb", strict: true });
-  const largeJson = express.json({ limit: "6mb", strict: true });
+  // `inflate: false` keeps compressed bodies (and gzip bombs) out of the API:
+  // the SPA always sends plain JSON, and unauthenticated decompression would be
+  // a cheap CPU amplification vector even with the byte limit.
+  const smallJson = express.json({ limit: "256kb", strict: true, inflate: false });
+  const largeJson = express.json({ limit: "6mb", strict: true, inflate: false });
   app.use((req, res, next) => {
-    const isImageUpload =
-      req.method === "POST" &&
-      /^\/(?:api\/)?classrooms\/[^/]+\/(?:chat\/messages|schedule)$/.test(req.path);
+    const isImageUpload = req.method === "POST" && isLargeJsonUploadPath(req.path);
     return (isImageUpload ? largeJson : smallJson)(req, res, next);
   });
   app.use(cookieParserMiddleware);
@@ -145,10 +183,13 @@ export async function createServerApp(options: ServerOptions = {}) {
     }
   };
 
-  app.get("/health", handleHealth);
-  app.get("/api/health", handleHealth);
-  app.get("/health/db", handleDbHealth);
-  app.get("/api/health/db", handleDbHealth);
+  // `req.route.path` is part of the bucket key, so these four checks have
+  // independent budgets even though they share one limiter map.
+  const healthReadLimiter = createRouteRateLimiter(rateLimits.apiRouteRead, enableRateLimit);
+  app.get("/health", healthReadLimiter, handleHealth);
+  app.get("/api/health", healthReadLimiter, handleHealth);
+  app.get("/health/db", healthReadLimiter, handleDbHealth);
+  app.get("/api/health/db", healthReadLimiter, handleDbHealth);
 
   // Domain Routers
   const authRouter = createAuthRouter({
@@ -166,7 +207,7 @@ export async function createServerApp(options: ServerOptions = {}) {
     rateLimits,
     uploadDir,
   });
-  const boardRouter = createBoardRouter({ db: sqliteDb, enableRateLimit });
+  const boardRouter = createBoardRouter({ db: sqliteDb, enableRateLimit, rateLimits });
 
   app.use("/auth", authRouter);
   app.use("/api/auth", authRouter);
@@ -176,13 +217,17 @@ export async function createServerApp(options: ServerOptions = {}) {
     rateLimits,
   });
 
-  const pushRouter = createPushRouter({ db: sqliteDb, enableRateLimit });
+  const pushRouter = createPushRouter({ db: sqliteDb, enableRateLimit, rateLimits });
   app.use("/push", pushRouter);
   app.use("/api/push", pushRouter);
 
-  const calendarFeedRouter = createCalendarFeedRouter({ db: sqliteDb, enableRateLimit });
+  const calendarFeedRouter = createCalendarFeedRouter({
+    db: sqliteDb,
+    enableRateLimit,
+    rateLimits,
+  });
   app.use("/api/calendar", calendarFeedRouter);
-  const icsRouter = createIcsRouter({ db: sqliteDb, enableRateLimit });
+  const icsRouter = createIcsRouter({ db: sqliteDb, enableRateLimit, rateLimits });
   app.use("/ics", icsRouter);
 
   const stopReminderScheduler =
@@ -232,6 +277,13 @@ export async function createServerApp(options: ServerOptions = {}) {
       res.status(413).json({
         code: "PAYLOAD_TOO_LARGE",
         detail: "Размер запроса превышает допустимый предел.",
+      });
+      return;
+    }
+    if (status === 415) {
+      res.status(415).json({
+        code: "UNSUPPORTED_ENCODING",
+        detail: "Сжатые тела запросов не поддерживаются. Отправьте обычный JSON.",
       });
       return;
     }

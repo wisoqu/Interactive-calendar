@@ -9,6 +9,11 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/** Header values must never contain CR/LF, even if a display name or title did. */
+function safeHeader(raw: string): string {
+  return raw.replace(/[\r\n\x00]+/g, " ").trim().slice(0, 200);
+}
+
 function parseSmtpPort(raw: string | undefined): number {
   const parsed = parseInt((raw || "587").trim(), 10);
   if (!Number.isFinite(parsed) || parsed < 1 || parsed > 65535) {
@@ -100,7 +105,7 @@ export async function sendResetEmail(
   try {
     await transporter.sendMail({
       from,
-      to: toEmail,
+      to: safeHeader(toEmail),
       subject,
       text,
       html,
@@ -157,8 +162,8 @@ export async function sendEventReminderEmail(
   try {
     await transporter.sendMail({
       from,
-      to: toEmail,
-      subject: `Напоминание: ${eventTitle} — ${classroomName}`,
+      to: safeHeader(toEmail),
+      subject: safeHeader(`Напоминание: ${eventTitle} — ${classroomName}`),
       text: `Здравствуйте, ${username}!\n\nНапоминаем: «${eventTitle}» в группе «${classroomName}» начнётся ${whenLabel} (через ${minutesBefore} мин.).\n\nInteractive Calendar`,
       html: `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; padding: 24px; background-color: #f4f4f5; color: #18181b;">
@@ -216,8 +221,8 @@ export async function sendBirthdayEmail(
   try {
     await transporter.sendMail({
       from,
-      to: toEmail,
-      subject: `🎂 День рождения: ${birthdayName}`,
+      to: safeHeader(toEmail),
+      subject: safeHeader(`🎂 День рождения: ${birthdayName}`),
       text: `Здравствуйте, ${recipientName}!\n\nСегодня день рождения у ${birthdayName}${classroomName ? ` — группа «${classroomName}»` : ""}. Не забудьте поздравить!\n\nInteractive Calendar`,
       html: `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; padding: 24px; background-color: #f4f4f5; color: #18181b;">

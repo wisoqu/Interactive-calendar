@@ -2,13 +2,19 @@ import crypto from "crypto";
 import express from "express";
 import type Database from "better-sqlite3";
 import { birthdayDateForYear, nextCalendarDate } from "../birthdayDates.ts";
-import type { AppRequest } from "../types.ts";
-import { createAuthenticateUser, createRateLimiter } from "../middleware.ts";
+import type { AppRequest, RateLimitConfig } from "../types.ts";
+import {
+  createAccountRateLimiter,
+  createAuthenticateUser,
+  createSlidingWindowLimiter,
+  installRouteRateLimits,
+} from "../middleware.ts";
 import { eventUid } from "../events.ts";
 
 interface CalendarRouterDeps {
   db: Database.Database;
   enableRateLimit: boolean;
+  rateLimits: RateLimitConfig;
 }
 
 interface FeedTokenRow {
@@ -55,13 +61,18 @@ function issueToken(db: Database.Database, userId: string, rotate: boolean): Fee
   return { token, user_id: userId };
 }
 
-export function createCalendarFeedRouter({ db, enableRateLimit }: CalendarRouterDeps) {
+export function createCalendarFeedRouter({ db, enableRateLimit, rateLimits }: CalendarRouterDeps) {
   const router = express.Router();
-  const authenticateUser = createAuthenticateUser(db);
-  const mutateLimiter = createRateLimiter(
+  installRouteRateLimits(router, {
+    enabled: enableRateLimit,
+    read: rateLimits.apiRouteRead,
+    write: rateLimits.apiRouteWrite,
+  });
+  const accountLimiter = createAccountRateLimiter(rateLimits.apiAccount, enableRateLimit);
+  const authenticateUser = createAuthenticateUser(db, accountLimiter);
+  const mutateLimiter = createAccountRateLimiter(
     { windowMs: 60_000, max: 10 },
-    enableRateLimit,
-    (req) => (req as AppRequest).user?.id || ""
+    enableRateLimit
   );
 
   router.get("/feed", authenticateUser, (rawReq, res) => {
@@ -278,9 +289,14 @@ function buildIcs(db: Database.Database, userId: string): string | null {
   return lines.filter((line): line is string => line !== null).map(foldLine).join("\r\n") + "\r\n";
 }
 
-export function createIcsRouter({ db, enableRateLimit }: CalendarRouterDeps) {
+export function createIcsRouter({ db, enableRateLimit, rateLimits }: CalendarRouterDeps) {
   const router = express.Router();
-  const feedLimiter = createRateLimiter(
+  installRouteRateLimits(router, {
+    enabled: enableRateLimit,
+    read: rateLimits.apiRouteRead,
+    write: rateLimits.apiRouteWrite,
+  });
+  const feedLimiter = createSlidingWindowLimiter(
     { windowMs: 60_000, max: 120 },
     enableRateLimit,
     (req) => req.ip || "unknown"
