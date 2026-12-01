@@ -15,6 +15,7 @@ import {
 import { isSmtpConfigured, sendResetEmail } from "../mailer.ts";
 import { avatarUrlFor } from "../db.ts";
 import { detectAvatarImage, isAcceptableAvatarDimensions } from "../avatar.ts";
+import { removeStoredImage } from "../images.ts";
 import { rejectUnknownFields } from "../validation.ts";
 import {
   getRegistrationStatus,
@@ -56,6 +57,7 @@ interface AuthRouterDeps {
   enableRateLimit: boolean;
   rateLimits: RateLimitConfig;
   avatarDir: string;
+  uploadDir: string;
   onResetCodeGenerated?: (email: string, code: string) => void;
 }
 
@@ -146,6 +148,7 @@ export function createAuthRouter({
   enableRateLimit,
   rateLimits,
   avatarDir,
+  uploadDir,
   onResetCodeGenerated,
 }: AuthRouterDeps) {
   const router = express.Router();
@@ -1105,6 +1108,95 @@ export function createAuthRouter({
       }
     }
   );
+
+  /**
+   * Self-service account deletion. The current password is required so a
+   * borrowed session cannot destroy the account, and the user row is removed
+   * inside one transaction: every related table uses ON DELETE CASCADE, so
+   * memberships, messages, sessions and owned classrooms disappear with it.
+   * Uploaded bytes live on disk outside SQLite and are removed afterwards,
+   * best effort, because a failed unlink must not resurrect the account.
+   */
+  router.delete("/me", authenticateUser, profileLimiter, async (rawReq, res, next) => {
+    try {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["password"])) return;
+
+      const password = typeof req.body?.password === "string" ? req.body.password : "";
+      if (!password || password.length > MAX_PASSWORD_LENGTH) {
+        res.status(400).json({
+          code: "INVALID_CURRENT_PASSWORD",
+          detail: "Введите текущий пароль, чтобы удалить аккаунт.",
+        });
+        return;
+      }
+
+      const current = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user!.id) as
+        | UserRecord
+        | undefined;
+      if (!current) {
+        res.status(401).json({ code: "UNAUTHORIZED", detail: "Пользователь не найден." });
+        return;
+      }
+
+      if (!(await verifyPassword(password, current.password_hash))) {
+        res.status(400).json({
+          code: "INVALID_CURRENT_PASSWORD",
+          detail: "Неверный пароль. Введите текущий пароль, чтобы удалить аккаунт.",
+        });
+        return;
+      }
+
+      const uploadedFiles = new Set<string>();
+      const messageRows = db
+        .prepare(
+          `SELECT image_path AS file_path FROM messages
+           WHERE image_path IS NOT NULL
+             AND (sender_id = ? OR classroom_id IN (SELECT id FROM classrooms WHERE owner_id = ?))`
+        )
+        .all(current.id, current.id) as Array<{ file_path: string }>;
+      const scheduleRows = db
+        .prepare(
+          `SELECT file_path FROM class_schedule_images
+           WHERE uploader_id = ?
+              OR classroom_id IN (SELECT id FROM classrooms WHERE owner_id = ?)`
+        )
+        .all(current.id, current.id) as Array<{ file_path: string }>;
+      for (const row of [...messageRows, ...scheduleRows]) {
+        if (row.file_path) uploadedFiles.add(row.file_path);
+      }
+
+      db.transaction(() => {
+        db.prepare("DELETE FROM users WHERE id = ?").run(current.id);
+      })();
+
+      for (const filePath of uploadedFiles) {
+        try {
+          removeStoredImage(uploadDir, filePath);
+        } catch {
+          // Orphaned image bytes are safe to leave behind; the rows are gone.
+        }
+      }
+
+      try {
+        fs.mkdirSync(avatarDir, { recursive: true });
+        const versionPrefix = `${current.id}-`;
+        const legacyNames = new Set([`${current.id}.jpg`, `${current.id}.png`]);
+        for (const entry of fs.readdirSync(avatarDir)) {
+          if (entry.startsWith(versionPrefix) || legacyNames.has(entry)) {
+            fs.rmSync(path.join(avatarDir, entry), { force: true });
+          }
+        }
+      } catch {
+        // Same best-effort policy as the image cleanup above.
+      }
+
+      res.clearCookie(SESSION_COOKIE_NAME, getCookieOptions(req, false));
+      res.json({ success: true, message: "Аккаунт удалён." });
+    } catch (err) {
+      next(err);
+    }
+  });
 
   router.post("/logout", (rawReq, res) => {
     const req = rawReq as AppRequest;

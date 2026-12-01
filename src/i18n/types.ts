@@ -48,6 +48,14 @@ export interface Translations {
   current_password_required: string;
   new_password_hint: string;
   account_security_note: string;
+  account_danger_zone: string;
+  delete_account: string;
+  delete_account_desc: string;
+  delete_account_password: string;
+  delete_account_confirm_title: string;
+  delete_account_confirm_desc: string;
+  delete_account_confirm: string;
+  deleting_account: string;
   close: string;
   chat_title: string;
   chat_subtitle: string;

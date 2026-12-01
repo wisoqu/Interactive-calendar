@@ -24,6 +24,9 @@ Represents an individual who can authenticate and participate in shared groups.
 * `onboarding_completed_at`: UTC timestamp set when a new account finishes or skips the full-screen onboarding. Existing accounts were marked complete by migration v11.
 * `created_at`: UTC ISO-8601 timestamp of account creation.
 
+#### Account deletion
+A user is the aggregate root of their own data. `DELETE /api/auth/me` verifies the current password and deletes the `users` row in one transaction; cascades remove the profile, sessions, memberships, messages, direct messages, reactions, read cursors, preferences, key dates and push subscriptions. Groups where the account is `owner_id` are deleted as well, taking their events, members, store cards, bans and photos with them. Disk files are not part of SQLite, so avatar revisions and the account's chat/schedule images are unlinked explicitly after the commit, best effort. There is no soft-delete or tombstone: the username and email become free for a future registration, and old credentials stop working immediately.
+
 ### Classroom (`classrooms`)
 An academic class, club, or school group containing events and members.
 * `id`: unique string identifier (`cr_...`).

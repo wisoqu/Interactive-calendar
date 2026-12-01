@@ -932,8 +932,28 @@ async function main() {
     assert.match(avatar, /<img/);
   });
 
-  assert.equal(passed, 17);
-  console.log("\nALL 17 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  await step("Account deletion exposes a confirmed, password-gated danger zone", () => {
+    const root = process.cwd();
+    const account = fs.readFileSync(path.join(root, "src/components/AccountModal.tsx"), "utf8");
+    assert.match(account, /id="account-danger-zone"/);
+    assert.match(account, /id="account-delete-password"/);
+    assert.match(account, /type="password"/);
+    assert.match(account, /id="account-delete-btn"/);
+    assert.match(account, /account-delete-confirm/);
+    assert.match(account, /await apiClient\.deleteAccount\(deletePassword\)/);
+    assert.match(account, /await logout\(\)/, "the local session is cleared after deletion");
+    assert.match(account, /min-h-11/, "the destructive button keeps a thumb-sized target");
+
+    const client = fs.readFileSync(path.join(root, "src/api/client.ts"), "utf8");
+    assert.match(client, /async deleteAccount\(password: string\)/);
+    assert.match(client, /"\/auth\/me", \{\s*method: "DELETE"/);
+
+    const confirm = fs.readFileSync(path.join(root, "src/components/ConfirmModal.tsx"), "utf8");
+    assert.match(confirm, /z-\[120\]/, "the confirm layer sits above the account modal");
+  });
+
+  assert.equal(passed, 18);
+  console.log("\nALL 18 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 
