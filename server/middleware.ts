@@ -508,6 +508,9 @@ export function createAuthenticateUser(db: Database.Database): RequestHandler {
       email: user.email || undefined,
       avatar_url: avatarUrlFor(user.id, user.avatar_version),
       last_seen_at: presence || user.last_seen_at || null,
+      bio: user.bio || null,
+      birth_date: user.birth_date || null,
+      onboarding_completed: Boolean(user.onboarding_completed_at),
     };
     next();
   };

@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  ExternalLink,
   Trash2,
   X,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import {
 import { AnalogClockPicker } from "./AnalogClockPicker.tsx";
 import { EVENT_COLOR_OPTIONS } from "../../utils/eventColors.ts";
 import { EVENT_TYPE_OPTIONS, REMINDER_OPTIONS, colorForEventType } from "../../utils/eventTypes.ts";
+import { googleCalendarEventUrl } from "../../utils/googleCalendar.ts";
 
 interface EventEditorModalProps {
   open: boolean;
@@ -193,6 +195,18 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, clockTarget, dateTarget, onClose]);
 
+  const googleUrl = useMemo(
+    () =>
+      editingEventId
+        ? googleCalendarEventUrl({
+            title: title.trim(),
+            description: desc.trim(),
+            starts_at: startsAt,
+            ends_at: endsAt,
+          })
+        : "",
+    [editingEventId, title, desc, startsAt, endsAt]
+  );
   const startParts = useMemo(() => splitLocalValue(startsAt, "10:00"), [startsAt]);
   const endParts = useMemo(() => splitLocalValue(endsAt, "11:00"), [endsAt]);
 
@@ -489,6 +503,20 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
               className="block w-full rounded-xl border border-zinc-200/90 bg-white/80 px-3 py-2 text-sm font-medium text-zinc-900 shadow-sm outline-none transition placeholder-zinc-400 focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
             />
           </div>
+
+          {googleUrl && (
+            <a
+              id="editor-google-link"
+              href={googleUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1a73e8] px-3 py-3 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#1765cc]"
+            >
+              <ExternalLink className="h-4 w-4" />
+              {t.calendar_google_add}
+            </a>
+          )}
+
 
           <div>
             <span className="mb-1.5 block text-xs font-bold text-zinc-700 dark:text-zinc-300">

@@ -37,7 +37,7 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
 │  messages · chat_read_state · direct_messages · DM read     │
 │  state · DM preferences · class_chat_mutes · class_board_   │
 │  items · event_reminders · ICS tokens · push subscriptions  │
-│                    schema_migrations (v10)                   │
+│                    schema_migrations (v11)                   │
 │        Persisted in ./data/calendar_db.sqlite + avatars/    │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -54,7 +54,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
    * `src/utils/board.ts`: Pure store logic — pinned/dated sort order, kind filters, `YYYY-MM-DD` formatting without timezone drift, date tone (today/past/future), drag bounds (`clampBoardPosition`) and card-size constants.
    * `src/components/board/BoardItemEditor.tsx`: modal editor for store cards (kind, title, body, date, colour, pin); `src/pages/StorePage.tsx` renders the filterable list and the dotted drag-and-drop board with stacked layers, author/admin controls and a 200-card ceiling.
    * `src/components/calendar/*`: Modular calendar subcomponents (`MonthGridView`, `WeekGridView`, `EventListView`, `EventEditorModal`, `EventViewModal`, `AnalogClockPicker`) plus shared `ConfirmModal` and `NoticeModal`. `AnalogClockPicker` provides draggable hour/minute hands, hour/minute modes and a numeric fallback; Russian uses a 24-hour dial without AM/PM, while the other six languages use a 12-hour dial with an AM/PM switch. Its geometry (including `angleToHour24` / `hourToAngle24`) lives in `src/utils/clock.ts`.
-   * `src/i18n/*`: Seven dictionaries (Russian, English, Korean, Japanese, Chinese, French, Arabic), 437 keys each, the language catalogue in `languages.ts`, and `resolveLanguage()` for safe fallback. Arabic switches the document to `dir="rtl"`.
+   * `src/i18n/*`: Seven dictionaries (Russian, English, Korean, Japanese, Chinese, French, Arabic), 484 keys each, the language catalogue in `languages.ts`, and `resolveLanguage()` for safe fallback. Arabic switches the document to `dir="rtl"`.
    * `src/store/AuthContext.tsx`: Restores active user session via `GET /api/auth/me`, deduplicates concurrent classroom refreshes, and preserves sessions on transient network blips.
    * `src/store/ThemeLanguageContext.tsx`: Manages the selected language (`<html lang>`, `<html dir>`, date formatting), Light/Dark theme state, and persistence in `localStorage`. All seven languages are first-class; there is no RU↔EN toggle.
    * `src/components/LanguagePicker.tsx`: Accessible popup listing all seven languages — changing the language opens a dialog rather than flipping a binary switch.
@@ -85,7 +85,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
 
 1. `securityHeadersMiddleware` adds `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, a focused production CSP (`script-src 'self'`, `frame-ancestors`, `base-uri`, `object-src`, `form-action`), `Cache-Control: no-store` for API responses, and `Strict-Transport-Security` (only over HTTPS).
 2. `originPolicyMiddleware` rejects cross-origin API reads and preflights with `403 CORS_REJECTED`, returns `204` for same-origin `OPTIONS`, and validates `Referer` on state-changing requests that omit `Origin`. No `Access-Control-Allow-*` header is ever emitted. It runs before JSON parsing so rejected cross-origin bodies cost no CPU.
-3. `express.json({ limit: "256kb", strict: true })` rejects oversized payloads with `413 PAYLOAD_TOO_LARGE`; the generated Nginx config caps bodies at `1M`.
+3. `express.json({ limit: "256kb", strict: true })` rejects oversized payloads with `413 PAYLOAD_TOO_LARGE`; the generated Nginx config caps bodies at `8M`.
 4. `cookieParserMiddleware` parses the `session_id` cookie without external session middleware.
 5. Route-level rate limiters run before validation/password hashing. Keys are scoped to username/email (login/reset) and to the authenticated user (invite-code joining) so a shared school NAT does not lock out a whole class; additional per-IP all-attempt and failed-credential login gates stop username spraying. Login uses a dummy PBKDF2 hash for unknown accounts to avoid timing enumeration.
 6. `createAuthenticateUser` resolves the server-side session and rejects revoked/expired sessions.
@@ -94,7 +94,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 46 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, membership-removal cleanup, shared-store CRUD/ordering/permissions/capacity, deleted-message cursors, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v10, registration hardening/modes, avatars, account settings, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
+* `tests/verify.ts` – 48 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, membership-removal cleanup, shared-store CRUD/ordering/permissions/capacity, deleted-message cursors, password reset, WAL/cascade, rate limits, proxy trust, HSTS, payload limits, schema v11, registration hardening/modes, avatars, account settings, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration).
 * `tests/frontend.tsx` – 11 jsdom DOM checks for presence labels, the six-reaction picker, read receipts, the floating notification window, proportional week/month event heights, store ordering/filter/bounds/date helpers, store card actions and the card editor.
 * `tests/install-sim.sh` – 89 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.

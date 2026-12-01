@@ -60,7 +60,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ---
 
 ## ADR-9: Seven Client-Side Dictionaries Instead of Runtime Translation Services
-* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 437 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
+* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 484 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
 * **Context**: The application must work on an isolated VPS without third-party APIs, and switching languages must be instant and work offline. A translation service or server-side rendering would add network dependencies and complicate caching.
 * **Consequence**: No runtime translation cost and no external availability risk. The trade-off is an explicit key checklist: every new UI string must be added to all seven dictionaries, which is enforced by the dictionary audit test. Email templates and raw API `detail` strings remain RU/EN; other locales fall back to English by design.
 
@@ -83,7 +83,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ## ADR-12: Transactional Schema Migrations and a Single Update Command
 * **Decision**: Track schema changes in `server/migrations.ts` with a `schema_migrations` journal, apply each migration in a transaction at startup, expose the current version at `GET /api/health/db`, and make `update.sh` the documented upgrade path (backup → `git pull --ff-only` → rebuild → healthcheck → rollback hints).
 * **Context**: Earlier releases used `CREATE TABLE IF NOT EXISTS` plus ad-hoc `ALTER TABLE` in `try/catch`. That worked for additive changes but left no record of what had been applied, and updates relied on rerunning the installer without an automatic backup.
-* **Consequence**: Upgrades are idempotent and observable, schema version 10 is verifiable from a single curl, and a failed update leaves both the previous commit and a consistent archive available for rollback. `install.sh --yes` remains only for non-git installations and infrastructure changes.
+* **Consequence**: Upgrades are idempotent and observable, schema version 11 is verifiable from a single curl, and a failed update leaves both the previous commit and a consistent archive available for rollback. `install.sh --yes` remains only for non-git installations and infrastructure changes.
 
 ---
 
@@ -107,3 +107,9 @@ This document records the key engineering decisions behind the Interactive Calen
 * **Decision**: Model the class store as a flat, classroom-scoped set of cards in one `class_board_items` table. Each card carries its own `x`/`y`/`z`, `pinned` flag and optional calendar date, instead of using chat messages, ordered sections, or a separate table per column. The API caps a classroom at 200 cards and validates all coordinates.
 * **Context**: The request was explicitly “not just a chat”: important dates and pinned instructions must be scannable as a list and arrangeable as a board, with drag, delete, pin and stacking controlled by authors and administrators. A section/column model would add joins and migration surface without helping a class of 30; a free-form board gives the same grouping through placement and layers. Storing drag results as absolute integers also makes the client optimistic update trivial.
 * **Consequence**: One additive migration (v10), one small router and one table. Cards are independent from calendar events and chat messages, so a card cannot silently alter the schedule, and deleting it cannot delete an event. The trade-off is that the board is not responsive in the same coordinate system — the canvas has a 780 px minimum and scrolls horizontally on phones, while the list view remains the primary mobile reading surface. A future section feature can add a nullable `section_id` without rewriting existing cards.
+
+## 2026-11-28 — Profile, key dates and expiring photos (v11)
+
+* **Decision**: Store bio and birthday on `users`, personal dates in `user_key_dates`, daily schedule photos in `class_schedule_images`, and chat attachments as nullable image columns on `messages`. Photos are validated by magic bytes, written with mode `0600` under `data/uploads`, and served only through membership-checked routes.
+* **Rationale**: The existing avatar path already accepts a small JSON data URL and re-detects the real format, so it avoids a multipart dependency and cannot be tricked by a renamed file. Storing the expiry timestamp lets every read hide expired content even before the hourly cleanup, while cleanup still removes bytes from disk. Schedule photos use one row per classroom/day and overwrite the previous file; chat photos keep the message shell so the conversation remains understandable after the image disappears.
+* **Consequence**: Chat images live exactly seven days; schedule images expire at the start of the following UTC day. Uploads need a larger JSON ceiling only on two routes, and Nginx `client_max_body_size` rises to 8 MB. Bio is visible to shared-class members; birthday and key dates stay private. Registration creates a session immediately, and onboarding is skippable with `onboarding_completed_at`.

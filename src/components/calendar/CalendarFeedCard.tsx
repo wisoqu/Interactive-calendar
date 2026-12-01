@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { CalendarPlus, Check, Copy, Link2, RefreshCw, Trash2 } from "lucide-react";
+import { CalendarPlus, Check, Copy, ExternalLink, Link2, RefreshCw, Trash2 } from "lucide-react";
 import { apiClient, type CalendarFeedInfo } from "../../api/client.ts";
 import { useThemeLanguage } from "../../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../../utils/errorMessages.ts";
 import { copyTextWithFallback } from "../../utils/clipboard.ts";
+
+export function googleCalendarUrlFor(feedUrl: string): string {
+  if (!feedUrl) return "";
+  const webcalUrl = feedUrl.replace(/^https?:\/\//, "webcal://");
+  return `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(webcalUrl)}`;
+}
 
 interface CalendarFeedCardProps {
   /** Render as a collapsible block so it fits the calendar page without noise. */
@@ -47,6 +53,8 @@ export const CalendarFeedCard: React.FC<CalendarFeedCardProps> = ({ collapsible 
     }
   })();
 
+  const googleCalendarUrl = googleCalendarUrlFor(feedUrl);
+
   const createFeed = async (rotate: boolean) => {
     setLoading(true);
     setMessage(null);
@@ -88,14 +96,32 @@ export const CalendarFeedCard: React.FC<CalendarFeedCardProps> = ({ collapsible 
 
       {feedUrl ? (
         <>
-          <input
-            id="calendar-feed-url"
-            readOnly
-            value={feedUrl}
-            onFocus={(event) => event.target.select()}
-            className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 font-mono text-[10px] text-zinc-700 outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-          />
-          <div className="grid grid-cols-2 gap-1.5">
+          <a
+            id="calendar-google-link"
+            href={googleCalendarUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#1a73e8] px-3 py-2.5 text-[11px] font-extrabold text-white shadow-sm transition hover:bg-[#1765cc]"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {t.calendar_google_add}
+          </a>
+          <p className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+            {t.calendar_google_hint}
+          </p>
+          <details className="rounded-xl border border-zinc-200 dark:border-zinc-700">
+            <summary className="cursor-pointer px-2.5 py-2 text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+              {t.calendar_feed_copy}
+            </summary>
+            <div className="space-y-2 p-2.5 pt-0">
+              <input
+                id="calendar-feed-url"
+                readOnly
+                value={feedUrl}
+                onFocus={(event) => event.target.select()}
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-2 font-mono text-[10px] text-zinc-700 outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+              />
+              <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => void copyFeed()}
@@ -118,6 +144,8 @@ export const CalendarFeedCard: React.FC<CalendarFeedCardProps> = ({ collapsible 
               {t.calendar_feed_rotate}
             </button>
           </div>
+            </div>
+          </details>
           <button
             type="button"
             disabled={loading}

@@ -31,7 +31,7 @@ sudo bash /opt/interactive-calendar/update.sh
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health/db
-# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":10}
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":11}
 
 cd /opt/interactive-calendar
 docker compose ps
@@ -41,7 +41,7 @@ docker compose logs --tail=120
 Признаки успешного обновления:
 
 * контейнер в состоянии `healthy`;
-* `schema_version` равен **10**;
+* `schema_version` равен **11**;
 * в логах нет `SQLITE_ERROR`, `Migration failed` или циклических перезапусков;
 * существующие пользователи входят, группы и события на месте, история чата и личных сообщений доступна;
 * вкладка «Хранилище» открывается и позволяет создать карточку; у старых групп она пустая.
@@ -60,7 +60,7 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:3000/api/health/db
 ```
 
-Ожидаемый ответ содержит `"schema_version": 10`. После этого `update.sh` появится в каталоге, и все следующие обновления — одна команда.
+Ожидаемый ответ содержит `"schema_version": 11`. После этого `update.sh` появится в каталоге, и все следующие обновления — одна команда.
 
 Если в старой установке нет и `backup.sh`, сделайте архив вручную:
 
@@ -150,13 +150,25 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:3000/api/health/db
 ```
 
-Если `curl` показывает `"schema_version": 10`, приложение стартовало и миграции применились. Если нет:
+Если `curl` показывает `"schema_version": 11`, приложение стартовало и миграции применились. Если нет:
 
 ```bash
 docker compose ps
 docker compose logs --tail=120
 df -h
 ```
+
+### Если фотографии в чате или расписании не загружаются
+
+Начиная со схемы v11 приложение принимает фото до 2 МБ (чат) и 3 МБ (расписание) в JSON. Старый конфиг Nginx с `client_max_body_size 1M` отклонит такой запрос ещё до приложения. Проверьте и поднимите лимит:
+
+```bash
+grep client_max_body_size /etc/nginx/sites-available/interactive-calendar
+sudo sed -i 's/client_max_body_size .*/client_max_body_size 8M;/' /etc/nginx/sites-available/interactive-calendar
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+`update.sh` предупреждает об этом автоматически. Новые установки получают `8M` сразу.
 
 ## Откат
 

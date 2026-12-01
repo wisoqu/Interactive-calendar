@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import type { BoardItem } from "../src/types.ts";
+import type { BoardItem, ClassScheduleImage } from "../src/types.ts";
+import fs from "node:fs";
+import path from "node:path";
 
 /**
  * Focused DOM tests for the pieces that are easy to regress visually:
@@ -41,6 +43,11 @@ async function main() {
   const { WeekAgendaView } = await import("../src/components/calendar/WeekAgendaView.tsx");
   const { EventViewModal } = await import("../src/components/calendar/EventViewModal.tsx");
   const { BoardItemEditor } = await import("../src/components/board/BoardItemEditor.tsx");
+  const { SchedulePhotoBar } = await import("../src/components/calendar/SchedulePhotoBar.tsx");
+  const { SchedulePhotoDialog } = await import("../src/components/calendar/SchedulePhotoDialog.tsx");
+  const { googleCalendarUrlFor } = await import("../src/components/calendar/CalendarFeedCard.tsx");
+  const { googleCalendarEventUrl } = await import("../src/utils/googleCalendar.ts");
+  const { remainingRetention, dataUrlByteSize } = await import("../src/utils/imageUpload.ts");
   const { CardBody } = await import("../src/pages/StorePage.tsx");
   const {
     clampBoardPosition,
@@ -302,6 +309,12 @@ async function main() {
         }}
       />
     );
+    const googleLink = container.querySelector("#event-google-link") as HTMLAnchorElement | null;
+    assert.ok(googleLink, "event details offer a Google Calendar deep link");
+    assert.match(googleLink.href, /action=TEMPLATE/);
+    assert.match(googleLink.href, /dates=\d{8}T\d{6}Z%2F\d{8}T\d{6}Z/);
+    assert.equal(googleLink.target, "_blank");
+
     const buttons = Array.from(container.querySelectorAll("button"));
     const going = buttons.find((button) => (button.textContent || "").includes("I'm going"));
     const notGoing = buttons.find((button) => (button.textContent || "").includes("Can't go"));
@@ -587,8 +600,159 @@ async function main() {
     await view.unmount();
   });
 
-  assert.equal(passed, 11);
-  console.log("\nALL 11 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  await step("Schedule bubbles show day photos, add actions and mobile scrolling", async () => {
+    const monday = new Date(2027, 2, 2);
+    const tuesday = new Date(2027, 2, 3);
+    const viewed: string[] = [];
+    const added: string[] = [];
+    const image: ClassScheduleImage = {
+      id: "sch_test",
+      classroom_id: "c1",
+      date_at: "2027-03-02",
+      uploader_id: "u1",
+      uploader_username: "teacher",
+      uploader_display_name: "Teacher",
+      image_url: "/api/classrooms/c1/schedule/sch_test/image",
+      expires_at: "2027-03-03T00:00:00.000Z",
+      created_at: "2027-03-02T08:00:00.000Z",
+    };
+    const view = await render(
+      <SchedulePhotoBar
+        days={[monday, tuesday]}
+        images={[image]}
+        canManage
+        lang="en"
+        t={en}
+        onAdd={(day) => added.push(String(day.getDate()))}
+        onView={(item) => viewed.push(item.id)}
+        onDelete={() => undefined}
+      />
+    );
+    assert.ok(container.querySelector("#schedule-photo-bar"));
+    assert.ok(container.querySelector("#schedule-day-2027-03-02"));
+    const thumb = container.querySelector("#schedule-day-2027-03-02 img") as HTMLImageElement;
+    assert.equal(thumb.getAttribute("src"), image.image_url);
+    const viewButton = thumb.closest("button") as HTMLButtonElement;
+    await act(async () => {
+      viewButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.deepEqual(viewed, ["sch_test"]);
+    const addButton = container.querySelector("#schedule-day-2027-03-03 button") as HTMLButtonElement;
+    assert.ok(addButton);
+    await act(async () => {
+      addButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.deepEqual(added, ["3"]);
+    assert.match(
+      container.querySelector("#schedule-photo-bar > div:last-child")?.className || "",
+      /overflow-x-auto/,
+      "the seven bubbles scroll horizontally on phones"
+    );
+    await view.unmount();
+
+    const dialog = await render(
+      <SchedulePhotoDialog
+        open
+        date={monday}
+        image={null}
+        canManage
+        t={en}
+        busy={false}
+        error={null}
+        onClose={() => undefined}
+        onUpload={async () => undefined}
+        onDelete={async () => undefined}
+      />
+    );
+    assert.ok(container.querySelector("#schedule-photo-dialog"));
+    assert.ok(container.querySelector("#schedule-photo-input"));
+    assert.match(container.textContent || "", /No schedule photo for this day/);
+    await dialog.unmount();
+  });
+
+  await step("Photo countdown, cheap byte estimate and Google Calendar deep link", () => {
+    const soon = new Date(Date.now() + (3 * 24 * 60 + 2 * 60) * 60_000).toISOString();
+    const remaining = remainingRetention(soon);
+    assert.equal(remaining.expired, false);
+    assert.equal(remaining.days, 3);
+    assert.equal(remaining.hours, 2);
+    assert.equal(remainingRetention(new Date(Date.now() - 1000).toISOString()).expired, true);
+    assert.equal(remainingRetention(null).expired, true);
+
+    assert.equal(dataUrlByteSize("data:image/png;base64,AAAA"), 3);
+    assert.equal(dataUrlByteSize("data:image/png;base64,AAA="), 2);
+
+    const google = googleCalendarUrlFor("https://example.com/ics/feed.ics");
+    assert.match(google, /^https:\/\/calendar\.google\.com\/calendar\/render\?cid=/);
+    assert.match(google, /webcal%3A%2F%2Fexample\.com%2Fics%2Ffeed\.ics/);
+    assert.equal(googleCalendarUrlFor(""), "");
+
+    const eventUrl = googleCalendarEventUrl({
+      title: "Физика: зачёт",
+      description: "Кабинет 302",
+      starts_at: "2027-03-02T09:00:00.000Z",
+      ends_at: "2027-03-02T10:30:00.000Z",
+    });
+    const parsed = new URL(eventUrl);
+    assert.equal(parsed.origin + parsed.pathname, "https://calendar.google.com/calendar/render");
+    assert.equal(parsed.searchParams.get("action"), "TEMPLATE");
+    assert.equal(parsed.searchParams.get("text"), "Физика: зачёт");
+    assert.equal(parsed.searchParams.get("dates"), "20270302T090000Z/20270302T103000Z");
+    assert.equal(parsed.searchParams.get("details"), "Кабинет 302");
+    assert.equal(
+      googleCalendarEventUrl({
+        title: "Broken",
+        starts_at: "not-a-date",
+        ends_at: "2027-03-02T10:30:00.000Z",
+      }),
+      ""
+    );
+  });
+
+  await step("Fullscreen profile, onboarding and chat photo guardrails are wired", () => {
+    const root = process.cwd();
+    const account = fs.readFileSync(path.join(root, "src/components/AccountModal.tsx"), "utf8");
+    assert.match(account, /h-\[100dvh\]/, "profile dialog fills the phone viewport");
+    assert.match(account, /account-bio-input/);
+    assert.match(account, /account-birth-date-input/);
+    assert.match(account, /KeyDatesEditor/);
+    assert.match(account, /account-modal-close/);
+
+    const onboarding = fs.readFileSync(path.join(root, "src/components/OnboardingModal.tsx"), "utf8");
+    assert.match(onboarding, /id="onboarding-modal"/);
+    assert.match(onboarding, /id="onboarding-bio"/);
+    assert.match(onboarding, /id="onboarding-birth-date"/);
+    assert.match(onboarding, /id="onboarding-skip"/);
+    assert.match(onboarding, /onboarding-finish/);
+    assert.match(onboarding, /#\/classroom\/\$\{encodeURIComponent\(target\.id\)\}\/calendar/);
+    assert.match(onboarding, /min-h-\[44px\]/, "onboarding buttons keep thumb-sized targets");
+
+    const editor = fs.readFileSync(path.join(root, "src/components/calendar/EventEditorModal.tsx"), "utf8");
+    assert.match(editor, /id="editor-google-link"/);
+    assert.match(editor, /googleCalendarEventUrl/);
+
+    const css = fs.readFileSync(path.join(root, "src/index.css"), "utf8");
+    assert.match(css, /font-size: 16px !important/, "phone inputs avoid iOS auto-zoom");
+
+    const authPage = fs.readFileSync(path.join(root, "src/pages/AuthPage.tsx"), "utf8");
+    assert.match(authPage, /const registered = await apiClient\.register/);
+    assert.match(authPage, /applyUser\(registered\)/);
+
+    const chat = fs.readFileSync(path.join(root, "src/components/ChatPanel.tsx"), "utf8");
+    assert.match(chat, /id="chat-attach-photo"/);
+    assert.match(chat, /id="chat-photo-input"/);
+    assert.match(chat, /chat_photo_expires/);
+    assert.match(chat, /\?download=1/);
+    assert.match(chat, /h-\[44px\]/, "photo/send controls keep a thumb-sized target");
+
+    const calendar = fs.readFileSync(path.join(root, "src/pages/CalendarPage.tsx"), "utf8");
+    assert.match(calendar, /SchedulePhotoBar/);
+    assert.match(calendar, /SchedulePhotoDialog/);
+    assert.match(calendar, /open-schedule-photo-btn/);
+  });
+
+  assert.equal(passed, 14);
+  console.log("\nALL 14 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

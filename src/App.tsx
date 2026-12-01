@@ -11,6 +11,7 @@ import { ChatPanel } from "./components/ChatPanel.tsx";
 import { NotificationWindow, type NotificationPayload } from "./components/NotificationWindow.tsx";
 import { LanguagePickerButton } from "./components/LanguagePicker.tsx";
 import { AccountModal } from "./components/AccountModal.tsx";
+import { OnboardingModal } from "./components/OnboardingModal.tsx";
 import { Avatar } from "./components/Avatar.tsx";
 import { displayNameOf } from "./utils/displayName.ts";
 import type { Classroom } from "./types.ts";
@@ -456,6 +457,8 @@ const ClassroomDashboard: React.FC = () => {
       {user && (
         <AccountModal open={accountOpen} user={user} onClose={closeAccount} />
       )}
+
+      {user?.onboarding_completed === false && <OnboardingModal />}
     </div>
   );
 };

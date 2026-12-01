@@ -452,6 +452,54 @@ export interface Translations {
   board_no_date: string;
 
 
+  profile_details_title: string;
+  profile_details_desc: string;
+  bio_label: string;
+  bio_help: string;
+  bio_placeholder: string;
+  birth_date_label: string;
+  birth_date_help: string;
+  key_dates_title: string;
+  key_dates_desc: string;
+  key_date_title_label: string;
+  key_date_date_label: string;
+  key_date_recurring: string;
+  key_date_recurring_short: string;
+  key_date_add: string;
+  key_date_empty: string;
+  key_date_delete: string;
+  key_date_saved: string;
+  key_date_limit: string;
+  onboarding_title: string;
+  onboarding_desc: string;
+  onboarding_welcome: string;
+  onboarding_skip: string;
+  onboarding_continue: string;
+  onboarding_finish: string;
+  onboarding_profile_hint: string;
+  onboarding_feature_calendar: string;
+  onboarding_feature_chat: string;
+  onboarding_feature_photos: string;
+  onboarding_feature_schedule: string;
+  chat_attach_photo: string;
+  chat_photo_expires: string;
+  chat_photo_expires_soon: string;
+  chat_photo_expired: string;
+  chat_photo_download: string;
+  chat_photo_too_large: string;
+  chat_photo_uploading: string;
+  schedule_title: string;
+  schedule_add: string;
+  schedule_upload_hint: string;
+  schedule_empty: string;
+  schedule_expires: string;
+  schedule_delete: string;
+  schedule_uploaded: string;
+  schedule_only_admins: string;
+  schedule_label: string;
+  calendar_google_add: string;
+  calendar_google_hint: string;
+
   // Duration labels
   duration_h: string;
   duration_m: string;

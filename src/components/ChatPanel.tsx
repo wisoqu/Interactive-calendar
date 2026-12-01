@@ -7,7 +7,9 @@ import {
   BellOff,
   Check,
   ChevronRight,
+  Download,
   GripVertical,
+  ImagePlus,
   Loader2,
   Lock,
   MessageSquare,
@@ -35,6 +37,7 @@ import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { displayNameOf } from "../utils/displayName.ts";
 import { isOnline } from "../utils/presence.ts";
 import { mergeMessageWindow, optimisticReactions } from "../utils/reactions.ts";
+import { prepareImageDataUrl, remainingRetention } from "../utils/imageUpload.ts";
 import {
   CHAT_WINDOW_STORAGE_KEY,
   clampChatWindowGeometry,
@@ -119,6 +122,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const [classHasMore, setClassHasMore] = useState(false);
   const [classNextBefore, setClassNextBefore] = useState<string | null>(null);
   const [classDraft, setClassDraft] = useState("");
+  const [classPhoto, setClassPhoto] = useState<string | null>(null);
+  const [classPhotoBusy, setClassPhotoBusy] = useState(false);
   const [classError, setClassError] = useState<string | null>(null);
 
   // Direct messages
@@ -145,6 +150,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const classPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const classPollBusyRef = useRef(false);
   const dmPollBusyRef = useRef(false);
   const classPollControllerRef = useRef<AbortController | null>(null);
@@ -821,18 +827,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const sendClassMessage = async (event?: React.FormEvent) => {
     event?.preventDefault();
     const body = classDraft.trim();
-    if (!body || classSending || !chatEnabled) return;
+    if ((!body && !classPhoto) || classSending || classPhotoBusy || !chatEnabled) return;
 
     setClassSending(true);
     setClassError(null);
     try {
-      const message = await apiClient.sendChatMessage(classroomId, body);
+      const message = await apiClient.sendChatMessage(classroomId, body, classPhoto);
       setClassMessages((prev) => {
         if (prev.some((item) => item.id === message.id)) return prev;
         return [...prev, message];
       });
       latestClassIdRef.current = message.id;
       setClassDraft("");
+      setClassPhoto(null);
       scrollToBottom();
       await markClassRead();
     } catch (err) {
@@ -840,6 +847,58 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     } finally {
       setClassSending(false);
     }
+  };
+
+  const handleClassPhotoFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setClassError(null);
+    setClassPhotoBusy(true);
+    try {
+      const prepared = await prepareImageDataUrl(file);
+      setClassPhoto(prepared);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      setClassError(message === "IMAGE_TOO_LARGE" ? t.chat_photo_too_large : t.chat_photo_too_large);
+    } finally {
+      setClassPhotoBusy(false);
+    }
+  };
+
+  const renderPhotoRetention = (message: ChatMessage) => {
+    if (message.image_url) {
+      const remaining = remainingRetention(message.image_expires_at, Date.now());
+      if (remaining.expired) return null;
+      const label =
+        remaining.days > 0
+          ? t.chat_photo_expires
+              .replace("{days}", String(remaining.days))
+              .replace("{hours}", String(remaining.hours))
+          : t.chat_photo_expires_soon;
+      return (
+        <span className="mt-1 flex flex-wrap items-center gap-1.5 pl-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+          <span>{label}</span>
+          <a
+            href={`${message.image_url}?download=1`}
+            download
+            className="inline-flex items-center gap-0.5 rounded-full border border-amber-500/40 bg-amber-50 px-1.5 py-0.5 font-bold text-amber-800 transition hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-200"
+            title={t.chat_photo_download}
+          >
+            <Download className="h-2.5 w-2.5" />
+            {t.chat_photo_download}
+          </a>
+        </span>
+      );
+    }
+    if (message.image_expired) {
+      return (
+        <span className="mt-1 block pl-1 text-[10px] font-semibold text-zinc-400 dark:text-zinc-500">
+          {t.chat_photo_expired}
+        </span>
+      );
+    }
+    return null;
   };
 
   const sendDirectMessage = async (event?: React.FormEvent) => {
@@ -1481,14 +1540,47 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                                 </span>
                               )}
                               <div
-                                className={`whitespace-pre-wrap break-words px-3.5 py-2 text-[12px] leading-relaxed shadow-sm ${
+                                className={`break-words shadow-sm ${
+                                  message.image_url || message.image_expired ? "p-1.5" : "whitespace-pre-wrap px-3.5 py-2 text-[12px] leading-relaxed"
+                                } ${
                                   mine
                                     ? "rounded-2xl rounded-br-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
                                     : "rounded-2xl rounded-bl-md border border-zinc-200/80 bg-white/90 text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800/90 dark:text-zinc-100"
                                 }`}
                               >
-                                {message.body}
+                                {message.image_url && (
+                                  <a
+                                    href={message.image_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="block overflow-hidden rounded-xl bg-black/10"
+                                  >
+                                    <img
+                                      src={message.image_url}
+                                      alt={t.chat_attach_photo}
+                                      width={message.image_width || undefined}
+                                      height={message.image_height || undefined}
+                                      loading="lazy"
+                                      className="max-h-64 w-full object-contain"
+                                    />
+                                  </a>
+                                )}
+                                {message.body && (
+                                  <div
+                                    className={`whitespace-pre-wrap px-2 py-1.5 text-[12px] leading-relaxed ${
+                                      message.image_url ? "" : "px-0 py-0"
+                                    }`}
+                                  >
+                                    {message.body}
+                                  </div>
+                                )}
+                                {!message.image_url && message.image_expired && (
+                                  <div className="px-2 py-1.5 text-[11px] font-semibold opacity-75">
+                                    {t.chat_photo_expired}
+                                  </div>
+                                )}
                               </div>
+                              {renderPhotoRetention(message)}
                               <ReactionBar
                                 reactions={message.reactions}
                                 mine={mine}
@@ -1698,7 +1790,50 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             onSubmit={sendClassMessage}
             className="border-t border-zinc-200/70 bg-white/60 p-3 backdrop-blur-xl dark:border-zinc-800/80 dark:bg-zinc-900/60"
           >
+            {classPhoto && (
+              <div className="mb-2 flex items-center gap-2 rounded-2xl border border-zinc-200 bg-white/80 p-2 dark:border-zinc-700 dark:bg-zinc-800/70">
+                <img
+                  src={classPhoto}
+                  alt={t.chat_attach_photo}
+                  className="h-14 w-14 rounded-xl object-cover"
+                />
+                <span className="min-w-0 flex-1 text-[11px] font-bold text-zinc-600 dark:text-zinc-300">
+                  {t.chat_photo_uploading}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setClassPhoto(null)}
+                  className="rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-white"
+                  aria-label={t.delete}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             <div className="flex items-end gap-2">
+              <input
+                ref={classPhotoInputRef}
+                id="chat-photo-input"
+                type="file"
+                accept="image/png,image/jpeg"
+                className="hidden"
+                onChange={handleClassPhotoFile}
+              />
+              <button
+                id="chat-attach-photo"
+                type="button"
+                onClick={() => classPhotoInputRef.current?.click()}
+                disabled={classSending || classPhotoBusy}
+                className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-2xl border border-zinc-200 bg-white/80 text-zinc-600 transition hover:bg-white disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                title={t.chat_attach_photo}
+                aria-label={t.chat_attach_photo}
+              >
+                {classPhotoBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ImagePlus className="h-4 w-4" />
+                )}
+              </button>
               <textarea
                 ref={inputRef}
                 id="chat-message-input"
@@ -1721,7 +1856,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               <button
                 id="chat-send-btn"
                 type="submit"
-                disabled={classSending || !classDraft.trim()}
+                disabled={classSending || classPhotoBusy || (!classDraft.trim() && !classPhoto)}
                 className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-2xl bg-zinc-900 text-white shadow-md shadow-zinc-900/20 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
                 title={t.chat_send}
                 aria-label={t.chat_send}

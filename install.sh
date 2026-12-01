@@ -905,7 +905,7 @@ ${NGINX_IPV6_LISTEN}
     server_name ${DOMAIN_NAME};
 
     server_tokens off;
-    client_max_body_size 1M;
+    client_max_body_size 8M;
     client_body_timeout 15s;
     client_header_timeout 15s;
     send_timeout 30s;

@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { Bell, CalendarClock, Check, Clock, Globe2, Users, X } from "lucide-react";
+import { Bell, CalendarClock, Check, Clock, ExternalLink, Globe2, Users, X } from "lucide-react";
 import type { CalendarEvent, RsvpStatus } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
 import { eventColorOption } from "../../utils/eventColors.ts";
 import { EVENT_TYPE_OPTIONS, REMINDER_OPTIONS } from "../../utils/eventTypes.ts";
 import { getLocalizedApiError } from "../../utils/errorMessages.ts";
+import { googleCalendarEventUrl } from "../../utils/googleCalendar.ts";
 
 interface EventViewModalProps {
   event: CalendarEvent | null;
@@ -47,6 +48,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({
   const typeOption =
     EVENT_TYPE_OPTIONS.find((option) => option.value === (event.event_type || "general")) ||
     EVENT_TYPE_OPTIONS[0];
+  const googleUrl = googleCalendarEventUrl(event);
   const reminderOption = REMINDER_OPTIONS.find(
     (option) => option.minutes === (event.reminder_minutes ?? null)
   );
@@ -83,7 +85,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="absolute end-4 top-4 rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-zinc-100"
+          className="absolute end-4 top-4 inline-flex h-11 w-11 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-900 focus:outline-none dark:hover:bg-white/10 dark:hover:text-zinc-100"
           aria-label={t.close}
         >
           <X className="h-5 w-5" />
@@ -151,6 +153,19 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({
         <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
           {event.description || t.no_description}
         </p>
+
+        {googleUrl && (
+          <a
+            id="event-google-link"
+            href={googleUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1a73e8] px-3 py-2.5 text-[11px] font-extrabold text-white shadow-sm transition hover:bg-[#1765cc]"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {t.calendar_google_add}
+          </a>
+        )}
 
         {rsvpError && (
           <p className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">

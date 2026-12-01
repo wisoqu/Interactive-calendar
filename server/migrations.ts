@@ -473,6 +473,69 @@ const migrations: Migration[] = [
       `);
     },
   },
+
+  {
+    version: 11,
+    name: "profiles_key_dates_and_images",
+    up: (db) => {
+      addColumnIfMissing(db, "users", "bio", "TEXT");
+      addColumnIfMissing(db, "users", "birth_date", "TEXT");
+      addColumnIfMissing(db, "users", "onboarding_completed_at", "TEXT");
+
+      // Existing accounts already know the product; only accounts created after
+      // this migration start with an empty onboarding timestamp.
+      db.prepare(
+        "UPDATE users SET onboarding_completed_at = ? WHERE onboarding_completed_at IS NULL"
+      ).run(new Date().toISOString());
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS user_key_dates (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          date_at TEXT NOT NULL,
+          recurring INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_user_key_dates_user
+          ON user_key_dates(user_id, date_at);
+
+        CREATE TABLE IF NOT EXISTS class_schedule_images (
+          id TEXT PRIMARY KEY,
+          classroom_id TEXT NOT NULL,
+          uploader_id TEXT NOT NULL,
+          date_at TEXT NOT NULL,
+          file_path TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          UNIQUE (classroom_id, date_at),
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+          FOREIGN KEY (uploader_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_schedule_images_classroom_date
+          ON class_schedule_images(classroom_id, date_at);
+        CREATE INDEX IF NOT EXISTS idx_schedule_images_expiry
+          ON class_schedule_images(expires_at);
+      `);
+
+      addColumnIfMissing(db, "messages", "image_path", "TEXT");
+      addColumnIfMissing(db, "messages", "image_mime", "TEXT");
+      addColumnIfMissing(db, "messages", "image_width", "INTEGER");
+      addColumnIfMissing(db, "messages", "image_height", "INTEGER");
+      addColumnIfMissing(db, "messages", "image_expires_at", "TEXT");
+
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_messages_image_expiry
+          ON messages(image_expires_at)
+          WHERE image_expires_at IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

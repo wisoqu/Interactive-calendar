@@ -10,6 +10,9 @@ export interface UserRecord {
   password_hash: string;
   avatar_version: number;
   last_seen_at: string | null;
+  bio: string | null;
+  birth_date: string | null;
+  onboarding_completed_at: string | null;
   created_at: string;
 }
 
@@ -85,6 +88,9 @@ export interface AuthenticatedUser {
   email?: string;
   avatar_url?: string | null;
   last_seen_at?: string | null;
+  bio?: string | null;
+  birth_date?: string | null;
+  onboarding_completed?: boolean;
 }
 
 export interface AppRequest extends Request {

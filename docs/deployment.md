@@ -180,10 +180,10 @@ After any upgrade, verify both liveness and the applied schema version:
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health/db
-# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":10}
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":11}
 ```
 
-A `schema_version` below 10 means the old image is still running; rebuild with
+A `schema_version` below 11 means the old image is still running; rebuild with
 `docker compose up -d --build`. See [UPDATING.md](UPDATING.md) for migrations and rollback.
 
 ## 5. Manual Docker Deployment (without `install.sh`)
@@ -207,7 +207,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 46 integration/unit checks + 11 DOM checks, включая CORS/same-origin и brute-force бюджеты
+npm test              # 48 integration/unit checks + 14 DOM checks, включая CORS/same-origin и brute-force бюджеты
 npm run test:install  # 89 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```
