@@ -106,6 +106,11 @@ export interface EventPayload {
   recipient_ids?: string[];
   reminder_minutes?: number | null;
   reminder_channels?: Array<"push" | "email">;
+  recurrence?: {
+    until: string;
+    weekdays: number[];
+    timezone: string;
+  };
 }
 
 export interface PersonalEventPayload {
@@ -123,6 +128,25 @@ export interface CalendarFeedInfo {
   token: string | null;
   path: string | null;
   url: string | null;
+}
+
+export type TelegramDigestMode = "off" | "personal" | "groups";
+
+export interface TelegramLinkStatus {
+  configured: boolean;
+  bot_username: string | null;
+  linked: boolean;
+  chat_username: string | null;
+  digest_mode: TelegramDigestMode;
+  digest_time: string;
+  timezone: string;
+  linked_at: string | null;
+}
+
+export interface TelegramLinkCode {
+  code: string;
+  expires_at: string;
+  deep_link: string;
 }
 
 export interface PushSubscriptionPayload {
@@ -673,11 +697,24 @@ export const apiClient = {
     });
   },
 
-  async createEvent(classroomId: string, payload: EventPayload): Promise<CalendarEvent> {
-    return request<CalendarEvent>(`/classrooms/${classroomId}/events`, {
+  async createEvent(
+    classroomId: string,
+    payload: EventPayload
+  ): Promise<CalendarEvent & { series_count?: number }> {
+    return request<CalendarEvent & { series_count?: number }>(`/classrooms/${classroomId}/events`, {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+
+  async deleteEventSeries(
+    classroomId: string,
+    eventId: string
+  ): Promise<{ success: boolean; deleted: number }> {
+    return request<{ success: boolean; deleted: number }>(
+      `/classrooms/${classroomId}/events/${eventId}?scope=series`,
+      { method: "DELETE" }
+    );
   },
 
   async updateEvent(
@@ -710,6 +747,29 @@ export const apiClient = {
       method: "PUT",
       body: JSON.stringify({ status }),
     });
+  },
+
+  async getTelegramLink(): Promise<TelegramLinkStatus> {
+    return request<TelegramLinkStatus>("/telegram/link", { method: "GET" });
+  },
+
+  async createTelegramLinkCode(): Promise<TelegramLinkCode> {
+    return request<TelegramLinkCode>("/telegram/link-code", { method: "POST" });
+  },
+
+  async updateTelegramLink(payload: {
+    digest_mode?: TelegramDigestMode;
+    digest_time?: string;
+    timezone?: string;
+  }): Promise<Pick<TelegramLinkStatus, "digest_mode" | "digest_time" | "timezone">> {
+    return request<Pick<TelegramLinkStatus, "digest_mode" | "digest_time" | "timezone">>(
+      "/telegram/link",
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  },
+
+  async unlinkTelegram(): Promise<{ success: boolean }> {
+    return request<{ success: boolean }>("/telegram/link", { method: "DELETE" });
   },
 
   async getCalendarFeed(): Promise<CalendarFeedInfo> {

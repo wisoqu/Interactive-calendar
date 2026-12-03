@@ -934,6 +934,37 @@ async function main() {
 
     const avatar = fs.readFileSync(path.join(root, "src/components/Avatar.tsx"), "utf8");
     assert.match(avatar, /<img/);
+
+    const myPage = fs.readFileSync(path.join(root, "src/pages/MyCalendarPage.tsx"), "utf8");
+    assert.match(myPage, /CalendarFeedCard/, "the feed card lives on the personal calendar");
+    assert.match(myPage, /TelegramDigestCard/, "the Telegram digest card lives on the personal calendar");
+    const telegramCard = fs.readFileSync(
+      path.join(root, "src/components/calendar/TelegramDigestCard.tsx"),
+      "utf8"
+    );
+    assert.match(telegramCard, /id="telegram-connect-btn"/);
+    assert.match(telegramCard, /id="telegram-unlink-btn"/);
+    assert.match(telegramCard, /getTelegramLink/);
+    assert.match(myPage, /ScheduleImportDialog/);
+    const importDialog = fs.readFileSync(
+      path.join(root, "src/components/calendar/ScheduleImportDialog.tsx"),
+      "utf8"
+    );
+    assert.match(importDialog, /id="schedule-import-confirm"/, "import needs an explicit confirmation");
+    assert.match(importDialog, /parseScheduleCsv/, "the preview is parsed before writing");
+
+    // Regression: a white card in dark mode turned its white text invisible.
+    const list = fs.readFileSync(
+      path.join(root, "src/components/calendar/EventListView.tsx"),
+      "utf8"
+    );
+    const surfaceLines = list
+      .split("\n")
+      .filter((line) => /\bbg-white\b/.test(line) && !/hover:bg-white/.test(line));
+    assert.ok(surfaceLines.length > 0, "the event card has a surface");
+    for (const line of surfaceLines) {
+      assert.match(line, /dark:bg-zinc-[89]|dark:bg-white|bg-white\//, "every white surface has a dark variant");
+    }
   });
 
   await step("Account deletion exposes a confirmed, password-gated danger zone", () => {
@@ -1021,7 +1052,7 @@ async function main() {
     await view.unmount();
   });
 
-  await step("Personal week view scrolls horizontally on a phone and folds extra items", async () => {
+  await step("Personal week view is an hour grid that scrolls sideways on a phone", async () => {
     const weekDays = Array.from({ length: 7 }, (_, index) => new Date(2026, 4, 11 + index));
     const busyDay = weekDays[2];
     const items: CalendarItem[] = Array.from({ length: 6 }, (_, index) => ({
@@ -1065,11 +1096,23 @@ async function main() {
       />
     );
     assert.equal(container.querySelectorAll('[data-testid="week-column"]').length, 7);
-    assert.equal(container.querySelectorAll('[data-testid="week-item"]').length, 4);
-    assert.match(container.textContent || "", /\+2/, "the remaining events collapse into +N");
+    assert.equal(
+      container.querySelectorAll('[data-testid="week-item"]').length,
+      6,
+      "the week keeps every timed item on its hour grid"
+    );
     const scroller = container.querySelector('[data-testid="week-timeline"] > div') as HTMLElement;
-    assert.ok(scroller.className.includes("overflow-x-auto"));
-    assert.ok(scroller.className.includes("snap-x"), "phone columns snap while swiping");
+    assert.ok(scroller.className.includes("overflow-x-auto"), "a phone scrolls the week sideways");
+    const gridColumns = Array.from(
+      container.querySelectorAll('[data-testid="week-column"]')
+    ) as HTMLElement[];
+    assert.equal(
+      gridColumns.every((column) => column.style.height !== ""),
+      true,
+      "every day column is a full hour grid, not a chip list"
+    );
+    // 09:00 is rendered by the pinned time gutter.
+    assert.match(container.textContent || "", /09/);
     await view.unmount();
   });
 

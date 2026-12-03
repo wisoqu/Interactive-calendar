@@ -31,7 +31,7 @@ sudo bash /opt/interactive-calendar/update.sh
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health/db
-# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":15}
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":17}
 
 cd /opt/interactive-calendar
 docker compose ps
@@ -41,12 +41,12 @@ docker compose logs --tail=120
 Признаки успешного обновления:
 
 * контейнер в состоянии `healthy`;
-* `schema_version` равен **15**;
+* `schema_version` равен **17**;
 * в логах нет `SQLITE_ERROR`, `Migration failed` или циклических перезапусков;
 * существующие пользователи входят, группы и события на месте, история чата и личных сообщений доступна;
 * вкладка «Хранилище» открывается и позволяет создать карточку; у старых групп она пустая.
 
-Версия схемы ниже 15 означает, что контейнер работает на старом образе или миграция не выполнилась. Проверьте, что `git log -1` показывает новый коммит, и пересоберите: `docker compose up -d --build`.
+Версия схемы ниже 17 означает, что контейнер работает на старом образе или миграция не выполнилась. Проверьте, что `git log -1` показывает новый коммит, и пересоберите: `docker compose up -d --build`.
 
 ## Первое обновление со старой версии
 
@@ -60,7 +60,7 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:3000/api/health/db
 ```
 
-Ожидаемый ответ содержит `"schema_version": 15`. После этого `update.sh` появится в каталоге, и все следующие обновления — одна команда.
+Ожидаемый ответ содержит `"schema_version": 17`. После этого `update.sh` появится в каталоге, и все следующие обновления — одна команда.
 
 Если в старой установке нет и `backup.sh`, сделайте архив вручную:
 
@@ -155,7 +155,7 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:3000/api/health/db
 ```
 
-Если `curl` показывает `"schema_version": 15`, приложение стартовало и миграции применились. Если нет:
+Если `curl` показывает `"schema_version": 17`, приложение стартовало и миграции применились. Если нет:
 
 ```bash
 docker compose ps

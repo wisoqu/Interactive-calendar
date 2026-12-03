@@ -38,7 +38,7 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
 │  state · DM preferences · class_chat_mutes · class_board_   │
 │  items · event_reminders · ICS tokens · push subscriptions  │
 │  key dates · expiring photos · birthday_notifications       │
-│                    schema_migrations (v15)                   │
+│                    schema_migrations (v17)                   │
 │        Persisted in ./data/calendar_db.sqlite + avatars/    │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -88,6 +88,20 @@ In production the application container is published on `127.0.0.1:3000` and exp
 3. **Persistence Layer (`better-sqlite3`)**
    * Runs inside the Node.js process with `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout = 5000`, `PRAGMA foreign_keys = ON`, and indexed foreign keys, eliminating network round-trips and external DBMS overhead.
 
+### Recurring schedules and Telegram
+
+Weekly class schedules are expanded **at write time** (`server/recurrence.ts`): each selected weekday
+becomes an ordinary `events` row sharing a `series_id`, with the local wall-clock time preserved across
+DST. The read paths (day/week grid, reminders, RSVP, ICS) stay unaware of recurrence, and a teacher can
+move or cancel one lesson. The trade-off is explicit bounds (190 days / 200 occurrences) checked before
+the transaction; the whole series is inserted in one transaction and sends one notification.
+
+`server/telegram.ts` is a separate optional edge: a secret-header webhook feeds `/start`, `/stop` and
+`/today`, and a once-a-minute scheduler sends at most one deterministic digest per local day. It reuses
+`listCalendarItems`, so the bot can never show more than the linked user sees. The webhook is mounted
+before the browser rate limiter (Telegram retries), and all other Telegram routes sit behind the normal
+account budgets. No LLM is involved; the digest is titles and times only.
+
 ## 3. Request Security Pipeline
 
 1. `securityHeadersMiddleware` adds `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, a focused production CSP (`script-src 'self'`, `frame-ancestors`, `base-uri`, `object-src`, `form-action`), `Cache-Control: no-store` for API responses, and `Strict-Transport-Security` (only over HTTPS).
@@ -101,7 +115,7 @@ In production the application container is published on `127.0.0.1:3000` and exp
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 62 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, membership-removal cleanup, shared-store CRUD/ordering/permissions/capacity, deleted-message cursors, password reset, WAL/cascade, independent per-route and per-account rate limits, global pre-parser flood budgets, compressed-body rejection, proxy trust, HSTS, payload limits, schema v15, birthday visibility/notifications, Telegram handle, registration hardening/modes, avatars, account settings, password-gated account deletion, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, the owner denylist, avatar revisions, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration, personal-calendar privacy/overlay state, conflict detection, ICS parsing/recurrence expansion and subscription SSRF guardrails).
-* `tests/frontend.tsx` – 21 jsdom DOM/guard checks for presence labels, the six-reaction picker, read receipts, the floating notification window, proportional week/month event heights, birthdays, store ordering/filter/bounds/date helpers, store card actions and the card editor, expiring schedule photos, Google links, the translucent profile modal with unsaved changes, Ctrl+V/double-click photo attachment, the @-prefixed Telegram field, the account-deletion danger zone, the neutral calendar/denylist wiring, the personal day timeline (lanes, conflict ring, all-day strip), the phone-scrolling week view with «+N» and the event sheet (RSVP, note save, hide).
+* `tests/verify.ts` – 65 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, membership-removal cleanup, shared-store CRUD/ordering/permissions/capacity, deleted-message cursors, password reset, WAL/cascade, independent per-route and per-account rate limits, global pre-parser flood budgets, compressed-body rejection, proxy trust, HSTS, payload limits, schema v17, birthday visibility/notifications, Telegram handle, registration hardening/modes, avatars, account settings, password-gated account deletion, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, the owner denylist, avatar revisions, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration, personal-calendar privacy/overlay state, conflict detection, weekly series expansion across DST, CSV timetable parsing, Telegram linking/digest idempotency, ICS parsing/recurrence expansion and subscription SSRF guardrails).
+* `tests/frontend.tsx` – 21 jsdom DOM/guard checks for presence labels, the six-reaction picker, read receipts, the floating notification window, proportional week/month event heights, birthdays, store ordering/filter/bounds/date helpers, store card actions and the card editor, expiring schedule photos, Google links, the translucent profile modal with unsaved changes, Ctrl+V/double-click photo attachment, the @-prefixed Telegram field, the account-deletion danger zone, the neutral calendar/denylist wiring, the personal day timeline (lanes, conflict ring, all-day strip), the hour-grid week view that scrolls sideways on a phone, the white-surface dark-mode regression and the event sheet (RSVP, note save, hide).
 * `tests/install-sim.sh` – 89 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.

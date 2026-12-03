@@ -711,6 +711,57 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 16,
+    name: "event_series",
+    up: (db) => {
+      // Weekly schedules are materialised at creation time into ordinary
+      // events. The marker lets a teacher cancel the whole series without a
+      // recurrence engine in every read path (feed, reminders, RSVP).
+      addColumnIfMissing(db, "events", "series_id", "TEXT");
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_events_series ON events(classroom_id, series_id);"
+      );
+    },
+  },
+  {
+    version: 17,
+    name: "telegram_digest",
+    up: (db) => {
+      // Telegram is an optional personal convenience, not an official channel:
+      // the link lives on the user, the bot only reads what that user may see,
+      // and unlinking removes the chat id immediately.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS telegram_links (
+          user_id TEXT PRIMARY KEY,
+          chat_id TEXT NOT NULL UNIQUE,
+          username TEXT,
+          digest_mode TEXT NOT NULL DEFAULT 'off',
+          digest_time TEXT NOT NULL DEFAULT '19:00',
+          timezone TEXT NOT NULL DEFAULT 'UTC',
+          last_digest_on TEXT,
+          linked_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_telegram_links_due
+          ON telegram_links(digest_mode, digest_time);
+
+        CREATE TABLE IF NOT EXISTS telegram_link_codes (
+          code TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at TEXT,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_telegram_link_codes_user
+          ON telegram_link_codes(user_id, expires_at);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

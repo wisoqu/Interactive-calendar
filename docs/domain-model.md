@@ -20,7 +20,7 @@ Represents an individual who can authenticate and participate in shared groups.
 * `bio`: optional short self-description, up to 600 characters. Visible to members of shared groups; rendered as plain text.
 * `birth_date`: optional `YYYY-MM-DD`; the full date (including the year) is returned only to the account owner in `/api/auth/me`. The year is never exposed to peers.
 * `birthday_visible`: boolean (`0`/`1`, default `1`). When enabled, members of shared groups receive `MM-DD` in the roster and virtual calendar occurrences; when disabled, the birthday disappears from the roster, calendar and ICS feed.
-* `telegram_username`: optional normalised Telegram handle (5–32 Latin letters, digits or `_`, no leading `@`). Stored as a contact for the future bot; it is not a delivery channel, because a bot needs the `chat_id` obtained after `/start`.
+* `telegram_username`: optional normalised Telegram handle (5–32 Latin letters, digits or `_`, no leading `@`). Stored as a contact only; delivery uses the separate `telegram_links.chat_id` obtained after `/start`, because a bot cannot open a chat by handle.
 * `onboarding_completed_at`: UTC timestamp set when a new account finishes or skips the full-screen onboarding. Existing accounts were marked complete by migration v11.
 * `created_at`: UTC ISO-8601 timestamp of account creation.
 
@@ -135,6 +135,17 @@ Stable ICS `uid`, title, original times and `sequence` of a deleted event, retai
 ### CalendarFeedToken (`calendar_feed_tokens`)
 Per-user secret for the public ICS URL (`token` primary key, `user_id` unique). Rotating replaces the token; deleting the row revokes the URL immediately.
 
+### TelegramLink (`telegram_links`)
+One optional Telegram chat per user. `user_id` is the primary key and cascades with the account; `chat_id` is unique, so a chat can only be bound to one account.
+* `chat_id`, `username`: chat identity obtained after `/start`; never exposed to other users.
+* `digest_mode`: `off`, `personal` or `groups`; `groups` limits the digest to class events, `personal` also includes private and imported items.
+* `digest_time`: local `HH:MM`; `timezone`: IANA zone captured from the browser.
+* `last_digest_on`: local date key written only after Telegram accepts the message, making the scheduler idempotent per day.
+* `linked_at`, `updated_at`: UTC timestamps.
+
+### TelegramLinkCode (`telegram_link_codes`)
+Short-lived one-time code (`code` primary key, 10 minutes) that ties a Telegram chat to the account that requested it. `used_at` prevents replay; requesting a new code invalidates the previous one. Rows cascade with the user.
+
 ### Event (`events`)
 A scheduled event occurring within a specific group. Events belong to the group, not to the person: a member sees them through their personal calendar, which is a projection over memberships, recipients and their own overlay state.
 * `id`: unique identifier (`ev_...`).
@@ -150,6 +161,7 @@ A scheduled event occurring within a specific group. Events belong to the group,
 * `sequence`: revision counter used by ICS clients to replace an event after an edit.
 * `reminder_minutes`: minutes before the start (`1…10080`), `NULL` when reminders are off.
 * `reminder_channels`: comma-separated subset of `push` and `email`.
+* `series_id`: nullable marker (`ser_...`) shared by all occurrences of one weekly schedule. Series are materialised at creation time; the read path, reminders, RSVP and ICS still see ordinary events. `NULL` for a one-off event.
 * `created_at`: UTC ISO-8601 timestamp of event creation.
 * `updated_at`: UTC ISO-8601 timestamp of last edit.
 

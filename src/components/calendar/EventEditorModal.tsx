@@ -59,6 +59,11 @@ interface EventEditorModalProps {
     recipientIds: string[];
     reminderMinutes: number | null;
     reminderChannels: Array<"push" | "email">;
+    recurrence?: {
+      until: string;
+      weekdays: number[];
+      timezone: string;
+    };
   }) => Promise<void>;
   onDelete?: (eventId: string) => void;
 }
@@ -137,6 +142,9 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   );
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [repeatWeekly, setRepeatWeekly] = useState(false);
+  const [repeatWeekdays, setRepeatWeekdays] = useState<number[]>([]);
+  const [repeatUntil, setRepeatUntil] = useState("");
 
   const [dateTarget, setDateTarget] = useState<ScheduleTarget | null>(null);
   const [clockTarget, setClockTarget] = useState<ScheduleTarget | null>(null);
@@ -161,7 +169,14 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     setDateTarget(null);
     setClockTarget(null);
     const base = initialStartsAt ? new Date(initialStartsAt) : new Date();
-    setPickerMonth(Number.isNaN(base.getTime()) ? new Date() : base);
+    const safeBase = Number.isNaN(base.getTime()) ? new Date() : base;
+    setPickerMonth(safeBase);
+    setRepeatWeekly(false);
+    const isoWeekday = safeBase.getDay() === 0 ? 7 : safeBase.getDay();
+    setRepeatWeekdays([isoWeekday]);
+    const defaultUntil = new Date(safeBase);
+    defaultUntil.setDate(defaultUntil.getDate() + 56);
+    setRepeatUntil(formatLocalDatePart(defaultUntil));
   }, [
     open,
     editingEventId,
@@ -342,6 +357,28 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
       return;
     }
 
+    let recurrence: { until: string; weekdays: number[]; timezone: string } | undefined;
+    if (!editingEventId && repeatWeekly) {
+      if (repeatWeekdays.length === 0) {
+        setFormError(t.repeat_need_days);
+        return;
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(repeatUntil)) {
+        setFormError(t.repeat_until_error);
+        return;
+      }
+      const until = new Date(`${repeatUntil}T23:59:59`);
+      if (Number.isNaN(until.getTime()) || until < new Date(s.getFullYear(), s.getMonth(), s.getDate())) {
+        setFormError(t.repeat_until_error);
+        return;
+      }
+      recurrence = {
+        until: repeatUntil,
+        weekdays: repeatWeekdays,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      };
+    }
+
     setSubmitting(true);
     try {
       await onSave({
@@ -355,6 +392,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
         recipientIds,
         reminderMinutes,
         reminderChannels,
+        recurrence,
       });
     } catch (err: any) {
       setFormError(err?.message || t.error_generic);
@@ -717,6 +755,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
             {t.timezone_label}: {Intl.DateTimeFormat().resolvedOptions().timeZone}
           </p>
 
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {renderScheduleCard("start")}
             {renderScheduleCard("end")}
@@ -738,6 +777,83 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
               </button>
             ))}
           </div>
+
+          {!editingEventId && (
+            <div
+              id="event-recurrence-card"
+              className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-3.5 dark:border-zinc-700 dark:bg-zinc-900/40"
+            >
+              <label className="flex cursor-pointer items-center gap-2.5">
+                <input
+                  id="event-repeat-weekly"
+                  type="checkbox"
+                  checked={repeatWeekly}
+                  onChange={(event) => setRepeatWeekly(event.target.checked)}
+                  className="h-4 w-4 accent-zinc-900 dark:accent-zinc-100"
+                />
+                <span className="text-xs font-extrabold text-zinc-800 dark:text-zinc-100">
+                  {t.repeat_weekly}
+                </span>
+              </label>
+
+              {repeatWeekly && (
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <span className="mb-1.5 block text-[11px] font-bold text-zinc-600 dark:text-zinc-300">
+                      {t.repeat_weekdays}
+                    </span>
+                    <div className="grid grid-cols-7 gap-1">
+                      {weekdayLabels.map((label, index) => {
+                        const day = index + 1;
+                        const active = repeatWeekdays.includes(day);
+                        return (
+                          <button
+                            key={day}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() =>
+                              setRepeatWeekdays((previous) =>
+                                active
+                                  ? previous.filter((value) => value !== day)
+                                  : [...previous, day].sort((a, b) => a - b)
+                              )
+                            }
+                            className={`min-h-10 rounded-lg border text-[10px] font-bold transition ${
+                              active
+                                ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                                : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="event-repeat-until"
+                      className="mb-1.5 block text-[11px] font-bold text-zinc-600 dark:text-zinc-300"
+                    >
+                      {t.repeat_until}
+                    </label>
+                    <input
+                      id="event-repeat-until"
+                      type="date"
+                      value={repeatUntil}
+                      min={startParts.date}
+                      onChange={(event) => setRepeatUntil(event.target.value)}
+                      className="block w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                    />
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    {t.repeat_hint}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
 
           {clockTarget && (
             <div

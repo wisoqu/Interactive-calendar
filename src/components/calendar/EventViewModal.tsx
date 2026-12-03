@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Bell, CalendarClock, Check, Clock, ExternalLink, Globe2, Users, X } from "lucide-react";
+import { Bell, CalendarClock, Check, Clock, ExternalLink, Globe2, Layers, Trash2, Users, X } from "lucide-react";
 import type { CalendarEvent, RsvpStatus } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
@@ -14,6 +14,7 @@ interface EventViewModalProps {
   t: Translations;
   onClose: () => void;
   onRsvp: (status: RsvpStatus | null) => Promise<void>;
+  onDeleteSeries?: (eventId: string) => void;
 }
 
 export const EventViewModal: React.FC<EventViewModalProps> = ({
@@ -22,6 +23,7 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({
   t,
   onClose,
   onRsvp,
+  onDeleteSeries,
 }) => {
   const [saving, setSaving] = useState(false);
   const [rsvpError, setRsvpError] = useState<string | null>(null);
@@ -215,6 +217,25 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({
             {t.rsvp_not_going_count.replace("{n}", String(event.not_going_count ?? 0))}
           </p>
         </div>
+
+        {event.series_id && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200/80 bg-white/60 p-3 dark:border-zinc-700/70 dark:bg-zinc-800/40">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+              <Layers className="h-3.5 w-3.5" />
+              {t.series_badge}
+            </span>
+            {onDeleteSeries && (
+              <button
+                type="button"
+                onClick={() => onDeleteSeries(event.id)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-red-200 px-3 py-1.5 text-[10px] font-bold text-red-600 transition hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/30"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t.series_delete}
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="flex justify-end pt-1">
           <button

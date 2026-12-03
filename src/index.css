@@ -120,3 +120,53 @@ body,
     min-height: 2.75rem;
   }
 }
+
+/*
+ * Printing a week should look like the week, not like a screenshot of the app
+ * chrome. Cards that only make sense on screen (subscription, Telegram,
+ * imports, the editor buttons) are hidden by `print:hidden`; here we only
+ * release the internal scroll containers so all seven columns reach the paper.
+ */
+@media print {
+  body {
+    background: #fff !important;
+  }
+
+  #app-header-nav,
+  footer {
+    display: none !important;
+  }
+
+  #workspace-app {
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  main {
+    max-width: none !important;
+    width: 100% !important;
+    padding: 0 !important;
+  }
+
+  [data-testid="week-timeline"] {
+    border: 1px solid #d4d4d8 !important;
+    box-shadow: none !important;
+  }
+
+  [data-testid="week-timeline"] .overflow-x-auto,
+  [data-testid="week-timeline"] .overflow-y-auto {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  [data-testid="week-timeline"],
+  [data-testid="day-timeline"] {
+    break-inside: avoid;
+  }
+
+  [data-testid="week-timeline"] *,
+  [data-testid="day-timeline"] * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

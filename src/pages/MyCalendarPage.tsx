@@ -6,7 +6,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Plus,
+  Printer,
   RefreshCw,
+  Upload,
   Sparkles,
 } from "lucide-react";
 import { useAuth } from "../store/AuthContext.tsx";
@@ -43,6 +45,10 @@ import { CalendarItemSheet } from "../components/calendar/CalendarItemSheet.tsx"
 import { PersonalEventEditor } from "../components/calendar/PersonalEventEditor.tsx";
 import { CalendarSourcesCard } from "../components/calendar/CalendarSourcesCard.tsx";
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
+import { CalendarFeedCard } from "../components/calendar/CalendarFeedCard.tsx";
+import { TelegramDigestCard } from "../components/calendar/TelegramDigestCard.tsx";
+import { ScheduleImportDialog } from "../components/calendar/ScheduleImportDialog.tsx";
+import type { ScheduleCsvRow } from "../utils/scheduleCsv.ts";
 
 interface MyCalendarPageProps {
   focusEventId?: string | null;
@@ -93,6 +99,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmModalState | null>(null);
   const [sourcesError, setSourcesError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [sourceBusy, setSourceBusy] = useState<string | null>(null);
   const [pendingFocus, setPendingFocus] = useState<string | null>(
     () => focusEventId || readEventFromHash()
@@ -366,6 +373,21 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
   const todayKey = localDayKey(new Date());
   const isToday = view === "day" && localDayKey(anchor) === todayKey;
 
+  const handleImportSchedule = async (rows: ScheduleCsvRow[]): Promise<number> => {
+    let created = 0;
+    for (const row of rows) {
+      await apiClient.createPersonalEvent({
+        title: row.title,
+        starts_at: row.starts_at,
+        ends_at: row.ends_at,
+        all_day: false,
+      });
+      created += 1;
+    }
+    await load();
+    return created;
+  };
+
   const allSourcesLabel = t.filter_all;
   const hasAnything = items.length > 0 || sources.length > 0 || classrooms.length > 0;
 
@@ -382,14 +404,35 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
             {t.my_calendar_subtitle}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => openEditor(anchor, new Date().getHours())}
-          className="hidden min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 text-xs font-bold text-white shadow-sm transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:inline-flex"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          {t.add_event}
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
+            title={t.schedule_import}
+            aria-label={t.schedule_import}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">{t.schedule_import}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="hidden min-h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:inline-flex print:hidden"
+            title={t.print_schedule}
+          >
+            <Printer className="h-3.5 w-3.5" />
+            {t.print_schedule}
+          </button>
+          <button
+            type="button"
+            onClick={() => openEditor(anchor, new Date().getHours())}
+            className="hidden min-h-10 items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 text-xs font-bold text-white shadow-sm transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:inline-flex print:hidden"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t.add_event}
+          </button>
+        </div>
       </div>
 
       {/* Period bar */}
@@ -639,6 +682,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
           lang={lang}
           t={t}
           onSelectItem={setSelected}
+          onCreateAt={(date, hour) => openEditor(date, hour)}
           onOpenDay={(day) => {
             setAnchor(day);
             setView("day");
@@ -659,7 +703,12 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
         </div>
       )}
 
-      <CalendarSourcesCard
+      <div className="space-y-3 print:hidden">
+        <CalendarFeedCard collapsible />
+
+        <TelegramDigestCard />
+
+        <CalendarSourcesCard
         sources={sources}
         lang={lang}
         t={t}
@@ -667,8 +716,9 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
         error={sourcesError}
         onAdd={handleAddSource}
         onSync={handleSyncSource}
-        onDelete={handleDeleteSource}
-      />
+          onDelete={handleDeleteSource}
+        />
+      </div>
 
       <CalendarItemSheet
         item={selected}
@@ -690,6 +740,12 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
         onOpenGroup={(item) => {
           if (item.classroom_id) onOpenClassroom?.(item.classroom_id);
         }}
+      />
+
+      <ScheduleImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImport={handleImportSchedule}
       />
 
       <PersonalEventEditor

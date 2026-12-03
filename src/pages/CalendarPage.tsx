@@ -212,6 +212,11 @@ export const CalendarPage: React.FC = () => {
     recipientIds: string[];
     reminderMinutes: number | null;
     reminderChannels: Array<"push" | "email">;
+    recurrence?: {
+      until: string;
+      weekdays: number[];
+      timezone: string;
+    };
   }) => {
     if (!currentClassroom) return;
     const body = {
@@ -225,6 +230,7 @@ export const CalendarPage: React.FC = () => {
       recipient_ids: payload.audience === "subgroup" ? payload.recipientIds : [],
       reminder_minutes: payload.reminderMinutes,
       reminder_channels: payload.reminderChannels,
+      ...(payload.recurrence ? { recurrence: payload.recurrence } : {}),
     };
     try {
       if (editorDraft?.editingEventId) {
@@ -253,6 +259,29 @@ export const CalendarPage: React.FC = () => {
         setPageError(null);
         try {
           await apiClient.deleteEvent(currentClassroom.id, eventId);
+          setEditorDraft(null);
+          setViewingEvent(null);
+          await fetchEvents();
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 403) {
+            await refreshClassrooms();
+          }
+          setPageError(getLocalizedApiError(err, lang, t.error_generic));
+        }
+      },
+    });
+  };
+
+  const handleDeleteSeries = (eventId: string) => {
+    if (!currentClassroom) return;
+    setConfirmState({
+      title: t.series_delete,
+      message: t.series_delete_desc,
+      confirmLabel: t.delete,
+      onConfirm: async () => {
+        setPageError(null);
+        try {
+          await apiClient.deleteEventSeries(currentClassroom.id, eventId);
           setEditorDraft(null);
           setViewingEvent(null);
           await fetchEvents();
@@ -756,6 +785,7 @@ export const CalendarPage: React.FC = () => {
         t={t}
         onClose={() => setViewingEvent(null)}
         onRsvp={handleRsvp}
+        onDeleteSeries={canManage ? handleDeleteSeries : undefined}
       />
 
       <EventEditorModal
