@@ -596,6 +596,121 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 15,
+    name: "personal_calendar",
+    up: (db) => {
+      // A personal event belongs to exactly one person. It is never copied into
+      // a classroom and never visible to a group: the classroom stays the owner
+      // of class events, and this table is the owner of "my own" events. That
+      // separation is intentional — writing a pupil's private event into the
+      // shared class feed would leak personal plans to the whole group.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS personal_events (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT,
+          location TEXT,
+          starts_at TEXT NOT NULL,
+          ends_at TEXT NOT NULL,
+          all_day INTEGER NOT NULL DEFAULT 0,
+          color TEXT NOT NULL DEFAULT 'zinc',
+          reminder_minutes INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_personal_events_user_range
+          ON personal_events(user_id, starts_at);
+
+        -- Per-user overlay on top of any calendar item: hide, pin ("изучать" /
+        -- important) and a private note. The id is polymorphic (class event,
+        -- personal event, imported event), so there is no foreign key; the API
+        -- validates visibility before it writes a row.
+        CREATE TABLE IF NOT EXISTS calendar_item_state (
+          user_id TEXT NOT NULL,
+          item_type TEXT NOT NULL CHECK (item_type IN ('class','personal','external')),
+          item_id TEXT NOT NULL,
+          hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
+          pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+          note TEXT,
+          last_seen_at TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, item_type, item_id),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_calendar_item_state_user
+          ON calendar_item_state(user_id, item_type);
+
+        -- A subscribed read-only calendar (Google/Outlook/Yandex/Apple share a
+        -- secret ICS address). The URL is a credential: it is never logged and
+        -- never returned to anyone except its owner.
+        CREATE TABLE IF NOT EXISTS calendar_sources (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          url TEXT NOT NULL,
+          color TEXT NOT NULL DEFAULT 'violet',
+          enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+          last_synced_at TEXT,
+          last_sync_status TEXT,
+          last_error TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_calendar_sources_user
+          ON calendar_sources(user_id, created_at);
+
+        -- Recurring ICS events are expanded at sync time into concrete
+        -- occurrences inside a rolling window, so rendering a day never runs a
+        -- recurrence engine. The unique key makes a re-sync idempotent.
+        CREATE TABLE IF NOT EXISTS external_events (
+          id TEXT PRIMARY KEY,
+          source_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          uid TEXT NOT NULL,
+          recurrence_id TEXT NOT NULL DEFAULT '',
+          title TEXT NOT NULL,
+          description TEXT,
+          location TEXT,
+          starts_at TEXT NOT NULL,
+          ends_at TEXT NOT NULL,
+          all_day INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL,
+          UNIQUE (source_id, uid, recurrence_id, starts_at),
+          FOREIGN KEY (source_id) REFERENCES calendar_sources(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_external_events_user_range
+          ON external_events(user_id, starts_at);
+        CREATE INDEX IF NOT EXISTS idx_external_events_source
+          ON external_events(source_id);
+
+        -- Personal reminders have their own ledger: event_reminder_deliveries
+        -- references events(id), and a personal event is deliberately not a
+        -- classroom event. The primary key keeps restarts idempotent.
+        CREATE TABLE IF NOT EXISTS personal_reminder_deliveries (
+          event_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          offset_minutes INTEGER NOT NULL,
+          channel TEXT NOT NULL,
+          sent_at TEXT NOT NULL,
+          PRIMARY KEY (event_id, user_id, offset_minutes, channel),
+          FOREIGN KEY (event_id) REFERENCES personal_events(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_personal_reminder_deliveries_user
+          ON personal_reminder_deliveries(user_id, sent_at);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

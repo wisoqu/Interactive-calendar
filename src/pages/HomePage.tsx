@@ -5,13 +5,14 @@ import { ApiError, apiClient } from "../api/client.ts";
 import type { Classroom } from "../types.ts";
 import { NoticeModal, type NoticeModalState } from "../components/NoticeModal.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
-import { ArrowRight, ChevronRight, Code2, Plus, Users } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronRight, Code2, Plus, Users } from "lucide-react";
 
 interface HomePageProps {
   onOpenCalendar?: () => void;
+  onOpenMyCalendar?: () => void;
 }
 
-export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
+export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar, onOpenMyCalendar }) => {
   const { classrooms, currentClassroom, refreshClassrooms, selectClassroom } = useAuth();
   const { lang, t } = useThemeLanguage();
   const [newClassName, setNewClassName] = useState("");
@@ -123,6 +124,17 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar }) => {
             {t.welcome_title}
           </h1>
           <p className="mt-2.5 text-zinc-300 text-sm leading-relaxed">{t.welcome_desc}</p>
+          {onOpenMyCalendar && (
+            <button
+              type="button"
+              onClick={onOpenMyCalendar}
+              className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-full bg-white px-4 text-xs font-bold text-zinc-900 transition hover:bg-zinc-200"
+            >
+              <CalendarDays className="h-4 w-4" />
+              {t.my_calendar}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

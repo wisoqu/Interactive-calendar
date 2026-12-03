@@ -200,3 +200,59 @@ export interface CalendarEvent {
   created_at: string;
   updated_at: string;
 }
+
+/** A row of the personal calendar: a class event, a private event or an import. */
+export type CalendarItemKind = "class" | "personal" | "external";
+
+export interface CalendarItem {
+  kind: CalendarItemKind;
+  id: string;
+  title: string;
+  description?: string | null;
+  location?: string | null;
+  starts_at: string;
+  ends_at: string;
+  all_day: boolean;
+  color: EventColor;
+  source_name: string;
+  classroom_id?: string | null;
+  classroom_name?: string | null;
+  creator_name?: string | null;
+  my_rsvp?: RsvpStatus | null;
+  going_count?: number;
+  not_going_count?: number;
+  hidden: boolean;
+  pinned: boolean;
+  note?: string | null;
+  editable: boolean;
+  can_rsvp: boolean;
+  source_id?: string | null;
+  reminder_minutes?: number | null;
+}
+
+export interface CalendarSource {
+  id: string;
+  name: string;
+  color: EventColor;
+  enabled: boolean;
+  last_synced_at: string | null;
+  last_sync_status: string | null;
+  last_error: string | null;
+  event_count: number;
+  created_at: string;
+}
+
+export interface CalendarConflict {
+  first: CalendarItem;
+  second: CalendarItem;
+  starts_at: string;
+  ends_at: string;
+  minutes: number;
+}
+
+export interface MyCalendarResponse {
+  from: string;
+  to: string;
+  items: CalendarItem[];
+  sources: CalendarSource[];
+}

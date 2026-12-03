@@ -23,8 +23,10 @@ import { createDirectMessageRouter } from "./server/routes/directMessages.ts";
 import { createPushRouter } from "./server/routes/push.ts";
 import { createCalendarFeedRouter, createIcsRouter } from "./server/routes/calendar.ts";
 import { createBoardRouter } from "./server/routes/board.ts";
+import { createMyCalendarRouter } from "./server/routes/myCalendar.ts";
 import { startReminderScheduler } from "./server/reminders.ts";
 import { startBirthdayScheduler } from "./server/birthdays.ts";
+import { startCalendarSyncScheduler } from "./server/personalCalendar.ts";
 import { cleanupExpiredImages } from "./server/images.ts";
 import type { RateLimitConfig, ServerOptions } from "./server/types.ts";
 
@@ -238,6 +240,12 @@ export async function createServerApp(options: ServerOptions = {}) {
     options.enableReminderScheduler === false
       ? () => undefined
       : startBirthdayScheduler(sqliteDb);
+  // ICS subscriptions are refreshed in the background so a person never has to
+  // press "sync" after adding a Google/Outlook/Yandex address.
+  const stopCalendarSyncScheduler =
+    options.enableReminderScheduler === false
+      ? () => undefined
+      : startCalendarSyncScheduler(sqliteDb);
 
   app.use("/classrooms", classroomRouter);
   app.use("/api/classrooms", classroomRouter);
@@ -245,6 +253,13 @@ export async function createServerApp(options: ServerOptions = {}) {
   app.use("/api/classrooms", boardRouter);
   app.use("/dm", directMessageRouter);
   app.use("/api/dm", directMessageRouter);
+
+  const myCalendarRouter = createMyCalendarRouter({
+    db: sqliteDb,
+    enableRateLimit,
+    rateLimits,
+  });
+  app.use("/api/my", myCalendarRouter);
 
   // Unknown API routes return clean JSON 404 instead of SPA index.html
   app.use("/api", (_req: Request, res: Response) => {
@@ -351,6 +366,7 @@ export async function createServerApp(options: ServerOptions = {}) {
       clearInterval(cleanupTimer);
       stopReminderScheduler();
       stopBirthdayScheduler();
+      stopCalendarSyncScheduler();
       try {
         sqliteDb.close();
       } catch {

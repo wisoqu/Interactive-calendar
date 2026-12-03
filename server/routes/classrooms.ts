@@ -18,6 +18,7 @@ import {
   requireClassroomRole,
 } from "../middleware.ts";
 import { rejectUnknownFields } from "../validation.ts";
+import { forgetItemState } from "../personalCalendar.ts";
 import {
   CHAT_IMAGE_RETENTION_MS,
   MAX_CHAT_IMAGE_BYTES,
@@ -656,6 +657,12 @@ export function createClassroomRouter({
       const classroomId = req.classroom!.id;
 
       db.transaction(() => {
+        const eventIds = (
+          db.prepare("SELECT id FROM events WHERE classroom_id = ?").all(classroomId) as Array<{
+            id: string;
+          }>
+        ).map((row) => row.id);
+        forgetItemState(db, "class", eventIds);
         db.prepare("DELETE FROM events WHERE classroom_id = ?").run(classroomId);
         db.prepare("DELETE FROM members WHERE classroom_id = ?").run(classroomId);
         db.prepare("DELETE FROM classrooms WHERE id = ?").run(classroomId);
@@ -2593,6 +2600,10 @@ export function createClassroomRouter({
           new Date().toISOString()
         );
         db.prepare("DELETE FROM events WHERE id = ? AND classroom_id = ?").run(event_id, classroomId);
+        // The overlay has no foreign key (its id is polymorphic), so remove the
+        // per-user hidden/pinned/note rows explicitly instead of leaving them
+        // behind for a future event that reuses the id.
+        forgetItemState(db, "class", [event_id]);
       })();
 
       notifyEventCanceled(db, event, recipients, req.user!.id);

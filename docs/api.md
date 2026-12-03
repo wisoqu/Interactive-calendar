@@ -496,9 +496,48 @@ Private one-to-one messages between people who share at least one group. Sending
 | `DELETE` | `/api/calendar/feed` | delete the subscription (204) |
 | `GET` | `/ics/:token.ics` | public read-only ICS; no cookies, `Cache-Control: no-store` |
 
-The feed contains events from all classrooms the token owner belongs to, using stable `UID:event-<id>@interactive-calendar`, `SEQUENCE` from `events.sequence`, UTC timestamps, and `STATUS:CANCELLED` for recent deletions. Visible co-members' birthdays are added as all-day events (`UID:birthday-<user_id>@interactive-calendar`, `SUMMARY:🎂 Name`) with `RRULE:FREQ=YEARLY`; only day and month are used, and hiding the birthday removes the series. An unknown token, or an owner without classrooms, returns `404`.
+The feed contains events from all classrooms the token owner belongs to plus the owner's private events (`UID:personal-<id>@interactive-calendar`, `CATEGORIES:Personal`), using stable `UID:event-<id>@interactive-calendar`, `SEQUENCE` from `events.sequence`, UTC timestamps, and `STATUS:CANCELLED` for recent deletions. Visible co-members' birthdays are added as all-day events (`UID:birthday-<user_id>@interactive-calendar`, `SUMMARY:🎂 Name`) with `RRULE:FREQ=YEARLY`; only day and month are used, and hiding the birthday removes the series. An unknown token, or an owner with neither classrooms nor private events, returns `404`.
 
 The SPA builds the Google Calendar subscription link as `https://calendar.google.com/calendar/render?cid=` + URL-encoded `webcal://…` of the token URL. Google Calendar shows its own confirmation dialog; no file download or manual import is required. Updates are polled by Google, typically within 24 hours. For a single event, the details dialog builds an instant `action=TEMPLATE` URL with UTC `dates=YYYYMMDDTHHMMSSZ/…`, `text` and optional `details`; this needs no subscription and opens the event pre-filled.
+
+---
+
+## 6a. Personal Calendar Endpoints (`/api/my`)
+
+The personal calendar is the landing screen. It is a **projection**, not a copy: events keep their
+classroom owner and audience, and each person's own data lives in separate tables. A personal event
+is never written into a classroom and never visible to group members.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/my/events?from=&to=` | every visible item in the window: class events addressed to me, my private events and imported occurrences, each with `hidden`, `pinned`, `note`, `my_rsvp` |
+| `GET` | `/api/my/items/:item_type/:item_id` | one item for a deep link (`item_type` = `class`, `personal`, `external`) |
+| `POST` | `/api/my/events` | create a private event (`title`, `starts_at`, `ends_at`, optional `description`, `location`, `all_day`, `color`, `reminder_minutes`; a reminder is a push, `1…10080` minutes before the start) |
+| `PATCH` | `/api/my/events/:id` | partial update of a private event |
+| `DELETE` | `/api/my/events/:id` | delete a private event (its overlay row is removed too) |
+| `PATCH` | `/api/my/state/:item_type/:item_id` | per-user overlay: `{ "hidden"?: boolean, "pinned"?: boolean, "note"?: string \| null }` |
+| `GET` | `/api/my/sources` | subscriptions with `event_count`, `last_synced_at`, `last_sync_status`, `last_error` |
+| `POST` | `/api/my/sources` | subscribe to a secret `.ics` URL; syncs immediately and auto-refreshes every 30 min |
+| `PATCH` | `/api/my/sources/:id` | rename, recolour or disable a subscription |
+| `POST` | `/api/my/sources/:id/sync` | force a refresh (6 / minute per account); `502` keeps the previous occurrences and records the error code |
+| `DELETE` | `/api/my/sources/:id` | remove the subscription together with its occurrences and overlay rows |
+
+* **Window**: `from`/`to` are ISO-8601. Omitted values default to `now − 7 days … now + 45 days`; the
+  span is capped at 400 days (`400 INVALID_DATE_RANGE`).
+* **Audience**: a member sees class-wide events plus events where they are a recipient. The author of
+  a subgroup event always keeps it. Owner/admin overlays are still personal — hiding an event for
+  oneself never changes the audience or another person's view.
+* **Privacy**: private events and notes are scoped by `user_id` at the SQL level. A foreign item id
+  returns `404 ITEM_NOT_FOUND`, never `403`, so the existence of somebody else's record is not leaked.
+* **Import**: only `https://` URLs on port 443 are accepted. Localhost, `.local`, `.internal`, private,
+  loopback, link-local, CGNAT and reserved addresses are rejected at validation **and** again at DNS
+  resolution time. Redirects are re-validated (max 3), the body is capped at 5 MB and the request
+  times out after 12 s. Imported items are read-only (`editable: false`, `can_rsvp: false`) but still
+  accept hide/pin/note.
+* **Notifications**: reminders are skipped for an event the person hid or answered «не приду»; event
+  pushes open `#/my?event=<id>` instead of a classroom screen. Personal events have their own push
+  reminder pass and their own `personal_reminder_deliveries` ledger, so a restart cannot double-send and
+  a personal id never collides with a classroom event id.
 
 ---
 
@@ -576,7 +615,7 @@ Web Push is optional and self-contained: the server stores browser subscriptions
 ## 9. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 14 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 15 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`; profile/key-date and normal chat routes keep this small limit, while photo uploads (`chat/messages` and `schedule` POST) accept up to `6mb` JSON and Nginx caps bodies at `8M`:
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }

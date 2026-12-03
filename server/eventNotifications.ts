@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { sendPushToUsers } from "./push.ts";
+import { filterHiddenUsers } from "./personalCalendar.ts";
 
 export interface EventNotificationRow {
   id: string;
@@ -19,15 +20,20 @@ function shortUtc(iso: string): string {
 }
 
 function send(db: Database.Database, userIds: string[], event: EventNotificationRow, title: string, body: string): void {
-  if (userIds.length === 0) return;
-  void sendPushToUsers(db, userIds, {
+  // A person who hid the event in the personal calendar must not receive pushes
+  // about it. Hiding is a personal preference and does not change the audience.
+  const audience = filterHiddenUsers(db, event.id, userIds);
+  if (audience.length === 0) return;
+  void sendPushToUsers(db, audience, {
     title,
     body,
     kind: "event",
     event_id: event.id,
     classroom_id: event.classroom_id,
     tag: `event-${event.id}`,
-    url: `#/classroom/${encodeURIComponent(event.classroom_id)}/calendar`,
+    // The personal calendar is the landing screen: a push opens the same event
+    // there instead of dropping the person into a group they may not need.
+    url: `#/my?event=${encodeURIComponent(event.id)}`,
   }).catch((error) => console.error("[push] event notification failed:", error));
 }
 

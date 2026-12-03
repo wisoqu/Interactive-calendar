@@ -3,8 +3,14 @@ import type { CalendarEvent } from "../types.ts";
 export const HOUR_HEIGHT = 56;
 export const MIN_EVENT_HEIGHT = 22;
 
-export interface PositionedEvent {
-  ev: CalendarEvent;
+export interface TimeSpan {
+  id: string;
+  starts_at: string;
+  ends_at: string;
+}
+
+export interface PositionedEvent<Ev extends TimeSpan = CalendarEvent> {
+  ev: Ev;
   top: number;
   height: number;
   lane: number;
@@ -13,8 +19,8 @@ export interface PositionedEvent {
   endsHere: boolean;
 }
 
-interface Segment {
-  ev: CalendarEvent;
+interface Segment<Ev extends TimeSpan> {
+  ev: Ev;
   start: number;
   end: number;
 }
@@ -23,7 +29,7 @@ export function startOfLocalDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
-export function segmentForDay(ev: CalendarEvent, day: Date): Segment | null {
+export function segmentForDay<Ev extends TimeSpan>(ev: Ev, day: Date): Segment<Ev> | null {
   const dayStart = startOfLocalDay(day);
   const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
   const evStart = new Date(ev.starts_at);
@@ -39,21 +45,21 @@ export function segmentForDay(ev: CalendarEvent, day: Date): Segment | null {
  * Greedy lane layout for overlapping events. Events in a cluster share the day
  * width equally, so a double-booked slot remains readable instead of stacking.
  */
-export function layoutDay(
-  dayEvents: CalendarEvent[],
+export function layoutDay<Ev extends TimeSpan>(
+  dayEvents: Ev[],
   day: Date,
   minHour: number,
   maxHour: number
-): PositionedEvent[] {
+): PositionedEvent<Ev>[] {
   const items = dayEvents
     .map((ev) => segmentForDay(ev, day))
-    .filter((item): item is Segment => Boolean(item))
+    .filter((item): item is Segment<Ev> => Boolean(item))
     .sort((a, b) => a.start - b.start || b.end - a.end);
 
   const minMs = startOfLocalDay(day).getTime() + minHour * 3_600_000;
   const maxMs = startOfLocalDay(day).getTime() + (maxHour + 1) * 3_600_000;
 
-  const clusters: Array<{ items: Segment[]; laneEnds: number[]; maxLanes: number }> = [];
+  const clusters: Array<{ items: Segment<Ev>[]; laneEnds: number[]; maxLanes: number }> = [];
   for (const item of items) {
     const active = clusters[clusters.length - 1];
     if (!active || item.start >= Math.max(...active.laneEnds)) {
@@ -67,7 +73,7 @@ export function layoutDay(
     active.maxLanes = Math.max(active.maxLanes, active.laneEnds.length);
   }
 
-  const positioned: PositionedEvent[] = [];
+  const positioned: PositionedEvent<Ev>[] = [];
   for (const cluster of clusters) {
     const laneEnds: number[] = [];
     for (const item of cluster.items) {

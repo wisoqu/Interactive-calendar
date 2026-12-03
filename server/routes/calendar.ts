@@ -149,9 +149,29 @@ function buildIcs(db: Database.Database, userId: string): string | null {
        WHERE m.user_id = ? ORDER BY c.name ASC`
     )
     .all(userId) as Array<{ id: string; name: string }>;
-  if (classrooms.length === 0) return null;
+
+  // Personal events belong to the person, never to a classroom, but they are
+  // part of the person's own calendar export. Without them the feed would be a
+  // half-empty copy of the main screen.
+  const personalEvents = db
+    .prepare(
+      `SELECT id, title, description, location, starts_at, ends_at, all_day, updated_at
+       FROM personal_events WHERE user_id = ? ORDER BY starts_at ASC LIMIT 2000`
+    )
+    .all(userId) as Array<{
+    id: string;
+    title: string;
+    description: string | null;
+    location: string | null;
+    starts_at: string;
+    ends_at: string;
+    all_day: number;
+    updated_at: string;
+  }>;
+
+  if (classrooms.length === 0 && personalEvents.length === 0) return null;
   const ids = classrooms.map((classroom) => classroom.id);
-  const placeholders = ids.map(() => "?").join(", ");
+  const placeholders = ids.length > 0 ? ids.map(() => "?").join(", ") : "NULL";
 
   const events = db
     .prepare(
@@ -266,6 +286,28 @@ function buildIcs(db: Database.Database, userId: string): string | null {
       "RRULE:FREQ=YEARLY",
       "TRANSP:TRANSPARENT",
       "CATEGORIES:Birthday",
+      "STATUS:CONFIRMED",
+      "END:VEVENT"
+    );
+  }
+
+  for (const event of personalEvents) {
+    const allDay = Number(event.all_day) === 1;
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:personal-${event.id}@interactive-calendar`,
+      `DTSTAMP:${utcStamp(event.updated_at)}`,
+      allDay
+        ? `DTSTART;VALUE=DATE:${event.starts_at.slice(0, 10).replace(/-/g, "")}`
+        : `DTSTART:${utcStamp(event.starts_at)}`,
+      allDay
+        ? `DTEND;VALUE=DATE:${event.ends_at.slice(0, 10).replace(/-/g, "")}`
+        : `DTEND:${utcStamp(event.ends_at)}`,
+      `SUMMARY:${escapeIcs(event.title)}`,
+      event.description ? `DESCRIPTION:${escapeIcs(event.description)}` : null,
+      event.location ? `LOCATION:${escapeIcs(event.location)}` : null,
+      `LAST-MODIFIED:${utcStamp(event.updated_at)}`,
+      "CATEGORIES:Personal",
       "STATUS:CONFIRMED",
       "END:VEVENT"
     );
