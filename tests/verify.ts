@@ -13,6 +13,23 @@ import { cleanupExpiredImages } from "../server/images.ts";
 import type { RateLimitConfig } from "../server/types.ts";
 import { isAllowedPushEndpoint } from "../server/push.ts";
 import {
+  expandIcsEvent,
+  isPrivateAddress,
+  parseIcsCalendar,
+  validateCalendarSourceUrl,
+} from "../server/ics.ts";
+import { syncCalendarSource } from "../server/personalCalendar.ts";
+import {
+  countHidden,
+  filterCalendarItems,
+  findConflicts,
+  hourRangeForDay,
+  itemOverlapsDay,
+  nextItem,
+  sourceKeyOf,
+} from "../src/utils/myCalendar.ts";
+import type { CalendarItem, CalendarItemKind } from "../src/types.ts";
+import {
   isApiPath,
   isLargeJsonUploadPath,
   isRateLimitedApiPath,
@@ -720,7 +737,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 515);
+      assert.equal(referenceKeys.length, 569);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -5649,7 +5666,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 14);
+        assert.equal(version, 15);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -5722,11 +5739,875 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          14
+          15
         );
       } finally {
         await oldSrvAgain.close();
       }
+    });
+
+
+    // =========================================================================
+    // Personal calendar: privacy, per-user overlay, conflicts & ICS import
+    // =========================================================================
+    console.log("\nPersonal Calendar: privacy, overlay state, overlaps, ICS import");
+
+    await runStep("ICS parser expands recurrences, time zones and all-day events", () => {
+      const ics = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "X-WR-CALNAME:Учёба",
+        "BEGIN:VEVENT",
+        "UID:daily-1",
+        "DTSTART:20260105T090000Z",
+        "DTEND:20260105T100000Z",
+        "SUMMARY:Зарядка\\, команда",
+        "RRULE:FREQ=DAILY;COUNT=5",
+        "EXDATE:20260107T090000Z",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        "UID:weekly-1",
+        "DTSTART:20260115T120000Z",
+        "DURATION:PT1H30M",
+        "SUMMARY:Секция",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        "UID:all-day-1",
+        "DTSTART;VALUE=DATE:20260201",
+        "DTEND;VALUE=DATE:20260202",
+        "SUMMARY:Каникулы",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        "UID:tz-1",
+        "DTSTART;TZID=Europe/Moscow:20260301T100000",
+        "DTEND;TZID=Europe/Moscow:20260301T110000",
+        "SUMMARY:Москва",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        "UID:cancelled-1",
+        "DTSTART:20260305T100000Z",
+        "DTEND:20260305T110000Z",
+        "SUMMARY:Отменено",
+        "STATUS:CANCELLED",
+        "END:VEVENT",
+        "END:VCALENDAR",
+        // Folding: a continuation line must be glued back before parsing.
+        "",
+      ].join("\r\n");
+      const parsed = parseIcsCalendar(ics);
+      assert.equal(parsed.calendarName, "Учёба");
+      assert.equal(parsed.events.length, 4, "cancelled VEVENT is skipped");
+
+      const daily = parsed.events.find((event) => event.uid === "daily-1");
+      assert.ok(daily);
+      assert.equal(daily!.summary.includes("Зарядка"), true);
+      const dailyOccurrences = expandIcsEvent(
+        daily!,
+        Date.UTC(2026, 0, 1),
+        Date.UTC(2026, 1, 1)
+      );
+      assert.deepEqual(
+        dailyOccurrences.map((occurrence) => occurrence.start.toISOString().slice(0, 10)),
+        ["2026-01-05", "2026-01-06", "2026-01-08", "2026-01-09"],
+        "EXDATE removes exactly one occurrence"
+      );
+
+      const weekly = parsed.events.find((event) => event.uid === "weekly-1");
+      assert.ok(weekly);
+      const weeklyOccurrences = expandIcsEvent(
+        weekly!,
+        Date.UTC(2026, 0, 1),
+        Date.UTC(2026, 1, 1)
+      );
+      assert.deepEqual(
+        weeklyOccurrences.map((occurrence) => occurrence.start.toISOString().slice(0, 10)),
+        ["2026-01-19", "2026-01-21", "2026-01-26"],
+        "weekly BYDAY respects COUNT and starts after DTSTART"
+      );
+      assert.equal(
+        weeklyOccurrences[0].end.getTime() - weeklyOccurrences[0].start.getTime(),
+        90 * 60_000,
+        "DURATION defines the length"
+      );
+
+      const allDay = parsed.events.find((event) => event.uid === "all-day-1");
+      assert.ok(allDay);
+      assert.equal(allDay!.allDay, true);
+      assert.equal(allDay!.start.toISOString(), "2026-02-01T00:00:00.000Z");
+      assert.equal(allDay!.end.toISOString(), "2026-02-02T00:00:00.000Z");
+
+      const moscow = parsed.events.find((event) => event.uid === "tz-1");
+      assert.ok(moscow);
+      assert.equal(
+        moscow!.start.toISOString(),
+        "2026-03-01T07:00:00.000Z",
+        "TZID wall time is converted to UTC (MSK = UTC+3)"
+      );
+    });
+
+    await runStep("Subscription URLs are HTTPS-only and refuse private networks", () => {
+      assert.equal(
+        validateCalendarSourceUrl(
+          "https://calendar.google.com/calendar/ical/abc%40gmail.com/private-123/basic.ics"
+        ).ok,
+        true
+      );
+      assert.equal(validateCalendarSourceUrl("http://calendar.google.com/x.ics").code, "INSECURE_URL");
+      assert.equal(validateCalendarSourceUrl("https://localhost/x.ics").code, "BLOCKED_HOST");
+      assert.equal(validateCalendarSourceUrl("https://127.0.0.1/x.ics").code, "BLOCKED_HOST");
+      assert.equal(validateCalendarSourceUrl("https://10.1.2.3/x.ics").code, "BLOCKED_HOST");
+      assert.equal(validateCalendarSourceUrl("https://169.254.169.254/latest/meta-data").code, "BLOCKED_HOST");
+      assert.equal(validateCalendarSourceUrl("https://[::1]/x.ics").code, "BLOCKED_HOST");
+      assert.equal(
+        validateCalendarSourceUrl("https://user:pass@example.com/x.ics").code,
+        "INVALID_URL"
+      );
+      assert.equal(
+        validateCalendarSourceUrl("https://example.com:8080/x.ics").code,
+        "INVALID_URL"
+      );
+      assert.equal(validateCalendarSourceUrl("file:///etc/passwd").code, "INSECURE_URL");
+      assert.equal(validateCalendarSourceUrl("not a url").code, "INVALID_URL");
+      assert.equal(validateCalendarSourceUrl("https://something/x.ics").code, "BLOCKED_HOST");
+
+      assert.equal(isPrivateAddress("127.0.0.1"), true);
+      assert.equal(isPrivateAddress("172.16.0.1"), true);
+      assert.equal(isPrivateAddress("192.168.1.1"), true);
+      assert.equal(isPrivateAddress("8.8.8.8"), false);
+      assert.equal(isPrivateAddress("::1"), true);
+      assert.equal(isPrivateAddress("fd00::1"), true);
+      assert.equal(isPrivateAddress("2001:4860:4860::8888"), false);
+    });
+
+    await runStep("Personal calendar keeps private events private and overlays state per user", async () => {
+      const stamp = Date.now().toString(36);
+      const aliceJar = new CookieJar();
+      const bobJar = new CookieJar();
+      const alice = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: aliceJar,
+        body: { username: `cal_alice_${stamp}`, password: "Password123!" },
+      });
+      assert.equal(alice.status, 201);
+      const bob = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: bobJar,
+        body: { username: `cal_bob_${stamp}`, password: "Password123!" },
+      });
+      assert.equal(bob.status, 201);
+      const bobId = (
+        (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: bobJar })).data as { id: string }
+      ).id;
+
+      const classroom = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: aliceJar,
+        body: { name: `Календарь ${stamp}`, description: "Личный календарь" },
+      });
+      assert.equal(classroom.status, 201);
+      const calClassroomId = classroom.data.id as string;
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+            jar: bobJar,
+            body: { invite_code: classroom.data.invite_code },
+          })
+        ).status,
+        200
+      );
+
+      const windowFrom = new Date(Date.now() - 86_400_000).toISOString();
+      const windowTo = new Date(Date.now() + 7 * 86_400_000).toISOString();
+      const classStart = new Date(Date.now() + 86_400_000);
+      classStart.setMinutes(0, 0, 0);
+      const classEnd = new Date(classStart.getTime() + 60 * 60_000);
+
+      const classEvent = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${calClassroomId}/events`,
+        {
+          jar: aliceJar,
+          body: {
+            title: "Классное собрание",
+            description: "Обсуждение плана",
+            starts_at: classStart.toISOString(),
+            ends_at: classEnd.toISOString(),
+            event_type: "meeting",
+          },
+        }
+      );
+      assert.equal(classEvent.status, 201);
+      const classEventId = classEvent.data.id as string;
+
+      const personalStart = new Date(classStart.getTime() + 30 * 60_000);
+      const personal = await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+        jar: aliceJar,
+        body: {
+          title: "Личная тренировка",
+          starts_at: personalStart.toISOString(),
+          ends_at: new Date(personalStart.getTime() + 60 * 60_000).toISOString(),
+          location: "Зал",
+          color: "emerald",
+        },
+      });
+      assert.equal(personal.status, 201);
+      assert.equal(personal.data.kind, "personal");
+      const personalId = personal.data.id as string;
+
+      // A personal event must never appear in the classroom calendar.
+      const classEvents = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${calClassroomId}/events`,
+        { jar: bobJar }
+      );
+      assert.equal(
+        (classEvents.data as Array<{ id: string }>).some((event) => event.id === personalId),
+        false,
+        "personal event is not copied into the class calendar"
+      );
+
+      const aliceList = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/my/events?from=${encodeURIComponent(windowFrom)}&to=${encodeURIComponent(windowTo)}`,
+        { jar: aliceJar }
+      );
+      assert.equal(aliceList.status, 200);
+      assert.equal(aliceList.data.items.length, 2);
+      assert.equal(aliceList.data.items[0].kind, "class");
+      assert.equal(aliceList.data.items[0].classroom_name, classroom.data.name);
+      assert.equal(aliceList.data.items[1].kind, "personal");
+      assert.equal(aliceList.data.items[1].source_name, "");
+
+      const bobList = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/my/events?from=${encodeURIComponent(windowFrom)}&to=${encodeURIComponent(windowTo)}`,
+        { jar: bobJar }
+      );
+      assert.equal(bobList.status, 200);
+      assert.equal(
+        (bobList.data.items as Array<{ kind: string }>).filter((item) => item.kind === "personal")
+          .length,
+        0,
+        "another person cannot see my private event"
+      );
+      assert.equal(bobList.data.items.length, 1);
+
+      // Bob cannot touch Alice's private event state or delete it.
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "PATCH", `/api/my/state/personal/${personalId}`, {
+            jar: bobJar,
+            body: { hidden: true },
+          })
+        ).status,
+        404
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "DELETE", `/api/my/events/${personalId}`, {
+            jar: bobJar,
+          })
+        ).status,
+        404
+      );
+
+      // Bob's overlay is his own: hide + pin + note on the shared class event.
+      const overlay = await apiRequest(srv.baseUrl, "PATCH", `/api/my/state/class/${classEventId}`, {
+        jar: bobJar,
+        body: { hidden: true, pinned: true, note: "Взять ноутбук" },
+      });
+      assert.equal(overlay.status, 200);
+      assert.deepEqual(
+        { hidden: overlay.data.hidden, pinned: overlay.data.pinned, note: overlay.data.note },
+        { hidden: true, pinned: true, note: "Взять ноутбук" }
+      );
+
+      const aliceAfter = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/my/events?from=${encodeURIComponent(windowFrom)}&to=${encodeURIComponent(windowTo)}`,
+        { jar: aliceJar }
+      );
+      const aliceClassItem = (aliceAfter.data.items as CalendarItem[]).find(
+        (item) => item.id === classEventId
+      );
+      assert.equal(aliceClassItem!.hidden, false, "hiding is strictly per user");
+      assert.equal(aliceClassItem!.note, null);
+
+      const bobAfter = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/my/events?from=${encodeURIComponent(windowFrom)}&to=${encodeURIComponent(windowTo)}`,
+        { jar: bobJar }
+      );
+      const bobClassItem = (bobAfter.data.items as CalendarItem[]).find(
+        (item) => item.id === classEventId
+      );
+      assert.equal(bobClassItem!.hidden, true);
+      assert.equal(bobClassItem!.pinned, true);
+      assert.equal(bobClassItem!.note, "Взять ноутбук");
+
+      // RSVP is visible in the personal calendar too.
+      const rsvp = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${calClassroomId}/events/${classEventId}/rsvp`,
+        { jar: bobJar, body: { status: "not_going" } }
+      );
+      assert.equal(rsvp.status, 200);
+      const bobRsvpItem = (
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "GET",
+            `/api/my/events?from=${encodeURIComponent(windowFrom)}&to=${encodeURIComponent(windowTo)}`,
+            { jar: bobJar }
+          )
+        ).data.items as CalendarItem[]
+      ).find((item) => item.id === classEventId);
+      assert.equal(bobRsvpItem!.my_rsvp, "not_going");
+
+      // Validation and auth
+      assert.equal((await apiRequest(srv.baseUrl, "GET", "/api/my/events")).status, 401);
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "GET", "/api/my/events?from=garbage&to=garbage", {
+            jar: aliceJar,
+          })
+        ).status,
+        400
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+            jar: aliceJar,
+            body: {
+              title: "Плохое событие",
+              starts_at: classEnd.toISOString(),
+              ends_at: classStart.toISOString(),
+            },
+          })
+        ).status,
+        400
+      );
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+            jar: aliceJar,
+            body: {
+              title: "С лишним полем",
+              starts_at: classStart.toISOString(),
+              ends_at: classEnd.toISOString(),
+              audience: "class",
+            },
+          })
+        ).status,
+        400
+      );
+
+      // Author-only subgroup event: the author sees it, an unrelated member does not.
+      const hiddenFromBob = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${calClassroomId}/events`,
+        {
+          jar: aliceJar,
+          body: {
+            title: "Только для автора",
+            starts_at: new Date(classStart.getTime() + 2 * 86_400_000).toISOString(),
+            ends_at: new Date(classStart.getTime() + 2 * 86_400_000 + 3_600_000).toISOString(),
+            audience: "subgroup",
+            recipient_ids: [],
+          },
+        }
+      );
+      assert.equal(hiddenFromBob.status, 400, "subgroup without recipients is rejected");
+
+      const directToBob = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${calClassroomId}/events`,
+        {
+          jar: aliceJar,
+          body: {
+            title: "Только для Боба",
+            starts_at: new Date(classStart.getTime() + 2 * 86_400_000).toISOString(),
+            ends_at: new Date(classStart.getTime() + 2 * 86_400_000 + 3_600_000).toISOString(),
+            audience: "subgroup",
+            recipient_ids: [bobId],
+          },
+        }
+      );
+      assert.equal(directToBob.status, 201);
+      const aliceSubgroup = (
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "GET",
+            `/api/my/events?from=${encodeURIComponent(windowFrom)}&to=${encodeURIComponent(windowTo)}`,
+            { jar: aliceJar }
+          )
+        ).data.items as CalendarItem[]
+      ).some((item) => item.id === directToBob.data.id);
+      assert.equal(aliceSubgroup, true, "the author keeps their own subgroup event");
+
+      // Deleting a class event removes the per-user overlay rows.
+      assert.equal(
+        (
+          await apiRequest(
+            srv.baseUrl,
+            "DELETE",
+            `/api/classrooms/${calClassroomId}/events/${classEventId}`,
+            { jar: aliceJar }
+          )
+        ).status,
+        200
+      );
+      assert.equal(
+        (
+          srv.db
+            .prepare(
+              "SELECT COUNT(*) AS count FROM calendar_item_state WHERE item_type = 'class' AND item_id = ?"
+            )
+            .get(classEventId) as { count: number }
+        ).count,
+        0
+      );
+
+      // Personal event update/delete round-trip.
+      const updated = await apiRequest(srv.baseUrl, "PATCH", `/api/my/events/${personalId}`, {
+        jar: aliceJar,
+        body: { title: "Тренировка перенесена", location: "Стадион" },
+      });
+      assert.equal(updated.status, 200);
+      assert.equal(updated.data.title, "Тренировка перенесена");
+      assert.equal(updated.data.location, "Стадион");
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "DELETE", `/api/my/events/${personalId}`, { jar: aliceJar }))
+          .status,
+        200
+      );
+      assert.equal(
+        (
+          srv.db.prepare("SELECT COUNT(*) AS count FROM personal_events WHERE id = ?").get(personalId) as {
+            count: number;
+          }
+        ).count,
+        0
+      );
+
+      // Reminder fan-out must respect the personal overlay.
+      const reminderStart = new Date(Date.now() + 10 * 60_000);
+      const reminder = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${calClassroomId}/events`,
+        {
+          jar: aliceJar,
+          body: {
+            title: "Напоминание с накладкой",
+            starts_at: reminderStart.toISOString(),
+            ends_at: new Date(reminderStart.getTime() + 30 * 60_000).toISOString(),
+            reminder_minutes: 30,
+          },
+        }
+      );
+      assert.equal(reminder.status, 201);
+      const reminderId = reminder.data.id as string;
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "PATCH", `/api/my/state/class/${reminderId}`, {
+            jar: bobJar,
+            body: { hidden: true },
+          })
+        ).status,
+        200
+      );
+      await runDueReminders(srv.db);
+      const deliveries = srv.db
+        .prepare(
+          "SELECT user_id FROM event_reminder_deliveries WHERE event_id = ? AND channel = 'push'"
+        )
+        .all(reminderId) as Array<{ user_id: string }>;
+      assert.equal(deliveries.length >= 1, true, "the author still gets the reminder");
+      assert.equal(
+        deliveries.some((row) => row.user_id === bobId),
+        false,
+        "a hidden event never produces a reminder for that person"
+      );
+
+      // Cleanup: deleting the classroom removes the events.
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "DELETE", `/api/classrooms/${calClassroomId}`, { jar: aliceJar }))
+          .status,
+        200
+      );
+    });
+
+    await runStep("ICS subscriptions sync read-only occurrences and never leak the URL", async () => {
+      const stamp = Date.now().toString(36);
+      const jar = new CookieJar();
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar,
+        body: { username: `cal_src_${stamp}`, password: "Password123!" },
+      });
+      assert.equal(registered.status, 201);
+      const userId = registered.data.id as string;
+
+      const makeStamps = (offsetDays: number) => {
+        const start = new Date(Date.now() + offsetDays * 86_400_000);
+        start.setUTCHours(9, 0, 0, 0);
+        const end = new Date(start.getTime() + 3_600_000);
+        const fmt = (date: Date) =>
+          `${date.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`;
+        return { start: fmt(start), end: fmt(end) };
+      };
+      const first = makeStamps(2);
+      const second = makeStamps(3);
+      const feedBody = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Test//RU",
+        "X-WR-CALNAME:Импорт",
+        "BEGIN:VEVENT",
+        `UID:import-1`,
+        `DTSTART:${first.start}`,
+        `DTEND:${first.end}`,
+        "SUMMARY:Импортированное событие",
+        "RRULE:FREQ=DAILY;COUNT=2",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        `UID:import-2`,
+        `DTSTART:${second.start}`,
+        `DTEND:${second.end}`,
+        "SUMMARY:Второе событие",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n");
+
+      // URL validation happens before any network call.
+      const insecure = await apiRequest(srv.baseUrl, "POST", "/api/my/sources", {
+        jar,
+        body: { url: "http://calendar.google.com/x.ics" },
+      });
+      assert.equal(insecure.status, 400);
+      assert.equal(insecure.data.code, "INSECURE_URL");
+      const local = await apiRequest(srv.baseUrl, "POST", "/api/my/sources", {
+        jar,
+        body: { url: "https://127.0.0.1/x.ics" },
+      });
+      assert.equal(local.status, 400);
+      assert.equal(local.data.code, "BLOCKED_HOST");
+      const unknownField = await apiRequest(srv.baseUrl, "POST", "/api/my/sources", {
+        jar,
+        body: { url: "https://example.com/x.ics", color: "zinc", extra: 1 },
+      });
+      assert.equal(unknownField.status, 400);
+
+      const sourceId = `src_test_${stamp}`;
+      const nowIso = new Date().toISOString();
+      srv.db
+        .prepare(
+          `INSERT INTO calendar_sources (id, user_id, name, url, color, enabled, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'violet', 1, ?, ?)`
+        )
+        .run(sourceId, userId, "Импорт", "https://calendar.example.com/secret.ics", nowIso, nowIso);
+
+      const sync = await syncCalendarSource(srv.db, userId, sourceId, async () => ({
+        body: feedBody,
+        finalUrl: "https://calendar.example.com/secret.ics",
+      }));
+      assert.equal(sync.ok, true);
+      assert.equal(sync.calendarName, "Импорт");
+      assert.equal(sync.events, 3, "daily recurrence expands into two occurrences");
+
+      const from = new Date(Date.now() - 86_400_000).toISOString();
+      const to = new Date(Date.now() + 10 * 86_400_000).toISOString();
+      const list = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/my/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+        { jar }
+      );
+      assert.equal(list.status, 200);
+      const imported = (list.data.items as CalendarItem[]).filter((item) => item.kind === "external");
+      assert.equal(imported.length, 3);
+      assert.equal(imported[0].source_name, "Импорт");
+      assert.equal(imported[0].editable, false);
+      assert.equal(imported[0].can_rsvp, false);
+
+      // The secret address is returned only to its owner, never in item rows.
+      assert.equal(
+        (list.data.items as Array<Record<string, unknown>>).some((item) => "url" in item),
+        false
+      );
+      const sources = await apiRequest(srv.baseUrl, "GET", "/api/my/sources", { jar });
+      assert.equal(sources.status, 200);
+      assert.equal(sources.data.sources[0].event_count, 3);
+      assert.equal(sources.data.sources[0].last_sync_status, "ok");
+      assert.equal(
+        (sources.data.sources as Array<Record<string, unknown>>).some((row) => "url" in row),
+        false,
+        "the secret subscription URL is never echoed back, not even to its owner"
+      );
+
+      // External items accept the same personal overlay.
+      const externalId = imported[0].id;
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "PATCH", `/api/my/state/external/${externalId}`, {
+            jar,
+            body: { pinned: true },
+          })
+        ).status,
+        200
+      );
+
+      // Re-sync replaces occurrences instead of duplicating them.
+      const secondBody = feedBody.replace("RRULE:FREQ=DAILY;COUNT=2", "");
+      const resync = await syncCalendarSource(srv.db, userId, sourceId, async () => ({
+        body: secondBody,
+        finalUrl: "https://calendar.example.com/secret.ics",
+      }));
+      assert.equal(resync.ok, true);
+      assert.equal(resync.events, 2);
+      assert.equal(
+        (
+          srv.db
+            .prepare("SELECT COUNT(*) AS count FROM external_events WHERE source_id = ?")
+            .get(sourceId) as { count: number }
+        ).count,
+        2
+      );
+
+      // A failing refresh records a bounded error code and keeps the old rows.
+      const failing = await syncCalendarSource(srv.db, userId, sourceId, async () => {
+        throw new Error("ICS_TIMEOUT");
+      });
+      assert.equal(failing.ok, false);
+      assert.equal(failing.error, "ICS_TIMEOUT");
+      const afterFailure = await apiRequest(srv.baseUrl, "GET", `/api/my/sources`, { jar });
+      assert.equal(afterFailure.data.sources[0].last_sync_status, "error");
+      assert.equal(afterFailure.data.sources[0].last_error, "ICS_TIMEOUT");
+
+      // Deleting the subscription removes its events and the overlay rows.
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "DELETE", `/api/my/sources/${sourceId}`, { jar })).status,
+        200
+      );
+      assert.equal(
+        (
+          srv.db
+            .prepare("SELECT COUNT(*) AS count FROM external_events WHERE source_id = ?")
+            .get(sourceId) as { count: number }
+        ).count,
+        0
+      );
+      assert.equal(
+        (
+          srv.db
+            .prepare(
+              "SELECT COUNT(*) AS count FROM calendar_item_state WHERE item_type = 'external' AND item_id = ?"
+            )
+            .get(externalId) as { count: number }
+        ).count,
+        0
+      );
+    });
+
+    await runStep("Personal reminders fire once, only for their owner, and obey hide", async () => {
+      const stamp = Date.now().toString(36);
+      const jar = new CookieJar();
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar,
+        body: { username: `cal_rem_${stamp}`, password: "Password123!" },
+      });
+      assert.equal(registered.status, 201);
+
+      const startsAt = new Date(Date.now() + 20 * 60_000);
+      const created = await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+        jar,
+        body: {
+          title: "Позвонить в поликлинику",
+          starts_at: startsAt.toISOString(),
+          ends_at: new Date(startsAt.getTime() + 30 * 60_000).toISOString(),
+          reminder_minutes: 30,
+        },
+      });
+      assert.equal(created.status, 201);
+      assert.equal(created.data.reminder_minutes, 30, "the reminder offset survives the round-trip");
+
+      const firstPass = await runDueReminders(srv.db);
+      assert.ok(firstPass.push >= 1, "a personal reminder is pushed");
+      const secondPass = await runDueReminders(srv.db);
+      assert.equal(secondPass.push, 0, "the personal reminder ledger prevents duplicates");
+
+      // Hiding a personal event silences its reminder without deleting it.
+      const hiddenStart = new Date(Date.now() + 25 * 60_000);
+      const hidden = await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+        jar,
+        body: {
+          title: "Спрятанное дело",
+          starts_at: hiddenStart.toISOString(),
+          ends_at: new Date(hiddenStart.getTime() + 30 * 60_000).toISOString(),
+          reminder_minutes: 60,
+        },
+      });
+      assert.equal(hidden.status, 201);
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "PATCH", `/api/my/state/personal/${hidden.data.id}`, {
+            jar,
+            body: { hidden: true },
+          })
+        ).status,
+        200
+      );
+      const afterHide = await runDueReminders(srv.db);
+      assert.equal(afterHide.push, 0, "a hidden personal event does not remind");
+      assert.equal(
+        (
+          srv.db
+            .prepare(
+              "SELECT COUNT(*) AS count FROM personal_reminder_deliveries WHERE event_id = ?"
+            )
+            .get(hidden.data.id) as { count: number }
+        ).count,
+        0
+      );
+
+      // The owner's ledger is private to that account.
+      assert.equal(
+        (
+          srv.db
+            .prepare("SELECT COUNT(*) AS count FROM personal_reminder_deliveries WHERE event_id = ?")
+            .get(created.data.id) as { count: number }
+        ).count,
+        1
+      );
+
+      // Editing and deleting keep the overlay graph consistent: a deleted
+      // private event takes its hidden/note row with it.
+      const patched = await apiRequest(srv.baseUrl, "PATCH", `/api/my/events/${hidden.data.id}`, {
+        jar,
+        body: { title: "Спрятанное дело (изменено)" },
+      });
+      assert.equal(patched.status, 200);
+      assert.equal(patched.data.title, "Спрятанное дело (изменено)");
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "DELETE", `/api/my/events/${hidden.data.id}`, { jar })).status,
+        200
+      );
+      assert.equal(
+        (
+          srv.db
+            .prepare("SELECT COUNT(*) AS count FROM personal_events WHERE id = ?")
+            .get(hidden.data.id) as { count: number }
+        ).count,
+        0
+      );
+      assert.equal(
+        (
+          srv.db
+            .prepare(
+              "SELECT COUNT(*) AS count FROM calendar_item_state WHERE item_type = 'personal' AND item_id = ?"
+            )
+            .get(hidden.data.id) as { count: number }
+        ).count,
+        0,
+        "deleting a private event removes its overlay row"
+      );
+    });
+
+    await runStep("Personal calendar UI helpers detect overlaps, hidden items and day windows", () => {
+      const makeItem = (overrides: Partial<CalendarItem>): CalendarItem => ({
+        kind: "class",
+        id: "item",
+        title: "Событие",
+        starts_at: new Date(2026, 4, 12, 9, 0, 0).toISOString(),
+        ends_at: new Date(2026, 4, 12, 10, 0, 0).toISOString(),
+        all_day: false,
+        color: "blue",
+        source_name: "Группа",
+        hidden: false,
+        pinned: false,
+        editable: false,
+        can_rsvp: true,
+        ...overrides,
+      });
+
+      const morning = makeItem({ id: "morning" });
+      const overlap = makeItem({
+        id: "overlap",
+        kind: "personal",
+        starts_at: new Date(2026, 4, 12, 9, 30, 0).toISOString(),
+        ends_at: new Date(2026, 4, 12, 10, 30, 0).toISOString(),
+      });
+      const hidden = makeItem({
+        id: "hidden",
+        starts_at: new Date(2026, 4, 12, 9, 15, 0).toISOString(),
+        ends_at: new Date(2026, 4, 12, 9, 45, 0).toISOString(),
+        hidden: true,
+      });
+      const allDay = makeItem({
+        id: "allday",
+        all_day: true,
+        starts_at: "2026-05-12T00:00:00.000Z",
+        ends_at: "2026-05-13T00:00:00.000Z",
+      });
+      const early = makeItem({
+        id: "early",
+        starts_at: new Date(2026, 4, 12, 6, 30, 0).toISOString(),
+        ends_at: new Date(2026, 4, 12, 7, 15, 0).toISOString(),
+      });
+      const late = makeItem({
+        id: "late",
+        starts_at: new Date(2026, 4, 12, 23, 0, 0).toISOString(),
+        ends_at: new Date(2026, 4, 12, 23, 30, 0).toISOString(),
+      });
+
+      const conflicts = findConflicts([morning, overlap, hidden, allDay]);
+      assert.equal(conflicts.length, 1, "hidden and all-day items do not raise overlap warnings");
+      assert.equal(conflicts[0].minutes, 30);
+      assert.deepEqual(
+        [conflicts[0].first.id, conflicts[0].second.id].sort(),
+        ["morning", "overlap"]
+      );
+
+      const window = hourRangeForDay([morning, early, late], new Date(2026, 4, 12));
+      assert.equal(window.minHour, 6);
+      assert.equal(window.maxHour, 23);
+
+      assert.equal(itemOverlapsDay(morning, new Date(2026, 4, 12)), true);
+      assert.equal(itemOverlapsDay(allDay, new Date(2026, 4, 12)), true);
+      assert.equal(itemOverlapsDay(allDay, new Date(2026, 4, 13)), false);
+
+      const filter = {
+        showHidden: false,
+        kinds: new Set<CalendarItemKind>(),
+        sourceIds: new Set<string>(),
+      };
+      assert.deepEqual(
+        filterCalendarItems([morning, hidden, allDay], filter).map((item) => item.id),
+        ["morning", "allday"]
+      );
+      assert.equal(countHidden([morning, hidden]), 1);
+      assert.equal(
+        filterCalendarItems([morning, overlap], {
+          showHidden: false,
+          kinds: new Set<CalendarItemKind>(),
+          sourceIds: new Set([sourceKeyOf(overlap)]),
+        }).map((item) => item.id).join(","),
+        "overlap"
+      );
+
+      const upcoming = nextItem(
+        [late, morning],
+        new Date(2026, 4, 12, 8, 0, 0)
+      );
+      assert.equal(upcoming?.id, "morning");
     });
 
     console.log(`\nALL ${passedTests} VERIFICATION CHECKS PASSED SUCCESSFULLY!`);

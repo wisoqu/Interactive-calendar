@@ -16,6 +16,10 @@ import type {
   KeyDate,
   ClassScheduleImage,
   User,
+  CalendarItem,
+  CalendarItemKind,
+  CalendarSource,
+  MyCalendarResponse,
 } from "../types.ts";
 
 const BASE_URL = "/api";
@@ -102,6 +106,17 @@ export interface EventPayload {
   recipient_ids?: string[];
   reminder_minutes?: number | null;
   reminder_channels?: Array<"push" | "email">;
+}
+
+export interface PersonalEventPayload {
+  title: string;
+  description?: string;
+  location?: string;
+  starts_at: string;
+  ends_at: string;
+  all_day?: boolean;
+  color?: string;
+  reminder_minutes?: number | null;
 }
 
 export interface CalendarFeedInfo {
@@ -783,4 +798,95 @@ export const apiClient = {
     });
   },
 
+  // Personal calendar ("Мой календарь")
+  async listMyCalendar(
+    from: string,
+    to: string,
+    signal?: AbortSignal
+  ): Promise<MyCalendarResponse> {
+    const params = new URLSearchParams({ from, to });
+    return request<MyCalendarResponse>(`/my/events?${params.toString()}`, {
+      method: "GET",
+      signal,
+    });
+  },
+
+  async getMyCalendarItem(
+    kind: CalendarItemKind,
+    id: string,
+    signal?: AbortSignal
+  ): Promise<{ item: CalendarItem }> {
+    return request<{ item: CalendarItem }>(`/my/items/${kind}/${encodeURIComponent(id)}`, {
+      method: "GET",
+      signal,
+    });
+  },
+
+  async createPersonalEvent(payload: PersonalEventPayload): Promise<CalendarItem> {
+    return request<CalendarItem>("/my/events", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updatePersonalEvent(
+    eventId: string,
+    payload: Partial<PersonalEventPayload>
+  ): Promise<CalendarItem> {
+    return request<CalendarItem>(`/my/events/${eventId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deletePersonalEvent(eventId: string): Promise<ApiMessageResponse> {
+    return request<ApiMessageResponse>(`/my/events/${eventId}`, { method: "DELETE" });
+  },
+
+  async setCalendarItemState(
+    kind: CalendarItemKind,
+    id: string,
+    patch: { hidden?: boolean; pinned?: boolean; note?: string | null }
+  ): Promise<{ hidden: boolean; pinned: boolean; note: string | null }> {
+    return request<{ hidden: boolean; pinned: boolean; note: string | null }>(
+      `/my/state/${kind}/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify(patch) }
+    );
+  },
+
+  async listCalendarSources(): Promise<{ sources: CalendarSource[] }> {
+    return request<{ sources: CalendarSource[] }>("/my/sources", { method: "GET" });
+  },
+
+  async addCalendarSource(payload: {
+    url: string;
+    name?: string;
+    color?: string;
+  }): Promise<{
+    source: CalendarSource;
+    sync: { ok: boolean; events: number; error: string | null };
+  }> {
+    return request(`/my/sources`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async updateCalendarSource(
+    sourceId: string,
+    payload: { name?: string; color?: string; enabled?: boolean }
+  ): Promise<{ source: CalendarSource }> {
+    return request<{ source: CalendarSource }>(`/my/sources/${sourceId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteCalendarSource(sourceId: string): Promise<ApiMessageResponse> {
+    return request<ApiMessageResponse>(`/my/sources/${sourceId}`, { method: "DELETE" });
+  },
+
+  async syncCalendarSource(sourceId: string): Promise<{
+    sync: { ok: boolean; events: number; error: string | null };
+    source: CalendarSource;
+  }> {
+    return request(`/my/sources/${sourceId}/sync`, { method: "POST" });
+  },
 };

@@ -110,7 +110,7 @@ SQLite (WAL): messages, direct_messages, *_read_state, *_preferences
 
 ```bash
 npm run lint     # типы
-npm test         # 56 проверок API + 18 DOM, включая mute/block, реакции, фото с истечением срока, same-origin policy и схему 14
+npm test         # 62 проверки API + 21 DOM, включая mute/block, реакции, фото с истечением срока, same-origin policy и схему 14
 npm run build    # production-сборка
 ```
 

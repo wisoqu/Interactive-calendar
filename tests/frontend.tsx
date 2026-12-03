@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import type { BoardItem, ClassScheduleImage } from "../src/types.ts";
+import type { BoardItem, ClassScheduleImage, CalendarItem } from "../src/types.ts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -42,6 +42,10 @@ async function main() {
   const { MonthGridView } = await import("../src/components/calendar/MonthGridView.tsx");
   const { WeekAgendaView } = await import("../src/components/calendar/WeekAgendaView.tsx");
   const { EventViewModal } = await import("../src/components/calendar/EventViewModal.tsx");
+  const { DayTimeline } = await import("../src/components/calendar/DayTimeline.tsx");
+  const { WeekTimeline } = await import("../src/components/calendar/WeekTimeline.tsx");
+  const { CalendarItemSheet } = await import("../src/components/calendar/CalendarItemSheet.tsx");
+  const { findConflicts } = await import("../src/utils/myCalendar.ts");
   const { BoardItemEditor } = await import("../src/components/board/BoardItemEditor.tsx");
   const { SchedulePhotoBar } = await import("../src/components/calendar/SchedulePhotoBar.tsx");
   const { SchedulePhotoDialog } = await import("../src/components/calendar/SchedulePhotoDialog.tsx");
@@ -952,8 +956,199 @@ async function main() {
     assert.match(confirm, /z-\[120\]/, "the confirm layer sits above the account modal");
   });
 
-  assert.equal(passed, 18);
-  console.log("\nALL 18 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+
+  await step("Personal day timeline stacks overlaps, marks conflicts and shows all-day items", async () => {
+    const day = new Date(2026, 4, 12);
+    const item = (overrides: Partial<CalendarItem>): CalendarItem => ({
+      kind: "class",
+      id: "i1",
+      title: "Урок",
+      starts_at: new Date(2026, 4, 12, 9, 0, 0).toISOString(),
+      ends_at: new Date(2026, 4, 12, 10, 0, 0).toISOString(),
+      all_day: false,
+      color: "blue",
+      source_name: "10 А",
+      hidden: false,
+      pinned: false,
+      editable: false,
+      can_rsvp: true,
+      ...overrides,
+    });
+    const first = item({ id: "first", title: "Алгебра" });
+    const second = item({
+      id: "second",
+      kind: "personal",
+      title: "Врач",
+      color: "emerald",
+      starts_at: new Date(2026, 4, 12, 9, 30, 0).toISOString(),
+      ends_at: new Date(2026, 4, 12, 10, 30, 0).toISOString(),
+    });
+    const allDay = item({
+      id: "all-day",
+      title: "День открытых дверей",
+      all_day: true,
+      starts_at: "2026-05-12T00:00:00.000Z",
+      ends_at: "2026-05-13T00:00:00.000Z",
+    });
+
+    const view = await render(
+      <DayTimeline
+        date={day}
+        items={[first, second, allDay]}
+        conflicts={findConflicts([first, second])}
+        lang="en"
+        t={en}
+        onSelectItem={() => undefined}
+      />
+    );
+    const rendered = container.querySelectorAll('[data-testid="day-item"]');
+    assert.equal(rendered.length, 2, "both overlapping events are rendered side by side");
+    const widths = Array.from(rendered).map(
+      (node) => (node as HTMLElement).style.width
+    );
+    assert.equal(widths.every((width) => width.includes("50%")), true, "two lanes split the day width");
+    assert.equal(
+      Array.from(rendered).every((node) => node.className.includes("ring-1")),
+      true,
+      "overlapping events are highlighted as a conflict"
+    );
+    assert.equal(
+      container.querySelectorAll('[data-testid="allday-item"]').length,
+      1,
+      "all-day items get their own strip"
+    );
+    assert.match(container.textContent || "", /09:00/, "hour gutter keeps the day readable");
+    await view.unmount();
+  });
+
+  await step("Personal week view scrolls horizontally on a phone and folds extra items", async () => {
+    const weekDays = Array.from({ length: 7 }, (_, index) => new Date(2026, 4, 11 + index));
+    const busyDay = weekDays[2];
+    const items: CalendarItem[] = Array.from({ length: 6 }, (_, index) => ({
+      kind: "class",
+      id: `busy-${index}`,
+      title: `Событие ${index + 1}`,
+      starts_at: new Date(
+        busyDay.getFullYear(),
+        busyDay.getMonth(),
+        busyDay.getDate(),
+        9 + index,
+        0,
+        0
+      ).toISOString(),
+      ends_at: new Date(
+        busyDay.getFullYear(),
+        busyDay.getMonth(),
+        busyDay.getDate(),
+        10 + index,
+        0,
+        0
+      ).toISOString(),
+      all_day: false,
+      color: "blue",
+      source_name: "Группа",
+      hidden: false,
+      pinned: false,
+      editable: false,
+      can_rsvp: true,
+    }));
+
+    const view = await render(
+      <WeekTimeline
+        weekDays={weekDays}
+        items={items}
+        conflicts={[]}
+        lang="en"
+        t={en}
+        onSelectItem={() => undefined}
+        onOpenDay={() => undefined}
+      />
+    );
+    assert.equal(container.querySelectorAll('[data-testid="week-column"]').length, 7);
+    assert.equal(container.querySelectorAll('[data-testid="week-item"]').length, 4);
+    assert.match(container.textContent || "", /\+2/, "the remaining events collapse into +N");
+    const scroller = container.querySelector('[data-testid="week-timeline"] > div') as HTMLElement;
+    assert.ok(scroller.className.includes("overflow-x-auto"));
+    assert.ok(scroller.className.includes("snap-x"), "phone columns snap while swiping");
+    await view.unmount();
+  });
+
+  await step("Event card exposes going, important, hide and a private note", async () => {
+    const rsvp: Array<string | null> = [];
+    const state: Array<{ hidden?: boolean; pinned?: boolean; note?: string | null }> = [];
+    const item: CalendarItem = {
+      kind: "class",
+      id: "ev_card",
+      title: "Контрольная",
+      starts_at: new Date(2026, 4, 12, 9, 0, 0).toISOString(),
+      ends_at: new Date(2026, 4, 12, 10, 0, 0).toISOString(),
+      all_day: false,
+      color: "rose",
+      source_name: "10 А",
+      classroom_id: "cr_1",
+      classroom_name: "10 А",
+      creator_name: "Учитель",
+      my_rsvp: null,
+      going_count: 3,
+      not_going_count: 1,
+      hidden: false,
+      pinned: false,
+      note: null,
+      editable: false,
+      can_rsvp: true,
+    };
+
+    const view = await render(
+      <CalendarItemSheet
+        item={item}
+        lang="en"
+        t={en}
+        onClose={() => undefined}
+        onToggleState={(patch) => state.push(patch)}
+        onRsvp={(status) => rsvp.push(status)}
+      />
+    );
+    const buttons = Array.from(container.querySelectorAll("button"));
+    const going = buttons.find((button) => (button.textContent || "").trim() === "Going");
+    const notGoing = buttons.find((button) => (button.textContent || "").trim() === "Not going");
+    assert.ok(going && notGoing, "both RSVP actions are present");
+    await act(async () => {
+      going!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.deepEqual(rsvp, ["going"]);
+
+    const noteField = container.querySelector("textarea") as HTMLTextAreaElement;
+    assert.ok(noteField, "private note field exists");
+    const noteSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value"
+    )!.set!;
+    await act(async () => {
+      noteSetter.call(noteField, "Взять линейку");
+      noteField.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    const save = Array.from(container.querySelectorAll("button")).find(
+      (button) => (button.textContent || "").trim() === "Save"
+    );
+    assert.ok(save);
+    await act(async () => {
+      save!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.deepEqual(state, [{ note: "Взять линейку" }]);
+
+    const hideButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => (button.textContent || "").trim() === "Hide"
+    );
+    assert.ok(hideButton);
+    await act(async () => {
+      hideButton!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.deepEqual(state[1], { hidden: true });
+    await view.unmount();
+  });
+
+  assert.equal(passed, 21);
+  console.log("\nALL 21 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

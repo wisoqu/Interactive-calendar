@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from "./store/AuthContext.tsx";
 import { ThemeLanguageProvider, useThemeLanguage } from "./store/ThemeLanguageContext.tsx";
 import { AuthPage } from "./pages/AuthPage.tsx";
 import { HomePage } from "./pages/HomePage.tsx";
+import { MyCalendarPage } from "./pages/MyCalendarPage.tsx";
 import { CalendarPage } from "./pages/CalendarPage.tsx";
 import { MembersPage } from "./pages/MembersPage.tsx";
 import { StorePage } from "./pages/StorePage.tsx";
@@ -21,7 +22,6 @@ import {
   Archive,
   Calendar,
   ChevronDown,
-  Home,
   LogOut,
   MessageSquare,
   Moon,
@@ -30,10 +30,19 @@ import {
   Users,
 } from "lucide-react";
 
-type ActiveTab = "home" | "calendar" | "store" | "members" | "settings";
+type ActiveTab = "my" | "groups" | "calendar" | "store" | "members" | "settings";
 
+const CLASSROOM_TABS = new Set<ActiveTab>(["calendar", "store", "members", "settings"]);
+
+/**
+ * The personal calendar is the landing screen (`#/my`). Groups moved to
+ * `#/groups` and stay reachable from the switcher and the brand header; a
+ * classroom keeps its own deep links for existing bookmarks and push links.
+ */
 function parseHashRoute(): { tab: ActiveTab; classroomId: string | null } {
   const hash = window.location.hash || "";
+  if (/^#\/my(?:\?|$)/.test(hash)) return { tab: "my", classroomId: null };
+  if (/^#\/groups(?:\?|$)/.test(hash)) return { tab: "groups", classroomId: null };
   const match = hash.match(/^#\/classroom\/([^/]+)\/(calendar|store|members|settings)$/);
   if (match) {
     return {
@@ -41,7 +50,7 @@ function parseHashRoute(): { tab: ActiveTab; classroomId: string | null } {
       tab: match[2] as ActiveTab,
     };
   }
-  return { tab: "home", classroomId: null };
+  return { tab: "my", classroomId: null };
 }
 
 function parseDmPeerFromHash(): string | null {
@@ -52,10 +61,12 @@ function parseDmPeerFromHash(): string | null {
 }
 
 function buildHashRoute(tab: ActiveTab, classroomId: string | null): string {
-  if (tab !== "home" && classroomId) {
+  if (tab === "my") return "#/my";
+  if (tab === "groups") return "#/groups";
+  if (classroomId) {
     return `#/classroom/${encodeURIComponent(classroomId)}/${tab}`;
   }
-  return "#/home";
+  return "#/groups";
 }
 
 const ClassroomDashboard: React.FC = () => {
@@ -67,6 +78,7 @@ const ClassroomDashboard: React.FC = () => {
   const [chatOpen, setChatOpen] = useState(() => parseDmPeerFromHash() !== null);
   const [focusPeerId, setFocusPeerId] = useState<string | null>(parseDmPeerFromHash);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [focusEventId, setFocusEventId] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const handleUnreadChange = useCallback((count: number) => setUnreadCount(count), []);
   const closeChat = useCallback(() => {
@@ -127,6 +139,13 @@ const ClassroomDashboard: React.FC = () => {
 
   const openNotification = useCallback(
     (payload: NotificationPayload) => {
+      // Event pushes land on the personal calendar and open the card there:
+      // one screen for class events, personal plans and imports.
+      if (payload.event_id) {
+        setFocusEventId(payload.event_id);
+        setActiveTab("my");
+        return;
+      }
       if (payload.classroom_id) {
         const match = classrooms.find((classroom) => classroom.id === payload.classroom_id);
         if (match) {
@@ -177,10 +196,10 @@ const ClassroomDashboard: React.FC = () => {
   }, [classrooms, currentClassroom?.id, selectClassroom]);
 
   // If a deep link points to a classroom the user cannot open (or none is left),
-  // fall back to the overview instead of keeping an unusable hash.
+  // fall back to the groups screen instead of keeping an unusable hash.
   useEffect(() => {
-    if (classroomsLoaded && !currentClassroom && activeTab !== "home") {
-      setActiveTab("home");
+    if (classroomsLoaded && !currentClassroom && CLASSROOM_TABS.has(activeTab)) {
+      setActiveTab("groups");
     }
   }, [classroomsLoaded, currentClassroom, activeTab]);
 
@@ -190,7 +209,11 @@ const ClassroomDashboard: React.FC = () => {
   useEffect(() => {
     if (!classroomsLoaded) return;
     const targetHash = buildHashRoute(activeTab, currentClassroom?.id ?? null);
-    if (window.location.hash !== targetHash) {
+    // Keep a deep-link query such as `#/my?event=ev_1` intact on first paint.
+    if (
+      window.location.hash !== targetHash &&
+      !window.location.hash.startsWith(`${targetHash}?`)
+    ) {
       window.history.pushState(null, "", targetHash);
     }
   }, [activeTab, currentClassroom?.id, classroomsLoaded]);
@@ -198,7 +221,7 @@ const ClassroomDashboard: React.FC = () => {
   // Reset tab if current classroom changes and user is no longer owner on Settings tab
   useEffect(() => {
     if (activeTab === "settings" && currentClassroom && currentClassroom.user_role !== "owner") {
-      setActiveTab("home");
+      setActiveTab("calendar");
     }
   }, [activeTab, currentClassroom]);
 
@@ -208,7 +231,7 @@ const ClassroomDashboard: React.FC = () => {
     if (classroom) {
       setActiveTab("calendar");
     } else {
-      setActiveTab("home");
+      setActiveTab("groups");
     }
   };
 
@@ -236,7 +259,7 @@ const ClassroomDashboard: React.FC = () => {
             {/* Brand Wordmark */}
             <button
               type="button"
-              onClick={() => setActiveTab("home")}
+              onClick={() => setActiveTab("my")}
               className="flex items-center gap-3 cursor-pointer text-left focus:outline-none whitespace-nowrap shrink-0"
             >
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-md shadow-zinc-900/20 dark:bg-zinc-100 dark:text-zinc-900 sm:h-9 sm:w-9">
@@ -274,10 +297,23 @@ const ClassroomDashboard: React.FC = () => {
                   >
                     <button
                       type="button"
-                      onClick={() => handleSelectClassroom(null)}
+                      onClick={() => {
+                        setClassDropdownOpen(false);
+                        setActiveTab("my");
+                      }}
                       className="flex min-h-11 w-full items-center px-4 py-2.5 text-left text-xs font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
                     >
-                      {t.overview}
+                      {t.my_calendar}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClassDropdownOpen(false);
+                        setActiveTab("groups");
+                      }}
+                      className="flex min-h-11 w-full items-center px-4 py-2.5 text-left text-xs font-bold text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      {t.groups}
                     </button>
                     <div className="border-t border-zinc-200 dark:border-zinc-800 my-1" />
                     {classrooms.map((cr) => {
@@ -377,25 +413,52 @@ const ClassroomDashboard: React.FC = () => {
         </div>
       </header>
 
-      {/* Classroom Section Tabs */}
-      {currentClassroom && (
+      {/* Primary navigation: personal calendar first, groups second.
+          Kept as its own strip so the header stays compact on a 360 px phone. */}
+      <div className="border-b border-zinc-200 bg-white transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <nav
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto py-1.5"
+            aria-label={t.my_calendar}
+          >
+            <button
+              id="nav-my-calendar"
+              type="button"
+              onClick={() => setActiveTab("my")}
+              aria-current={activeTab === "my" ? "page" : undefined}
+              className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-bold transition ${
+                activeTab === "my"
+                  ? "bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900"
+                  : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              {t.my_calendar}
+            </button>
+            <button
+              id="nav-groups"
+              type="button"
+              onClick={() => setActiveTab("groups")}
+              aria-current={activeTab === "groups" ? "page" : undefined}
+              className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-bold transition ${
+                activeTab === "groups"
+                  ? "bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900"
+                  : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              {t.groups}
+            </button>
+          </nav>
+        </div>
+      </div>
+
+      {/* Classroom Section Tabs — only while a classroom screen is open, so the
+          personal calendar keeps a single compact header on a phone. */}
+      {currentClassroom && CLASSROOM_TABS.has(activeTab) && (
         <div className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 transition-colors duration-150">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <nav className="no-scrollbar -mb-px flex snap-x space-x-6 overflow-x-auto" aria-label="Tabs" id="classroom-tabs-nav">
-              <button
-                id="tab-home"
-                type="button"
-                onClick={() => setActiveTab("home")}
-                className={`flex min-h-11 snap-start items-center gap-2 px-1 py-3.5 border-b-2 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  activeTab === "home"
-                    ? "border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100"
-                    : "border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200"
-                }`}
-              >
-                <Home className="h-4 w-4" />
-                <span>{t.overview}</span>
-              </button>
-
               <button
                 id="tab-calendar"
                 type="button"
@@ -460,8 +523,23 @@ const ClassroomDashboard: React.FC = () => {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-4 sm:px-6 sm:py-8 lg:px-8">
-        {!currentClassroom || activeTab === "home" ? (
-          <HomePage onOpenCalendar={() => setActiveTab("calendar")} />
+        {activeTab === "my" ? (
+          <MyCalendarPage
+            focusEventId={focusEventId}
+            onFocusConsumed={() => setFocusEventId(null)}
+            onOpenClassroom={(classroomId) => {
+              const match = classrooms.find((classroom) => classroom.id === classroomId);
+              if (match) {
+                selectClassroom(match);
+                setActiveTab("calendar");
+              }
+            }}
+          />
+        ) : activeTab === "groups" || !currentClassroom ? (
+          <HomePage
+            onOpenCalendar={() => setActiveTab("calendar")}
+            onOpenMyCalendar={() => setActiveTab("my")}
+          />
         ) : activeTab === "calendar" ? (
           <CalendarPage />
         ) : activeTab === "store" ? (

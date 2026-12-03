@@ -136,7 +136,7 @@ Stable ICS `uid`, title, original times and `sequence` of a deleted event, retai
 Per-user secret for the public ICS URL (`token` primary key, `user_id` unique). Rotating replaces the token; deleting the row revokes the URL immediately.
 
 ### Event (`events`)
-A scheduled event occurring within a specific group.
+A scheduled event occurring within a specific group. Events belong to the group, not to the person: a member sees them through their personal calendar, which is a projection over memberships, recipients and their own overlay state.
 * `id`: unique identifier (`ev_...`).
 * `classroom_id`: references `classrooms(id) ON DELETE CASCADE`.
 * `creator_id`: references `users(id) ON DELETE CASCADE` who created the event.
@@ -152,6 +152,49 @@ A scheduled event occurring within a specific group.
 * `reminder_channels`: comma-separated subset of `push` and `email`.
 * `created_at`: UTC ISO-8601 timestamp of event creation.
 * `updated_at`: UTC ISO-8601 timestamp of last edit.
+
+### PersonalEvent (`personal_events`)
+A private event owned by exactly one person, never published to a group.
+* `id`: unique identifier (`pe_...`).
+* `user_id`: references `users(id) ON DELETE CASCADE`; the only visibility boundary.
+* `title`, `description`, `location`, `starts_at`, `ends_at`, `all_day`, `color`, `reminder_minutes`, `reminder_channels`: same shapes and limits as a classroom event, except that the colour is a free presentation hint and the title may be 2–150 characters.
+* `created_at`, `updated_at`: UTC ISO-8601 timestamps.
+
+A personal event is invisible to every other account, including the owner of a group the person belongs to. It appears in the person's own calendar and in their personal ICS feed only. Copying it into a classroom is deliberately **not** supported: a person's calendar aggregates group sources, it does not push into them.
+
+### CalendarItemState (`calendar_item_state`)
+Per-user overlay for any calendar item that the person does not own.
+* `user_id`: references `users(id) ON DELETE CASCADE`.
+* `item_type`: `class`, `personal` or `external`.
+* `item_id`: id of the classroom event, personal event or imported occurrence; deliberately **not** a foreign key, because the three live in different tables.
+* `hidden`: boolean, excluded from the day/week grid and from reminders (class and personal) while true.
+* `pinned`: boolean, keeps the item above the chronological list.
+* `note`: optional private note (up to 2000 characters), never written back to the event and never shown to the author.
+* `updated_at`: UTC timestamp.
+
+Because `item_id` is not a foreign key, every path that deletes the underlying item calls `forgetItemState` in the same transaction (event deletion, classroom deletion, source removal, re-sync that changes occurrence ids). Otherwise a later item with a recycled id could inherit somebody else's mark.
+
+### PersonalReminderDelivery (`personal_reminder_deliveries`)
+Idempotency ledger for a reminder about a private event.
+* `event_id`: references `personal_events(id) ON DELETE CASCADE`; a personal event cannot reuse `event_reminder_deliveries`, which points at classroom events.
+* `user_id`: references `users(id) ON DELETE CASCADE`; always the owner.
+* `offset_minutes`, `channel` (`push`), `sent_at`; the composite primary key prevents a duplicate after a restart.
+
+### CalendarSource (`calendar_sources`)
+Subscription to an external read-only calendar.
+* `id`: unique identifier (`src_...`).
+* `user_id`: references `users(id) ON DELETE CASCADE`.
+* `url`: the secret `.ics` address. Treated as a credential: never logged, never returned by the API (only `host_label` is), never put into error messages.
+* `name`, `color`: presentation overrides.
+* `enabled`: boolean; a disabled source keeps its last occurrences but stops refreshing.
+* `last_synced_at`, `last_sync_status` (`ok` / `error`), `last_error`: sync state. Error codes are `ICS_TIMEOUT`, `ICS_TOO_LARGE`, `ICS_HTTP_<status>`, `ICS_NOT_A_CALENDAR`, `ICS_BAD_REDIRECT`, `ICS_TOO_MANY_REDIRECTS`, `BLOCKED_ADDRESS` and `SYNC_FAILED`.
+
+### ExternalEvent (`external_events`)
+One materialised occurrence of a subscribed calendar, replaced on every sync.
+* `id`: deterministic id (`ext_...`) derived from source id, UID and the occurrence start, so a refresh does not reshuffle overlay rows.
+* `source_id`: references `calendar_sources(id) ON DELETE CASCADE`.
+* `uid`, `recurrence_id`, `title`, `description`, `location`, `starts_at`, `ends_at`, `all_day`, `cancelled`, `updated_at`.
+* Occurrences are expanded server-side (`RRULE` `DAILY`/`WEEKLY`, `COUNT`, `UNTIL`, `INTERVAL`, `BYDAY`, `EXDATE`, `DURATION`, all-day `VALUE=DATE`, `TZID`, `STATUS:CANCELLED`) into a bounded horizon; the URL is re-validated on every fetch, including redirects.
 
 ### BirthdayNotification (`birthday_notifications`)
 Idempotency ledger for annual birthday notifications. It stores no content and no birth year.
