@@ -24,9 +24,11 @@ import { createPushRouter } from "./server/routes/push.ts";
 import { createCalendarFeedRouter, createIcsRouter } from "./server/routes/calendar.ts";
 import { createBoardRouter } from "./server/routes/board.ts";
 import { createMyCalendarRouter } from "./server/routes/myCalendar.ts";
+import { createTelegramRouter } from "./server/routes/telegram.ts";
 import { startReminderScheduler } from "./server/reminders.ts";
 import { startBirthdayScheduler } from "./server/birthdays.ts";
 import { startCalendarSyncScheduler } from "./server/personalCalendar.ts";
+import { startTelegramScheduler } from "./server/telegram.ts";
 import { cleanupExpiredImages } from "./server/images.ts";
 import type { RateLimitConfig, ServerOptions } from "./server/types.ts";
 
@@ -246,6 +248,10 @@ export async function createServerApp(options: ServerOptions = {}) {
     options.enableReminderScheduler === false
       ? () => undefined
       : startCalendarSyncScheduler(sqliteDb);
+  const stopTelegramScheduler =
+    options.enableReminderScheduler === false
+      ? () => undefined
+      : startTelegramScheduler(sqliteDb);
 
   app.use("/classrooms", classroomRouter);
   app.use("/api/classrooms", classroomRouter);
@@ -260,6 +266,14 @@ export async function createServerApp(options: ServerOptions = {}) {
     rateLimits,
   });
   app.use("/api/my", myCalendarRouter);
+
+  const telegramRouter = createTelegramRouter({
+    db: sqliteDb,
+    enableRateLimit,
+    rateLimits,
+    ...(options.telegramFetcher ? { fetcher: options.telegramFetcher } : {}),
+  });
+  app.use("/api/telegram", telegramRouter);
 
   // Unknown API routes return clean JSON 404 instead of SPA index.html
   app.use("/api", (_req: Request, res: Response) => {
@@ -367,6 +381,7 @@ export async function createServerApp(options: ServerOptions = {}) {
       stopReminderScheduler();
       stopBirthdayScheduler();
       stopCalendarSyncScheduler();
+      stopTelegramScheduler();
       try {
         sqliteDb.close();
       } catch {

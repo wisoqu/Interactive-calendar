@@ -19,6 +19,8 @@ import {
   validateCalendarSourceUrl,
 } from "../server/ics.ts";
 import { syncCalendarSource } from "../server/personalCalendar.ts";
+import { expandRecurrence, parseRecurrence } from "../server/recurrence.ts";
+import { runDueTelegramDigests } from "../server/telegram.ts";
 import {
   countHidden,
   filterCalendarItems,
@@ -77,6 +79,7 @@ import { ApiError } from "../src/api/client.ts";
 import type { CalendarEvent, ReactionSummary } from "../src/types.ts";
 import { isOnline, lastSeenMinutes } from "../src/utils/presence.ts";
 import { HOUR_HEIGHT, MIN_EVENT_HEIGHT, layoutDay } from "../src/utils/weekLayout.ts";
+import { MAX_CSV_ROWS, parseScheduleCsv } from "../src/utils/scheduleCsv.ts";
 import { mergeMessageWindow, optimisticReactions } from "../src/utils/reactions.ts";
 import {
   clampChatWindowGeometry,
@@ -170,6 +173,7 @@ async function startTestServer(
     enableRateLimit?: boolean;
     rateLimitOverrides?: Partial<RateLimitConfig>;
     onResetCodeGenerated?: (email: string, code: string) => void;
+    telegramFetcher?: typeof fetch;
   }
 ): Promise<{
   server: Server;
@@ -186,6 +190,7 @@ async function startTestServer(
     enableReminderScheduler: false,
     rateLimitOverrides: opts?.rateLimitOverrides,
     onResetCodeGenerated: opts?.onResetCodeGenerated,
+    telegramFetcher: opts?.telegramFetcher,
   });
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -602,6 +607,80 @@ async function runAllTests() {
       assert.equal(clipped[0].endsHere, true);
     });
 
+    await runStep("Weekly schedule expansion keeps local time across DST", () => {
+      const parsed = parseRecurrence({
+        until: "2026-04-01",
+        weekdays: [3, 1, 3],
+        timezone: "Europe/Tallinn",
+      });
+      assert.equal(parsed.ok, true);
+      if (!parsed.ok) return;
+      assert.deepEqual(parsed.recurrence.weekdays, [1, 3], "weekdays are deduplicated and sorted");
+
+      const expanded = expandRecurrence(
+        "2026-03-23T07:00:00.000Z", // Monday 09:00 in Tallinn (UTC+2)
+        "2026-03-23T08:00:00.000Z",
+        parsed.recurrence
+      );
+      assert.equal(expanded.ok, true);
+      if (!expanded.ok) return;
+      assert.equal(expanded.occurrences.length, 4);
+      assert.equal(expanded.occurrences[0].starts_at, "2026-03-23T07:00:00.000Z");
+      assert.equal(expanded.occurrences[1].starts_at, "2026-03-25T07:00:00.000Z");
+      assert.equal(
+        expanded.occurrences[3].starts_at,
+        "2026-04-01T06:00:00.000Z",
+        "after the DST switch the lesson is still 09:00 local"
+      );
+
+      assert.equal(parseRecurrence({ until: "2026-04-01", weekdays: [], timezone: "UTC" }).ok, false);
+      assert.equal(parseRecurrence({ until: "2026-13-01", weekdays: [1] }).ok, false);
+      const backwards = expandRecurrence(
+        "2026-03-23T07:00:00.000Z",
+        "2026-03-23T08:00:00.000Z",
+        { until: "2026-03-01", weekdays: [1], timezone: "UTC" }
+      );
+      assert.equal(backwards.ok, false);
+      const tooLong = expandRecurrence(
+        "2026-03-23T07:00:00.000Z",
+        "2026-03-23T08:00:00.000Z",
+        { until: "2027-03-23", weekdays: [1], timezone: "UTC" }
+      );
+      assert.equal(tooLong.ok, false);
+      assert.equal(tooLong.ok === false && tooLong.code, "RECURRENCE_TOO_LONG");
+    });
+
+    await runStep("Schedule CSV accepts RU headers, semicolons and quoted titles", () => {
+      const parsed = parseScheduleCsv(
+        [
+          "Дата;Начало;Конец;Название",
+          "14.12.2026;09:00;09:45;Алгебра",
+          '15.12.2026;10:00;10:45;"Физика, лабораторная"',
+        ].join("\r\n")
+      );
+      assert.equal(parsed.errors.length, 0);
+      assert.equal(parsed.rows.length, 2);
+      assert.equal(parsed.rows[0].title, "Алгебра");
+      assert.equal(parsed.rows[0].date, "2026-12-14");
+      assert.equal(parsed.rows[1].title, "Физика, лабораторная");
+      assert.ok(new Date(parsed.rows[0].ends_at) > new Date(parsed.rows[0].starts_at));
+
+      const bad = parseScheduleCsv(
+        ["date,start,end,title", "2026-12-14,10:00,09:00,Опоздание", "not-a-date,09:00,10:00,X"].join("\n")
+      );
+      assert.equal(bad.rows.length, 0);
+      assert.equal(bad.errors.length, 2);
+      assert.match(bad.errors[0], /Строка 2/);
+
+      const tooMany = parseScheduleCsv(
+        ["date,start,end,title"]
+          .concat(Array.from({ length: MAX_CSV_ROWS + 1 }, () => "2026-12-14,09:00,09:45,Урок"))
+          .join("\n")
+      );
+      assert.equal(tooMany.rows.length, 0);
+      assert.match(tooMany.errors[0], /300/);
+    });
+
     await runStep("Repository has no AI-studio traces and uses the Workspace brand", () => {
       const root = path.resolve(import.meta.dirname, "..");
       const skipped = new Set(["node_modules", ".git", "dist", "data", "coverage"]);
@@ -737,7 +816,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 569);
+      assert.equal(referenceKeys.length, 606);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -1655,6 +1734,47 @@ async function runAllTests() {
       assert.equal(classWide.data.event_type, "test");
       assert.equal(classWide.data.color, "rose", "event type supplies its own default colour");
       assert.equal(classWide.data.audience, "class");
+
+      const series = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
+        jar: adminJar,
+        body: {
+          ...baseBody,
+          title: "Алгебра",
+          starts_at: "2026-12-14T09:00:00.000Z",
+          ends_at: "2026-12-14T09:45:00.000Z",
+          recurrence: { until: "2026-12-28", weekdays: [1], timezone: "UTC" },
+        },
+      });
+      assert.equal(series.status, 201);
+      assert.equal(series.data.series_count, 3, "three Mondays are materialised");
+      assert.ok(series.data.series_id);
+      const seriesId = series.data.series_id as string;
+      const seriesList = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classroomId}/events`,
+        { jar: adminJar }
+      );
+      const seriesRows = (seriesList.data as Array<{ id: string; series_id?: string }>).filter(
+        (row) => row.series_id === seriesId
+      );
+      assert.equal(seriesRows.length, 3);
+      const deletedSeries = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/classrooms/${classroomId}/events/${seriesRows[0].id}?scope=series`,
+        { jar: ownerJar }
+      );
+      assert.equal(deletedSeries.status, 200);
+      assert.equal(deletedSeries.data.deleted, 3);
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${classroomId}/events`, {
+            jar: adminJar,
+          })
+        ).data.filter((row: { series_id?: string }) => row.series_id === seriesId).length,
+        0
+      );
 
       const subgroup = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
         jar: adminJar,
@@ -5666,7 +5786,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 15);
+        assert.equal(version, 17);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -5739,7 +5859,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          15
+          17
         );
       } finally {
         await oldSrvAgain.close();
@@ -6608,6 +6728,134 @@ async function runAllTests() {
         new Date(2026, 4, 12, 8, 0, 0)
       );
       assert.equal(upcoming?.id, "morning");
+    });
+
+    await runStep("Telegram links one chat and sends tomorrow's schedule once", async () => {
+      const saved = {
+        token: process.env.TELEGRAM_BOT_TOKEN,
+        username: process.env.TELEGRAM_BOT_USERNAME,
+        secret: process.env.TELEGRAM_WEBHOOK_SECRET,
+      };
+      process.env.TELEGRAM_BOT_TOKEN = "123:test";
+      process.env.TELEGRAM_BOT_USERNAME = "school_test_bot";
+      process.env.TELEGRAM_WEBHOOK_SECRET = "test-webhook-secret";
+      const calls: Array<{ url: string; body: { chat_id: string; text: string } }> = [];
+      const telegramFetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+        calls.push({
+          url: String(input),
+          body: JSON.parse(String(init?.body || "{}")),
+        });
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const tgPath = path.join(tmpDir, `telegram-${Date.now()}.sqlite`);
+      const tgSrv = await startTestServer(tgPath, { telegramFetcher });
+      try {
+        const jar = new CookieJar();
+        const registration = await apiRequest(tgSrv.baseUrl, "POST", "/api/auth/register", {
+          jar,
+          body: { username: "tg_owner", password: "Password123!" },
+        });
+        assert.equal(registration.status, 201);
+
+        const link = await apiRequest(tgSrv.baseUrl, "POST", "/api/telegram/link-code", { jar });
+        assert.equal(link.status, 201);
+        assert.match(link.data.deep_link, /^https:\/\/t\.me\/school_test_bot\?start=/);
+        const code = link.data.code as string;
+
+        const denied = await apiRequest(tgSrv.baseUrl, "POST", "/api/telegram/webhook", {
+          body: { message: { chat: { id: 777 }, text: `/start ${code}` } },
+        });
+        assert.equal(denied.status, 403, "the webhook is closed without the secret header");
+
+        const linked = await apiRequest(tgSrv.baseUrl, "POST", "/api/telegram/webhook", {
+          headers: { "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+          body: {
+            message: {
+              chat: { id: 777, username: "tg_user" },
+              from: { username: "tg_user" },
+              text: `/start ${code}`,
+            },
+          },
+        });
+        assert.equal(linked.status, 200);
+        for (let attempt = 0; attempt < 20 && calls.length === 0; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        assert.equal(calls.length, 1, "the bot confirms the link in the chat");
+        assert.match(calls[0].body.text, /Готово/);
+
+        const status = await apiRequest(tgSrv.baseUrl, "GET", "/api/telegram/link", { jar });
+        assert.equal(status.data.linked, true);
+        assert.equal(status.data.chat_username, "tg_user");
+        assert.equal(status.data.digest_mode, "off");
+
+        const now = new Date();
+        const tomorrowStart = new Date(
+          Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 9, 0, 0)
+        );
+        const tomorrowEnd = new Date(tomorrowStart.getTime() + 45 * 60_000);
+        const personalEvent = await apiRequest(tgSrv.baseUrl, "POST", "/api/my/events", {
+          jar,
+          body: {
+            title: "Завтрашняя контрольная",
+            starts_at: tomorrowStart.toISOString(),
+            ends_at: tomorrowEnd.toISOString(),
+            all_day: false,
+          },
+        });
+        assert.equal(personalEvent.status, 201);
+
+        const prefs = await apiRequest(tgSrv.baseUrl, "PATCH", "/api/telegram/link", {
+          jar,
+          body: { digest_mode: "personal", digest_time: "00:00", timezone: "UTC" },
+        });
+        assert.equal(prefs.status, 200);
+        assert.equal(prefs.data.digest_mode, "personal");
+
+        const beforeToday = calls.length;
+        await apiRequest(tgSrv.baseUrl, "POST", "/api/telegram/webhook", {
+          headers: { "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+          body: { message: { chat: { id: 777 }, text: "/today" } },
+        });
+        for (let attempt = 0; attempt < 20 && calls.length === beforeToday; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        const digest = calls[calls.length - 1].body.text;
+        assert.match(digest, /Завтрашняя контрольная/);
+        assert.doesNotMatch(digest, /Password123!/, "the digest carries no credentials");
+
+        const firstPass = await runDueTelegramDigests(tgSrv.db, {
+          token: "123:test",
+          fetcher: telegramFetcher,
+          now: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 20, 0, 0)),
+        });
+        assert.equal(firstPass, 1, "the evening scheduler sends once");
+        const secondPass = await runDueTelegramDigests(tgSrv.db, {
+          token: "123:test",
+          fetcher: telegramFetcher,
+          now: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 21, 0, 0)),
+        });
+        assert.equal(secondPass, 0, "a second pass on the same local day is idempotent");
+
+        const unlinked = await apiRequest(tgSrv.baseUrl, "DELETE", "/api/telegram/link", { jar });
+        assert.equal(unlinked.status, 200);
+        assert.equal(
+          (await apiRequest(tgSrv.baseUrl, "GET", "/api/telegram/link", { jar })).data.linked,
+          false
+        );
+      } finally {
+        await tgSrv.close();
+        if (saved.token === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+        else process.env.TELEGRAM_BOT_TOKEN = saved.token;
+        if (saved.username === undefined) delete process.env.TELEGRAM_BOT_USERNAME;
+        else process.env.TELEGRAM_BOT_USERNAME = saved.username;
+        if (saved.secret === undefined) delete process.env.TELEGRAM_WEBHOOK_SECRET;
+        else process.env.TELEGRAM_WEBHOOK_SECRET = saved.secret;
+      }
     });
 
     console.log(`\nALL ${passedTests} VERIFICATION CHECKS PASSED SUCCESSFULLY!`);

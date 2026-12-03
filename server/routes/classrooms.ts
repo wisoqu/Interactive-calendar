@@ -19,6 +19,7 @@ import {
 } from "../middleware.ts";
 import { rejectUnknownFields } from "../validation.ts";
 import { forgetItemState } from "../personalCalendar.ts";
+import { expandRecurrence, parseRecurrence } from "../recurrence.ts";
 import {
   CHAT_IMAGE_RETENTION_MS,
   MAX_CHAT_IMAGE_BYTES,
@@ -132,6 +133,7 @@ function formatEventResponse(
       : Number(e.reminder_minutes),
     reminder_channels: parseReminderChannels(e.reminder_channels),
     recipient_ids: extras?.recipient_ids || [],
+    series_id: e.series_id || null,
     going_count: extras?.going_count || 0,
     not_going_count: extras?.not_going_count || 0,
     my_rsvp: extras?.my_rsvp || null,
@@ -2032,6 +2034,7 @@ export function createClassroomRouter({
           "recipient_ids",
           "reminder_minutes",
           "reminder_channels",
+          "recurrence",
         ])
       )
         return;
@@ -2047,7 +2050,18 @@ export function createClassroomRouter({
         recipient_ids,
         reminder_minutes,
         reminder_channels,
+        recurrence: rawRecurrence,
       } = req.body || {};
+
+      let recurrence = null;
+      if (rawRecurrence !== undefined && rawRecurrence !== null) {
+        const parsed = parseRecurrence(rawRecurrence);
+        if (!parsed.ok) {
+          res.status(400).json({ code: parsed.code, detail: parsed.detail });
+          return;
+        }
+        recurrence = parsed.recurrence;
+      }
 
       const eventType = normalizeEventType(event_type);
       if (!eventType) {
@@ -2160,73 +2174,95 @@ export function createClassroomRouter({
         return;
       }
 
-      const eventId = "ev_" + crypto.randomBytes(8).toString("hex");
       const utcStarts = startDate.toISOString();
       const utcEnds = endDate.toISOString();
       const nowIso = new Date().toISOString();
+      const seriesId = recurrence ? "ser_" + crypto.randomBytes(8).toString("hex") : null;
 
-      db.transaction(() => {
-        db.prepare(
-          `INSERT INTO events
-             (id, classroom_id, creator_id, title, description, starts_at, ends_at,
-              color, event_type, audience, sequence, reminder_minutes, reminder_channels,
-              created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
-        ).run(
-          eventId,
-          classroomId,
-          req.user!.id,
-          cleanTitle,
-          cleanDesc,
-          utcStarts,
-          utcEnds,
-          eventColor,
-          eventType,
-          eventAudience,
-          reminderMinutes,
-          serializeReminderChannels(channels),
-          nowIso,
-          nowIso
-        );
-        replaceEventRecipients(db, eventId, eventAudience, recipients);
-      })();
+      let occurrences: Array<{ starts_at: string; ends_at: string }> = [
+        { starts_at: utcStarts, ends_at: utcEnds },
+      ];
+      if (recurrence) {
+        const expanded = expandRecurrence(utcStarts, utcEnds, recurrence);
+        if (!expanded.ok) {
+          res.status(400).json({ code: expanded.code, detail: expanded.detail });
+          return;
+        }
+        occurrences = expanded.occurrences;
+      }
 
-      const created: EventRecord = {
-        id: eventId,
+      const createdEvents: EventRecord[] = occurrences.map((occurrence) => ({
+        id: "ev_" + crypto.randomBytes(8).toString("hex"),
         classroom_id: classroomId,
         creator_id: req.user!.id,
         title: cleanTitle,
         description: cleanDesc,
-        starts_at: utcStarts,
-        ends_at: utcEnds,
+        starts_at: occurrence.starts_at,
+        ends_at: occurrence.ends_at,
         color: eventColor,
         event_type: eventType,
         audience: eventAudience,
         sequence: 0,
         reminder_minutes: reminderMinutes,
         reminder_channels: serializeReminderChannels(channels),
+        series_id: seriesId,
         created_at: nowIso,
         updated_at: nowIso,
-      };
+      }));
 
+      db.transaction(() => {
+        const insert = db.prepare(
+          `INSERT INTO events
+             (id, classroom_id, creator_id, title, description, starts_at, ends_at,
+              color, event_type, audience, sequence, reminder_minutes, reminder_channels,
+              series_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`
+        );
+        for (const created of createdEvents) {
+          insert.run(
+            created.id,
+            classroomId,
+            req.user!.id,
+            cleanTitle,
+            cleanDesc,
+            created.starts_at,
+            created.ends_at,
+            eventColor,
+            eventType,
+            eventAudience,
+            reminderMinutes,
+            serializeReminderChannels(channels),
+            seriesId,
+            nowIso,
+            nowIso
+          );
+          replaceEventRecipients(db, created.id, eventAudience, recipients);
+        }
+      })();
+
+      // One notification for the whole series: a timetable of 30 lessons must
+      // not turn into 30 pushes.
+      const first = createdEvents[0];
       notifyEventCreated(
         db,
-        created,
-        eventRecipientUserIds(db, created),
+        first,
+        eventRecipientUserIds(db, first),
         req.user!.id
       );
 
-      const extras = loadEventExtras(db, [eventId], req.user!.id);
-      res.status(201).json(
-        formatEventResponse(
+      const extras = loadEventExtras(db, [first.id], req.user!.id);
+      res.status(201).json({
+        ...formatEventResponse(
           {
-            ...created,
+            ...first,
             creator_username: req.user!.username,
             creator_display_name: req.user!.display_name,
           },
-          extras.get(eventId)
-        )
-      );
+          extras.get(first.id)
+        ),
+        series_id: seriesId,
+        series_count: createdEvents.length,
+      });
     }
   );
 
@@ -2573,6 +2609,52 @@ export function createClassroomRouter({
         return;
       }
       const recipients = eventRecipientUserIds(db, event);
+
+      if (req.query.scope === "series" && event.series_id) {
+        const series = db
+          .prepare(
+            "SELECT * FROM events WHERE classroom_id = ? AND series_id = ? ORDER BY starts_at"
+          )
+          .all(classroomId, event.series_id) as EventRecord[];
+        const cancelAt = new Date().toISOString();
+        const cancel = db.prepare(
+          `INSERT INTO event_cancellations
+             (uid, classroom_id, title, starts_at, ends_at, sequence,
+              audience, recipient_ids, canceled_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(uid) DO UPDATE SET
+             title = excluded.title,
+             starts_at = excluded.starts_at,
+             ends_at = excluded.ends_at,
+             sequence = excluded.sequence,
+             audience = excluded.audience,
+             recipient_ids = excluded.recipient_ids,
+             canceled_at = excluded.canceled_at`
+        );
+        const remove = db.prepare("DELETE FROM events WHERE id = ? AND classroom_id = ?");
+        db.transaction(() => {
+          for (const row of series) {
+            const rowRecipients = eventRecipientUserIds(db, row);
+            cancel.run(
+              eventUid(row.id),
+              classroomId,
+              row.title,
+              row.starts_at,
+              row.ends_at,
+              Math.max(0, Number(row.sequence) || 0) + 1,
+              row.audience === "subgroup" ? "subgroup" : "class",
+              row.audience === "subgroup" ? `,${rowRecipients.join(",")},` : "",
+              cancelAt
+            );
+            remove.run(row.id, classroomId);
+            forgetItemState(db, "class", [row.id]);
+          }
+        })();
+        // One notification for the series, matching the one-push creation rule.
+        notifyEventCanceled(db, event, recipients, req.user!.id);
+        res.json({ success: true, deleted: series.length, message: "Серия событий удалена." });
+        return;
+      }
 
       db.transaction(() => {
         db.prepare(

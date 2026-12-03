@@ -462,7 +462,12 @@ Private one-to-one messages between people who share at least one group. Sending
     "audience": "subgroup",
     "recipient_ids": ["usr_..."],
     "reminder_minutes": 60,
-    "reminder_channels": ["push", "email"]
+    "reminder_channels": ["push", "email"],
+    "recurrence": {
+      "until": "2026-12-28",
+      "weekdays": [1, 3],
+      "timezone": "Europe/Tallinn"
+    }
   }
   ```
 * **Response (201 Created)**: Created event object with `creator_username`, `creator_display_name`, `recipient_ids`, `going_count`, `not_going_count` and `my_rsvp` (`400` if `ends_at <= starts_at` or title `< 2` chars). Members may create events only when the owner sets `members_can_create_events: true`; editing and deleting events always stay owner/admin-only.
@@ -471,6 +476,13 @@ Private one-to-one messages between people who share at least one group. Sending
 * **Audience**: `audience` is `class` (default) or `subgroup`; a subgroup needs 1–500 `recipient_ids` of current members. Invalid values or unknown members return `400 INVALID_EVENT_RECIPIENTS`. Members only see subgroup events addressed to them; owner/admin see all.
 * **Reminders**: `reminder_minutes` is `1…10080`, `null`/`0` disables reminders; `reminder_channels` is a non-empty subset of `push` and `email` while a reminder is enabled. Errors: `400 INVALID_REMINDER`, `400 INVALID_REMINDER_CHANNELS`.
 * **Time**: datetimes are stored as UTC ISO-8601 and rendered in the browser's local timezone.
+* **Weekly series**: optional `recurrence` materialises one row per selected weekday from the first
+  event through `until` (inclusive). `weekdays` uses ISO numbers (1 = Monday … 7 = Sunday) and
+  `timezone` is an IANA zone; the wall-clock time stays the same across DST. A series is limited to
+  190 days and 200 occurrences (`400 RECURRENCE_TOO_LONG` / `INVALID_RECURRENCE`). The response adds
+  `series_id` and `series_count`; each row keeps its own id, RSVP, reminder and ICS UID. Only one
+  notification is sent for the whole series. Editing or deleting one occurrence affects only that
+  row; `DELETE …?scope=series` cancels the whole series and returns `{ "deleted": N }`.
 
 ### Get Event Details
 * **Path**: `GET /api/classrooms/:classroom_id/events/:event_id`
@@ -479,8 +491,9 @@ Private one-to-one messages between people who share at least one group. Sending
 * **Path**: `PATCH /api/classrooms/:classroom_id/events/:event_id`
 
 ### Delete Event (Owner / Admin Only)
-* **Path**: `DELETE /api/classrooms/:classroom_id/events/:event_id`
-* **Behavior**: writes a cancellation row (`event_cancellations`, kept 180 days for ICS), notifies members with `kind: "event"` and removes the event. The ICS feed publishes the same UID with `STATUS:CANCELLED`.
+* **Path**: `DELETE /api/classrooms/:classroom_id/events/:event_id[?scope=series]`
+* **Behavior**: with `scope=series` every row carrying the same `series_id` is tombstoned and removed
+  (one cancellation notification, `{ "deleted": N }`). Otherwise writes a cancellation row (`event_cancellations`, kept 180 days for ICS), notifies members with `kind: "event"` and removes the event. The ICS feed publishes the same UID with `STATUS:CANCELLED`.
 
 ### RSVP Event (Any Member Who Can See It)
 * **Path**: `PUT /api/classrooms/:classroom_id/events/:event_id/rsvp`
@@ -538,6 +551,32 @@ is never written into a classroom and never visible to group members.
   pushes open `#/my?event=<id>` instead of a classroom screen. Personal events have their own push
   reminder pass and their own `personal_reminder_deliveries` ledger, so a restart cannot double-send and
   a personal id never collides with a classroom event id.
+
+## 6b. Telegram Digest Endpoints (`/api/telegram`)
+
+Telegram is an optional personal convenience, not an official school notification channel. The bot
+only mirrors items the linked user can already see; private notes and other people's subgroup events
+never leave the database. If `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` or
+`TELEGRAM_WEBHOOK_SECRET` is missing, the UI says the bot is not configured and linking returns
+`503 TELEGRAM_NOT_CONFIGURED`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/telegram/link` | `configured`, `bot_username`, `linked`, `chat_username`, `digest_mode`, `digest_time`, `timezone` |
+| `POST` | `/api/telegram/link-code` | one-time code (10 min) plus `t.me/<bot>?start=<code>` deep link |
+| `PATCH` | `/api/telegram/link` | `{ digest_mode: "off" \| "personal" \| "groups", digest_time: "HH:MM", timezone }` |
+| `DELETE` | `/api/telegram/link` | unlink this chat immediately |
+| `POST` | `/api/telegram/webhook` | Telegram update; requires `X-Telegram-Bot-Api-Secret-Token` |
+
+* **Linking**: the user opens the deep link and presses Start; `/start <code>` consumes the code inside
+  one transaction and stores the `chat_id`. A chat belongs to one account: re-linking replaces the old
+  binding. `/stop` unlinks from inside Telegram.
+* **Digest**: deterministic text for **tomorrow** in the user's timezone; `personal` includes class,
+  private and imported items, `groups` groups class events by classroom. `/today` sends it on demand.
+  The scheduler sends at most once per local day (`last_digest_on` is written only after Telegram
+  accepts the message), with at most 200 chats per pass.
+* **Privacy**: messages contain title/time/group only — no descriptions, notes, links or other members'
+  names. Unlinking deletes the `chat_id` row; account deletion cascades.
 
 ---
 
@@ -615,7 +654,7 @@ Web Push is optional and self-contained: the server stores browser subscriptions
 ## 9. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 15 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 17 }` (used by Docker healthcheck and `install.sh`)
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`; profile/key-date and normal chat routes keep this small limit, while photo uploads (`chat/messages` and `schedule` POST) accept up to `6mb` JSON and Nginx caps bodies at `8M`:
   ```json
   { "code": "PAYLOAD_TOO_LARGE", "detail": "Размер запроса превышает допустимый предел." }

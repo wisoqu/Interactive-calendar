@@ -60,6 +60,7 @@ export interface EventRecord {
   sequence: number;
   reminder_minutes: number | null;
   reminder_channels: string;
+  series_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -148,4 +149,6 @@ export interface ServerOptions {
   enableReminderScheduler?: boolean;
   rateLimitOverrides?: Partial<RateLimitConfig>;
   onResetCodeGenerated?: (email: string, code: string) => void;
+  /** Test seam for the Telegram API; production uses global fetch. */
+  telegramFetcher?: typeof fetch;
 }
