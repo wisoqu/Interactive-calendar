@@ -3,7 +3,7 @@ import { AlertTriangle, Pin } from "lucide-react";
 import type { CalendarConflict, CalendarItem } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
-import { HOUR_HEIGHT, layoutDay } from "../../utils/weekLayout.ts";
+import { HOUR_HEIGHT, hourHeightVars, hourSpan, layoutDay } from "../../utils/weekLayout.ts";
 import {
   allDayItemsForDay,
   formatTimeRange,
@@ -102,6 +102,7 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
       className="overflow-hidden rounded-[24px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
       data-testid="week-timeline"
       aria-label={t.week}
+      style={hourHeightVars as React.CSSProperties}
     >
       <div className="no-scrollbar overflow-x-auto overscroll-x-contain">
         <div className="min-w-[724px] sm:min-w-[700px]">
@@ -174,7 +175,7 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
                     <div
                       key={hour}
                       className="flex items-start justify-center pt-1 font-mono text-[9px] font-semibold tabular-nums text-zinc-500 dark:text-zinc-400"
-                      style={{ height: HOUR_HEIGHT }}
+                      style={{ height: "var(--hour-height)" }}
                     >
                       {String(hour).padStart(2, "0")}
                     </div>
@@ -192,7 +193,7 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
                     className={`relative border-s border-zinc-100 dark:border-zinc-800 ${
                       isToday ? "bg-zinc-50/60 dark:bg-zinc-800/20" : ""
                     }`}
-                    style={{ height: bodyHeight }}
+                    style={{ height: hourSpan(maxHour - minHour + 1) }}
                     onClick={(event) => {
                       if (!onCreateAt || !tapToCreate) return;
                       if ((event.target as HTMLElement).closest("button")) return;
@@ -211,15 +212,16 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
                               ? "border-transparent"
                               : "border-zinc-200/70 dark:border-zinc-800"
                           }`}
-                          style={{ top: (hour - minHour) * HOUR_HEIGHT, height: HOUR_HEIGHT }}
+                          style={{ top: hourSpan(hour - minHour), height: "var(--hour-height)" }}
                         />
                       )
                     )}
 
                     {isToday && nowTop >= 0 && nowTop <= bodyHeight && (
                       <div
-                        className="pointer-events-none absolute inset-x-0 z-30 border-t-2 border-red-500"
-                        style={{ top: nowTop }}
+                        className="pointer-events-none absolute inset-x-0 z-30 border-t-2 border-red-500 print:hidden"
+                        data-now-line
+                        style={{ top: hourSpan(nowTop / HOUR_HEIGHT) }}
                         aria-hidden="true"
                       >
                         <span className="absolute -start-1 -top-1 h-2 w-2 rounded-full bg-red-500" />
@@ -244,8 +246,8 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
                             hasConflict ? "ring-1 ring-amber-500/70" : ""
                           } ${ev.hidden ? "opacity-45" : ""}`}
                           style={{
-                            top,
-                            height,
+                            top: hourSpan(top / HOUR_HEIGHT),
+                            height: `max(${hourSpan(height / HOUR_HEIGHT)}, var(--event-min-height))`,
                             insetInlineStart: `calc(${lane * width}% + 1px)`,
                             width: `calc(${width}% - 2px)`,
                             borderLeftColor: color.hex,

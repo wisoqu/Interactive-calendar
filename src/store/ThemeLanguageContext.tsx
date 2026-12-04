@@ -100,6 +100,27 @@ export const ThemeLanguageProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [theme]);
 
+  useEffect(() => {
+    // Paper is always light: dark cards and white event text would otherwise
+    // be printed as-is. Restore the chosen theme when the dialog closes.
+    const setPrintTheme = (dark: boolean) => {
+      const root = window.document.documentElement;
+      root.classList.toggle("dark", dark);
+      root.style.colorScheme = dark ? "dark" : "light";
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute("content", dark ? "#09090b" : "#fafafa");
+    };
+    const beforePrint = () => setPrintTheme(false);
+    const afterPrint = () => setPrintTheme(theme === "dark");
+    window.addEventListener("beforeprint", beforePrint);
+    window.addEventListener("afterprint", afterPrint);
+    return () => {
+      window.removeEventListener("beforeprint", beforePrint);
+      window.removeEventListener("afterprint", afterPrint);
+    };
+  }, [theme]);
+
   const t = translationDict[lang];
 
   return (

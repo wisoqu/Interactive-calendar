@@ -418,8 +418,22 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
 
   return (
     <div className="space-y-3 sm:space-y-4">
+      {/* Paper heading: the screen toolbar is hidden, the date range is not */}
+      <div
+        id="my-calendar-print-header"
+        className="hidden break-inside-avoid border-b border-zinc-300 pb-2 print:block"
+      >
+        <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
+          {t.my_calendar}
+        </p>
+        <h1 className="mt-0.5 text-xl font-extrabold capitalize tracking-tight text-black">{title}</h1>
+        <p className="mt-0.5 text-[11px] font-bold text-zinc-600">
+          {view === "day" ? t.day : t.week}
+        </p>
+      </div>
+
       {/* Page heading */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3 print:hidden">
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-xl">
             <CalendarDays className="h-5 w-5 shrink-0 text-zinc-400 dark:text-zinc-500" />
@@ -473,7 +487,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
       </div>
 
       {/* Period bar */}
-      <div className="space-y-2 rounded-[24px] border border-zinc-200 bg-white p-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:p-3">
+      <div className="space-y-2 rounded-[24px] border border-zinc-200 bg-white p-2 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:p-3 print:hidden">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1">
             <button
@@ -600,7 +614,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
       {/* Conflicts — the time-management warning block */}
       {conflicts.length > 0 ? (
         <section
-          className="rounded-[20px] border border-amber-300 bg-amber-50 px-3 py-2.5 dark:border-amber-700/60 dark:bg-amber-950/30"
+          className="rounded-[20px] border border-amber-300 bg-amber-50 px-3 py-2.5 dark:border-amber-700/60 dark:bg-amber-950/30 print:hidden"
           aria-live="polite"
           data-testid="conflicts-panel"
         >
@@ -645,14 +659,14 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
           </p>
         </section>
       ) : dayItems.length > 1 && view === "day" ? (
-        <p className="px-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+        <p className="px-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 print:hidden">
           {t.conflicts_none}
         </p>
       ) : null}
 
       {/* Counts / next up */}
       {view === "day" && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 print:hidden">
           <span>
             {t.calendar_today_summary
               .replace("{events}", String(dayItems.length))
@@ -675,7 +689,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
 
       {error && (
         <div
-          className="flex items-center justify-between gap-2 rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700 dark:bg-rose-950/40 dark:text-rose-200"
+          className="flex items-center justify-between gap-2 rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700 dark:bg-rose-950/40 dark:text-rose-200 print:hidden"
           role="alert"
         >
           <span className="min-w-0">{error}</span>

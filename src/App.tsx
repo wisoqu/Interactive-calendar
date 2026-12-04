@@ -422,7 +422,10 @@ const ClassroomDashboard: React.FC = () => {
 
       {/* Primary navigation: personal calendar first, groups second.
           Kept as its own strip so the header stays compact on a 360 px phone. */}
-      <div className="hidden border-b border-zinc-200 bg-white transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900 sm:block">
+      <div
+        id="app-primary-nav"
+        className="hidden border-b border-zinc-200 bg-white transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900 sm:block print:hidden"
+      >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <nav
             className="no-scrollbar flex items-center gap-1.5 overflow-x-auto py-1.5"
@@ -463,7 +466,10 @@ const ClassroomDashboard: React.FC = () => {
       {/* Classroom Section Tabs — only while a classroom screen is open, so the
           personal calendar keeps a single compact header on a phone. */}
       {currentClassroom && CLASSROOM_TABS.has(activeTab) && (
-        <div className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 transition-colors duration-150">
+        <div
+          id="app-classroom-tabs"
+          className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 transition-colors duration-150 print:hidden"
+        >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <nav className="no-scrollbar -mb-px flex snap-x space-x-6 overflow-x-auto" aria-label="Tabs" id="classroom-tabs-nav">
               <button

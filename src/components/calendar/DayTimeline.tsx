@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Cake, Clock, Pin, X } from "lucide-react";
 import type { CalendarConflict, CalendarItem } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
-import { HOUR_HEIGHT, layoutDay } from "../../utils/weekLayout.ts";
+import { HOUR_HEIGHT, hourHeightVars, hourSpan, layoutDay } from "../../utils/weekLayout.ts";
 import {
   allDayItemsForDay,
   formatTimeRange,
@@ -86,6 +86,7 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
       className="overflow-hidden rounded-[24px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
       data-testid="day-timeline"
       aria-label={t.day}
+      style={hourHeightVars as React.CSSProperties}
     >
       {allDay.length > 0 && (
         <div className="space-y-1.5 border-b border-zinc-200 bg-zinc-50/80 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-950/40">
@@ -119,7 +120,7 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
                 <div
                   key={hour}
                   className="flex items-start justify-center pt-1 text-[10px] font-mono font-semibold tabular-nums text-zinc-500 dark:text-zinc-400"
-                  style={{ height: HOUR_HEIGHT }}
+                  style={{ height: "var(--hour-height)" }}
                 >
                   {String(hour).padStart(2, "0")}:00
                 </div>
@@ -129,7 +130,7 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
 
           <div
             className="relative"
-            style={{ height: bodyHeight }}
+            style={{ height: hourSpan(maxHour - minHour + 1) }}
             onClick={(event) => {
               if (!onCreateAt || !tapToCreate) return;
               if ((event.target as HTMLElement).closest("button")) return;
@@ -148,7 +149,7 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
                       ? "border-transparent"
                       : "border-zinc-200/80 dark:border-zinc-800"
                   }`}
-                  style={{ top: (hour - minHour) * HOUR_HEIGHT, height: HOUR_HEIGHT }}
+                  style={{ top: hourSpan(hour - minHour), height: "var(--hour-height)" }}
                 />
               )
             )}
@@ -156,7 +157,8 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
             {isToday && nowTop >= 0 && nowTop <= bodyHeight && (
               <div
                 className="pointer-events-none absolute inset-x-0 z-20 border-t-2 border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.45)]"
-                style={{ top: nowTop }}
+                data-now-line
+                style={{ top: hourSpan(nowTop / HOUR_HEIGHT) }}
                 aria-hidden="true"
               >
                 <span className="absolute -start-1 -top-1.5 h-2.5 w-2.5 rounded-full bg-red-500" />
@@ -185,8 +187,8 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
                     ev.hidden ? "opacity-45" : ""
                   }`}
                   style={{
-                    top,
-                    height,
+                    top: hourSpan(top / HOUR_HEIGHT),
+                    height: `max(${hourSpan(height / HOUR_HEIGHT)}, var(--event-min-height))`,
                     insetInlineStart: `calc(${lane * width}% + 2px)`,
                     width: `calc(${width}% - 4px)`,
                     borderLeftColor: color.hex,

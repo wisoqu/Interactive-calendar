@@ -46,23 +46,28 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
   }
   const isMobile = useIsMobile();
 
-  if (isMobile) {
-    return (
-      <MobileMonthGrid
-        currentDate={currentDate}
-        events={events}
-        birthdays={birthdays}
-        canManage={canManage}
-        lang={lang}
-        t={t}
-        onCreateForDate={onCreateForDate}
-        onSelectEvent={onSelectEvent}
-      />
-    );
-  }
-
   return (
-    <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
+    <>
+      {isMobile && (
+        <div className="print:hidden">
+          <MobileMonthGrid
+            currentDate={currentDate}
+            events={events}
+            birthdays={birthdays}
+            canManage={canManage}
+            lang={lang}
+            t={t}
+            onCreateForDate={onCreateForDate}
+            onSelectEvent={onSelectEvent}
+          />
+        </div>
+      )}
+      <div className={isMobile ? "hidden print:block" : undefined}>
+        <div
+          id="month-grid"
+          data-testid="month-grid"
+          className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+        >
       <div className="min-w-[680px]">
         <div className="grid grid-cols-7 border-b border-zinc-200 bg-gradient-to-b from-zinc-50 to-zinc-100/70 dark:border-zinc-700 dark:from-zinc-800 dark:to-zinc-800/60">
           {weekdays.map((d) => (
@@ -197,7 +202,9 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
           })}
         </div>
       </div>
-    </div>
+        </div>
+      </div>
+    </>
   );
 };
 

@@ -43,6 +43,7 @@ import {
   ChevronRight,
   Layers,
   List,
+  Printer,
   Plus,
   ImagePlus,
 } from "lucide-react";
@@ -488,6 +489,24 @@ export const CalendarPage: React.FC = () => {
     );
   }
 
+  const printViewLabel = {
+    grid: t.month,
+    week: t.week,
+    agenda: t.agenda,
+    list: t.list,
+  }[viewMode];
+  const printPeriodLabel =
+    viewMode === "grid"
+      ? `${getMonthName(currentDate, lang)} ${currentDate.getFullYear()}`
+      : `${weekDays[0].toLocaleDateString(locale, {
+          day: "numeric",
+          month: "short",
+        })} – ${weekDays[6].toLocaleDateString(locale, {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        })}`;
+
   const viewButtonClass = (mode: ViewMode) =>
     `calendar-view-tab flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-bold transition-colors sm:min-h-0 sm:rounded-full sm:px-3 sm:text-xs ${
       viewMode === mode
@@ -497,7 +516,23 @@ export const CalendarPage: React.FC = () => {
 
   return (
     <div id="calendar-view-container" className="space-y-6 py-2">
-      <div className="flex flex-col gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800 sm:flex-row sm:items-end sm:justify-between">
+      {/* Paper heading: only the selected grid and its date range belong on paper */}
+      <div
+        id="classroom-print-header"
+        className="hidden break-inside-avoid border-b border-zinc-300 pb-2 print:block"
+      >
+        <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
+          {t.classroom_events}
+        </p>
+        <h1 className="mt-0.5 text-xl font-extrabold tracking-tight text-black">
+          {currentClassroom.name}
+        </h1>
+        <p className="mt-0.5 text-[11px] font-bold text-zinc-600">
+          {printPeriodLabel} · {printViewLabel}
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800 sm:flex-row sm:items-end sm:justify-between print:hidden">
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0">
             <h1 className="flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-3xl">
@@ -513,7 +548,17 @@ export const CalendarPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:flex sm:w-auto sm:flex-row sm:items-center">
+        <div className="grid w-full shrink-0 grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:flex sm:w-auto sm:flex-row sm:items-center print:hidden">
+          <button
+            id="print-calendar-btn"
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white px-4 py-2.5 text-xs font-bold text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:w-auto print:hidden"
+            title={t.print_schedule}
+          >
+            <Printer className="h-4 w-4" />
+            <span>{t.print_schedule}</span>
+          </button>
           {canManage && (
             <button
               id="open-schedule-photo-btn"
@@ -542,13 +587,13 @@ export const CalendarPage: React.FC = () => {
       {pageError && (
         <div
           id="calendar-error-panel"
-          className="rounded-2xl border border-red-300 bg-red-50 p-4 text-xs font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-300"
+          className="rounded-2xl border border-red-300 bg-red-50 p-4 text-xs font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-300 print:hidden"
         >
           {pageError}
         </div>
       )}
 
-      <div className="space-y-2">
+      <div className="space-y-2 print:hidden">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <div className="grid w-full grid-cols-4 gap-1 rounded-2xl border border-zinc-200 bg-white p-1 shadow-sm dark:border-zinc-700 dark:bg-zinc-900 sm:inline-flex sm:w-auto sm:max-w-full sm:overflow-x-auto sm:rounded-full">
             <button
@@ -644,7 +689,7 @@ export const CalendarPage: React.FC = () => {
       </div>
 
       <div
-        className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5"
+        className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 print:hidden"
         role="group"
         aria-label={t.filter_type}
         data-swipe-ignore

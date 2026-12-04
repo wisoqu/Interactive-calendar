@@ -138,22 +138,46 @@ body,
 }
 
 /*
- * Printing a week should look like the week, not like a screenshot of the app
- * chrome. Cards that only make sense on screen (subscription, Telegram,
- * imports, the editor buttons) are hidden by `print:hidden`; here we only
- * release the internal scroll containers so all seven columns reach the paper.
+ * Printing a calendar should look like the selected calendar, not like a
+ * screenshot of the app chrome. The page is always light (the theme provider
+ * removes `dark` on beforeprint) and every internal scroll container is
+ * released so all hours and all seven columns reach the paper. Portrait fits
+ * month, day and week grids; the week keeps ~96px per column after the scrollers
+ * are released, so no horizontal clipping remains.
  */
+@page {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
 @media print {
+  html,
   body {
     background: #fff !important;
+    color: #000 !important;
+  }
+
+  body {
+    min-height: 0;
   }
 
   #app-header-nav,
-  footer {
+  #app-primary-nav,
+  #app-classroom-tabs,
+  #mobile-bottom-nav,
+  footer,
+  #birthday-strip,
+  #calendar-feed-card,
+  #schedule-photo-bar,
+  #chat-drawer,
+  [role="dialog"],
+  [data-now-line] {
     display: none !important;
   }
 
   #workspace-app {
+    display: block !important;
+    min-height: 0 !important;
     background: #fff !important;
     color: #000 !important;
   }
@@ -161,32 +185,123 @@ body,
   main {
     max-width: none !important;
     width: 100% !important;
+    margin: 0 !important;
     padding: 0 !important;
   }
 
-  [data-testid="week-timeline"] {
-    border: 1px solid #d4d4d8 !important;
-    box-shadow: none !important;
+  #calendar-view-container,
+  #calendar-period-view,
+  .calendar-period-view {
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
-  [data-testid="week-timeline"] .overflow-x-auto,
-  [data-testid="week-timeline"] .overflow-y-auto {
+  #calendar-view-container > * + * {
+    margin-top: 0.5rem !important;
+  }
+
+  /* The wrappers around month/week grids are wide enough for a phone scroll. */
+  [class*="min-w-[680px]"],
+  [class*="min-w-[700px]"],
+  [class*="min-w-[724px]"],
+  [class*="min-w-[760px]"] {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+
+  /* Release internal scrollers, but keep event cards clipped so long titles
+     cannot spill over neighbouring columns on paper. */
+  [data-testid="day-timeline"] [class*="overflow-y-auto"],
+  [data-testid="week-timeline"] [class*="overflow-x-auto"],
+  [data-testid="week-timeline"] [class*="overflow-y-auto"],
+  #week-grid [class*="overflow-y-auto"],
+  #month-grid [class*="overflow-x-auto"],
+  #week-agenda [class*="overflow-y-auto"],
+  #event-list [class*="overflow-y-auto"] {
     overflow: visible !important;
     max-height: none !important;
   }
 
-  [data-testid="week-timeline"],
-  [data-testid="day-timeline"] {
-    break-inside: avoid;
+  [data-testid="day-timeline"] [class*="max-h-"],
+  [data-testid="week-timeline"] [class*="max-h-"],
+  #week-grid [class*="max-h-"],
+  #month-grid [class*="max-h-"] {
+    max-height: none !important;
   }
 
+  [data-testid="day-timeline"],
+  [data-testid="week-timeline"],
+  #week-grid,
+  #month-grid {
+    border: 1px solid #d4d4d8 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  /* The vertical grid is pixel-positioned in JS; on paper one hour is smaller
+     but the event titles keep their own font size. */
+  [data-testid="day-timeline"] {
+    --hour-height: 30px !important;
+    --event-min-height: 16px !important;
+  }
+
+  [data-testid="week-timeline"],
+  #week-grid {
+    --hour-height: 28px !important;
+    --event-min-height: 16px !important;
+  }
+
+  /* A month event chip can be 72px tall on screen because the grid scrolls.
+     On paper the duration bar is expendable; keeping one 24px line per event
+     prevents a busy day from pushing the six-row grid onto a second sheet. */
+  #month-grid button[style] {
+    min-height: 24px !important;
+    max-height: 28px !important;
+  }
+
+  #month-grid button[style] > span {
+    display: none !important;
+  }
+
+  /* A month row is 112px (six rows ≈ 178mm), which fits the 281mm portrait
+     sheet together with both headings. Tighten only if the paper is short. */
+  @media (max-height: 260mm) {
+    #month-grid [class*="min-h-[112px]"] {
+      min-height: 96px !important;
+    }
+  }
+
+  [data-testid="day-timeline"] button,
+  [data-testid="week-timeline"] button,
+  #week-grid button,
+  #month-grid button {
+    font-size: 10px !important;
+  }
+
+  [data-testid="day-timeline"],
+  [data-testid="week-timeline"],
+  #week-grid,
+  #month-grid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #week-agenda > *,
+  #event-list > * {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  [data-testid="day-timeline"],
+  [data-testid="day-timeline"] *,
+  [data-testid="week-timeline"],
   [data-testid="week-timeline"] *,
-  [data-testid="day-timeline"] * {
+  #calendar-period-view,
+  #calendar-period-view * {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 }
-
 
 /*
  * Android polish:

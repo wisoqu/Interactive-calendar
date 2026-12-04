@@ -55,9 +55,9 @@ export const EventListView: React.FC<EventListViewProps> = ({
   const locale = localeFor(lang);
 
   return (
-    <div className="space-y-4">
+    <div id="event-list" data-testid="event-list" className="space-y-4">
       {sorted.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
           {(
             [
               ["upcoming", `${t.upcoming} (${upcomingCount})`],
@@ -177,7 +177,7 @@ export const EventListView: React.FC<EventListViewProps> = ({
                 </div>
 
                 {canManage && (
-                  <div className="flex items-start gap-2 self-end sm:self-center shrink-0">
+                  <div className="flex items-start gap-2 self-end sm:self-center shrink-0 print:hidden">
                     <button
                       type="button"
                       onClick={() => onEdit(ev)}

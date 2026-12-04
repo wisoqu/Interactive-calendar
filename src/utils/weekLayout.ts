@@ -104,3 +104,18 @@ export function layoutDay<Ev extends TimeSpan>(
   }
   return positioned;
 }
+
+/**
+ * Calendar grids position events with absolute pixel values. On paper a
+ * 56px hour would overflow the page, so the components express every vertical
+ * value as a multiple of `--hour-height`. The screen sets it to HOUR_HEIGHT;
+ * the print stylesheet makes it compact without shrinking the text.
+ */
+export const hourHeightVars = {
+  "--hour-height": `${HOUR_HEIGHT}px`,
+  "--event-min-height": `${MIN_EVENT_HEIGHT}px`,
+};
+
+export function hourSpan(hours: number): string {
+  return `calc(var(--hour-height) * ${hours})`;
+}
