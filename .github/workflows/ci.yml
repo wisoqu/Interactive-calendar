@@ -5,6 +5,10 @@ on:
     branches: ["**"]
   pull_request:
 
+# The pipeline only reads the repository; keep the default token read-only.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

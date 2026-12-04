@@ -174,6 +174,7 @@ run_installer() {
   SIM_LOG="$WORK" REPO_URL="$SIM_REPO_URL" INSTALL_LOG_FILE="$WORK/$name.log" \
   NGINX_SITES_AVAILABLE_DIR="$WORK/nginx-$dirs_name/available" \
   NGINX_SITES_ENABLED_DIR="$WORK/nginx-$dirs_name/enabled" \
+  NGINX_CONF_D_DIR="$WORK/nginx-$dirs_name/conf.d" \
   LETSENCRYPT_LIVE_DIR="$WORK/le-$dirs_name" \
   HEALTH_WAIT_SECONDS=5 \
   bash "$REPO_ROOT/install.sh" --ref "$SIM_REF" "$@" > "$WORK/$name.out" 2>&1
@@ -215,6 +216,9 @@ check "nginx site config created" test -f "$NGINX_CONF"
 check "nginx proxies to the app port" grep -q "proxy_pass http://127.0.0.1:3000;" "$NGINX_CONF"
 check "nginx server_name matches domain" grep -q "server_name calendar.test;" "$NGINX_CONF"
 check "nginx site enabled" test -L "$WORK/nginx-s1/enabled/interactive-calendar"
+check "nginx security drop-in written" test -s "$WORK/nginx-s1/conf.d/interactive-calendar-security.conf"
+check "nginx hides its version in all server blocks" \
+  grep -qx "server_tokens off;" "$WORK/nginx-s1/conf.d/interactive-calendar-security.conf"
 check "compose build+up was invoked" grep -q "compose up -d --build" "$WORK/docker.log"
 check "compose up -d re-run after BIND_HOST change" grep -qx "docker compose up -d" "$WORK/docker.log"
 check "certbot requested for the domain" grep -q "certbot --nginx -d calendar.test" "$WORK/certbot.log"
@@ -241,6 +245,9 @@ check "final URL uses server IP and port" grep -q "http://203.0.113.10:3000" "$W
 echo "3. Re-run on an already configured HTTPS installation"
 mkdir -p "$WORK/le-s1/calendar.test"
 : > "$WORK/le-s1/calendar.test/fullchain.pem"
+# Prove that the existing-HTTPS path recreates the http-scope drop-in; an old
+# installation has the vhost and certificate but not this file.
+rm -f "$WORK/nginx-s1/conf.d/interactive-calendar-security.conf"
 if ! SIM_DIRS_NAME=s1 run_installer s3 --yes --no-swap --dir "$APP"; then
   report_installer_failure s3
 fi
@@ -249,11 +256,13 @@ check "TRUST_PROXY stays enabled" grep -qx "TRUST_PROXY=1" "$ENV_FILE"
 check "existing SMTP settings preserved" grep -qx "SMTP_HOST=" "$ENV_FILE"
 check "existing HTTPS URL detected on update" grep -q "https://calendar.test" "$WORK/s3.out"
 check "update path used the existing git repository" grep -q "Обновляем код" "$WORK/s3.out"
+check "security drop-in applied to an existing HTTPS install" \
+  grep -qx "server_tokens off;" "$WORK/nginx-s1/conf.d/interactive-calendar-security.conf"
 
 # --- Scenario 4: interactive dialog through a real pty -----------------------
 echo "4. Interactive Q&A dialog (pty)"
 if command -v script >/dev/null 2>&1; then
-  DIALOG_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s4.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s4/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s4/enabled' LETSENCRYPT_LIVE_DIR='$WORK/le-s4' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap"
+  DIALOG_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s4.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s4/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s4/enabled' NGINX_CONF_D_DIR='$WORK/nginx-s4/conf.d' LETSENCRYPT_LIVE_DIR='$WORK/le-s4' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap"
   # install dir, SMTP yes, host/port/user/pass/from, domain yes, domain, email
   printf '%s\n' "$WORK/app4" "y" "smtp.gmail.com" "587" "school@example.org" "app-password" "" \
     "y" "calendar.test" "admin@calendar.test" \
@@ -288,7 +297,7 @@ fi
 # --- Scenario 7: interactive install without a domain -----------------------
 echo "5. Interactive dialog: keep IP-only mode"
 if command -v script >/dev/null 2>&1; then
-  IP_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s7.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s7/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s7/enabled' LETSENCRYPT_LIVE_DIR='$WORK/le-s7' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap"
+  IP_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s7.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s7/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s7/enabled' NGINX_CONF_D_DIR='$WORK/nginx-s7/conf.d' LETSENCRYPT_LIVE_DIR='$WORK/le-s7' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap"
   NGINX_CALLS_BEFORE="$(wc -l < "$WORK/nginx.log" 2>/dev/null || echo 0)"
   CERTBOT_CALLS_BEFORE="$(wc -l < "$WORK/certbot.log" 2>/dev/null || echo 0)"
   # install dir, SMTP no, domain no
@@ -345,7 +354,7 @@ check "no accidental shell expansion in log" bash -c "! grep -q 'SMTP_PASS=p@[0-
 # --- Scenario 8: add a domain to an existing IP-only installation ----------
 echo "8. Add a domain to an existing IP installation (interactive)"
 if command -v script >/dev/null 2>&1; then
-  ADD_DOMAIN_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s8.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s2/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s2/enabled' LETSENCRYPT_LIVE_DIR='$WORK/le-s2' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap --dir '$WORK/app2'"
+  ADD_DOMAIN_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s8.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s2/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s2/enabled' NGINX_CONF_D_DIR='$WORK/nginx-s2/conf.d' LETSENCRYPT_LIVE_DIR='$WORK/le-s2' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap --dir '$WORK/app2'"
   # keep .env (n), add domain (y), domain, email
   printf '%s\n' "n" "y" "calendar2.test" "admin@calendar2.test" \
     | script -qec "$ADD_DOMAIN_CMD" /dev/null > "$WORK/s8.pty" 2>&1 || report_installer_failure s8
@@ -424,6 +433,10 @@ check "dpkg repair: HTTPS is configured" \
 check "dpkg repair: apt install retried after the repair" \
   [ "$(grep -c 'install -y -qq nginx' "$WORK/apt-s11.log")" -eq 2 ]
 
+check "compose drops new privileges inside the app container" \
+  grep -q "no-new-privileges:true" "$REPO_ROOT/docker-compose.yml"
+check "update.sh uses a private mktemp health file" \
+  grep -q 'mktemp "${TMPDIR:-/tmp}/ic-update-health.XXXXXX"' "$REPO_ROOT/update.sh"
 check "printed commands contain no copy-paste-unsafe placeholders" \
   bash -c '! grep -qE -- "--domain <|--email <" "$1"' _ "$REPO_ROOT/install.sh"
 check "IP-only summary contains no angle-bracket placeholders" \

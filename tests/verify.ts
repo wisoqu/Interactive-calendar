@@ -988,6 +988,17 @@ async function runAllTests() {
       assert.equal(hdb.status, 200);
       assert.equal(hdb.data.connection, "ok");
 
+      // RFC 9116 contact file is served explicitly, not as the SPA fallback.
+      for (const securityPath of ["/security.txt", "/.well-known/security.txt"]) {
+        const sec = await apiRequest(srv.baseUrl, "GET", securityPath);
+        assert.equal(sec.status, 200, securityPath);
+        assert.match(String(sec.data), /^Contact: https:\/\//m, securityPath);
+        assert.match(String(sec.data), /^Expires: /m, securityPath);
+        assert.match(String(sec.data), /^Preferred-Languages: /m, securityPath);
+        assert.match(sec.res.headers.get("content-type") || "", /text\/plain/, securityPath);
+        assert.equal(sec.res.headers.get("cache-control"), "public, max-age=3600");
+      }
+
       const cfg = await apiRequest(srv.baseUrl, "GET", "/api/auth/config");
       assert.equal(cfg.status, 200);
       assert.equal(typeof cfg.data.smtp_configured, "boolean");

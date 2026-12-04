@@ -168,6 +168,20 @@ export async function createServerApp(options: ServerOptions = {}) {
   });
   app.use(cookieParserMiddleware);
 
+  // Public security contact, as recommended by RFC 9116. Keeping it as an
+  // explicit route prevents the SPA fallback from returning index.html for
+  // /.well-known/security.txt (and the static dotfile guard would block it).
+  const SECURITY_TXT = [
+    "Contact: https://github.com/wisoqu/Interactive-calendar/security/advisories/new",
+    "Expires: 2027-11-28T23:59:59.000Z",
+    "Preferred-Languages: ru, en",
+    "",
+  ].join("\n");
+  const handleSecurityTxt = (_req: Request, res: Response) => {
+    res.type("text/plain").setHeader("Cache-Control", "public, max-age=3600");
+    res.send(SECURITY_TXT);
+  };
+
   // Healthcheck Endpoints
   const handleHealth = (_req: Request, res: Response) => {
     res.json({ status: "healthy", timestamp: new Date().toISOString() });
@@ -194,6 +208,8 @@ export async function createServerApp(options: ServerOptions = {}) {
   app.get("/api/health", healthReadLimiter, handleHealth);
   app.get("/health/db", healthReadLimiter, handleDbHealth);
   app.get("/api/health/db", healthReadLimiter, handleDbHealth);
+  app.get("/security.txt", healthReadLimiter, handleSecurityTxt);
+  app.get("/.well-known/security.txt", healthReadLimiter, handleSecurityTxt);
 
   // Domain Routers
   const authRouter = createAuthRouter({
