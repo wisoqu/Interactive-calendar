@@ -8,7 +8,7 @@ import {
   getWeekHourSlots,
   isTodayDate,
 } from "../../utils/calendarDate.ts";
-import { HOUR_HEIGHT, layoutDay } from "../../utils/weekLayout.ts";
+import { HOUR_HEIGHT, hourHeightVars, hourSpan, layoutDay } from "../../utils/weekLayout.ts";
 import { localeFor } from "../../i18n/languages.ts";
 import { eventColorOption } from "../../utils/eventColors.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
@@ -78,23 +78,28 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
   );
   const isMobile = useIsMobile();
 
-  if (isMobile) {
-    return (
-      <MobileWeekGrid
-        weekDays={weekDays}
-        events={events}
-        birthdays={birthdays}
-        canManage={canManage}
-        lang={lang}
-        t={t}
-        onCreateForDateHour={onCreateForDateHour}
-        onSelectEvent={onSelectEvent}
-      />
-    );
-  }
-
   return (
-    <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
+    <>
+      {isMobile && (
+        <div className="print:hidden">
+          <MobileWeekGrid
+            weekDays={weekDays}
+            events={events}
+            birthdays={birthdays}
+            canManage={canManage}
+            lang={lang}
+            t={t}
+            onCreateForDateHour={onCreateForDateHour}
+            onSelectEvent={onSelectEvent}
+          />
+        </div>
+      )}
+      <div className={isMobile ? "hidden print:block" : undefined}>
+        <div
+          id="week-grid"
+          className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+          style={hourHeightVars as React.CSSProperties}
+        >
       <div className="min-w-[760px]">
         <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-zinc-200 bg-gradient-to-b from-zinc-50 to-zinc-100/70 dark:border-zinc-700 dark:from-zinc-800 dark:to-zinc-800/60">
           <div className="flex items-center justify-center border-r border-zinc-200 py-2.5 text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
@@ -145,7 +150,7 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                 <div
                   key={hour}
                   className="flex items-start justify-center pt-1 text-[10px] font-mono font-semibold tabular-nums text-zinc-500 dark:text-zinc-400"
-                  style={{ height: HOUR_HEIGHT }}
+                  style={{ height: "var(--hour-height)" }}
                 >
                   {hour < 10 ? `0${hour}:00` : `${hour}:00`}
                 </div>
@@ -165,7 +170,7 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                       ? "bg-gradient-to-b from-zinc-100/70 via-zinc-100/30 to-transparent dark:from-zinc-900/15 dark:via-zinc-800/30 dark:to-transparent"
                       : ""
                   }`}
-                  style={{ height: bodyHeight }}
+                  style={{ height: hourSpan(maxHour - minHour + 1) }}
                   onClick={(event) => {
                     if (!canManage) return;
                     if ((event.target as HTMLElement).closest("button")) return;
@@ -186,14 +191,15 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                           ? "border-transparent"
                           : "border-zinc-200/80 dark:border-zinc-800"
                       }`}
-                      style={{ top: (hour - minHour) * HOUR_HEIGHT, height: HOUR_HEIGHT }}
+                      style={{ top: hourSpan(hour - minHour), height: "var(--hour-height)" }}
                     />
                   ))}
 
                   {today && nowTop >= 0 && nowTop <= bodyHeight && (
                     <div
                       className="pointer-events-none absolute inset-x-0 z-20 border-t-2 border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.55)]"
-                      style={{ top: nowTop }}
+                      data-now-line
+                      style={{ top: hourSpan(nowTop / HOUR_HEIGHT) }}
                       aria-hidden="true"
                     >
                       <span className="absolute -start-1 -top-1.5 h-2.5 w-2.5 rounded-full bg-red-500" />
@@ -228,8 +234,8 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                         }}
                         className={`absolute z-10 overflow-hidden rounded-lg border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-1 text-left text-[11px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:shadow-md hover:brightness-95 dark:border-zinc-600 dark:text-white ${colorStyle.block}`}
                         style={{
-                          top,
-                          height,
+                          top: hourSpan(top / HOUR_HEIGHT),
+                          height: `max(${hourSpan(height / HOUR_HEIGHT)}, var(--event-min-height))`,
                           left: `calc(${lane * width}% + 2px)`,
                           width: `calc(${width}% - 4px)`,
                           borderLeftColor: colorStyle.hex,
@@ -257,7 +263,9 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
           </div>
         </div>
       </div>
-    </div>
+        </div>
+      </div>
+    </>
   );
 };
 

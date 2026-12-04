@@ -35,7 +35,7 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
   const todayKey = formatLocalDatePart(new Date());
 
   return (
-    <section id="schedule-photo-bar" className="space-y-2">
+    <section id="schedule-photo-bar" className="space-y-2 print:hidden">
       <div className="flex items-center justify-between gap-3 px-0.5">
         <h2 className="text-xs font-extrabold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
           {t.schedule_title}

@@ -48,7 +48,7 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
   const total = days.reduce((sum, item) => sum + item.events.length, 0);
 
   return (
-    <div id="week-agenda" className="space-y-3">
+    <div id="week-agenda" data-testid="week-agenda" className="space-y-3">
       {total === 0 && birthdayTotal === 0 && (
         <div className="rounded-[26px] border border-dashed border-zinc-300 bg-white/80 p-10 text-center dark:border-zinc-700 dark:bg-zinc-900/80">
           <CalendarDays className="mx-auto h-8 w-8 text-zinc-400" />
@@ -89,7 +89,7 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onCreateForDate(day)}
-                  className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-extrabold transition ${
+                  className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-extrabold transition print:hidden ${
                     today
                       ? "border-white/25 text-white hover:bg-white/10 dark:border-zinc-900/20 dark:text-zinc-900"
                       : "border-zinc-300 text-zinc-700 hover:bg-white dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-900"

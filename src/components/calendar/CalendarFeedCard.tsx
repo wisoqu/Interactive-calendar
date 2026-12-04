@@ -198,7 +198,7 @@ export const CalendarFeedCard: React.FC<CalendarFeedCardProps> = ({ collapsible 
     return (
       <details
         id="calendar-feed-card"
-        className="rounded-[24px] border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+        className="rounded-[24px] border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 print:hidden"
       >
         <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2.5 text-xs font-extrabold text-zinc-900 dark:text-zinc-100">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">

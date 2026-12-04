@@ -201,8 +201,10 @@ async function main() {
     const short = buttons.find((button) => button.getAttribute("title")?.startsWith("short"));
     const long = buttons.find((button) => button.getAttribute("title")?.startsWith("long"));
     assert.ok(short && long);
-    assert.equal(short.style.height, "56px");
-    assert.equal(long.style.height, "112px", "a two-hour event is twice as tall");
+    // Heights are expressed as multiples of the CSS `--hour-height` variable so
+    // the same grid can shrink on paper without changing the event text size.
+    assert.match(short.style.height, /--hour-height\) \* 1\)/);
+    assert.match(long.style.height, /--hour-height\) \* 2\)/, "a two-hour event is twice as tall");
     await view.unmount();
   });
 
@@ -280,7 +282,14 @@ async function main() {
     );
     const mobileGrid = container.querySelector("#month-grid-mobile");
     assert.ok(mobileGrid, "phone month grid is rendered");
-    assert.equal(container.querySelector(".min-w-\\[680px\\]"), null);
+    // The desktop grid is still mounted, but hidden: beforeprint must have a
+    // full month grid to print even when the window is phone-sized.
+    const printGrid = container.querySelector("#month-grid");
+    assert.ok(printGrid, "desktop month grid is mounted for printing");
+    assert.ok(
+      printGrid?.parentElement?.classList.contains("hidden"),
+      "desktop month grid stays hidden on a phone"
+    );
     const dayButtons = Array.from(
       mobileGrid?.querySelectorAll(":scope > div:last-child > button") || []
     );
@@ -347,7 +356,12 @@ async function main() {
       />
     );
     assert.ok(container.querySelector("#week-grid-mobile"));
-    assert.equal(container.querySelector(".min-w-\\[760px\\]"), null);
+    const printWeekGrid = container.querySelector("#week-grid");
+    assert.ok(printWeekGrid, "desktop week grid is mounted for printing");
+    assert.ok(
+      printWeekGrid?.parentElement?.classList.contains("hidden"),
+      "desktop week grid stays hidden on a phone"
+    );
     const tabs = Array.from(container.querySelectorAll('#week-grid-mobile [role="tab"]'));
     assert.equal(tabs.length, 7);
     const tuesdayTab = tabs[1] as HTMLElement;
