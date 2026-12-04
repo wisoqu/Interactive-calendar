@@ -567,7 +567,7 @@ const ClassroomDashboard: React.FC = () => {
       <nav
         id="mobile-bottom-nav"
         aria-label={t.main_navigation}
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_30px_-20px_rgba(24,24,27,0.45)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 sm:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 pb-[env(safe-area-inset-bottom)] print:hidden shadow-[0_-8px_30px_-20px_rgba(24,24,27,0.45)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 sm:hidden"
       >
         <div className={`mx-auto grid max-w-md ${currentClassroom ? "grid-cols-4" : "grid-cols-3"}`}>
           <button
