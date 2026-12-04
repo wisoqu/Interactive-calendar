@@ -37,6 +37,18 @@ function safeSetStorage(key: string, value: string): void {
   }
 }
 
+function readInitialTheme(): { theme: Theme; explicit: boolean } {
+  const saved = safeGetStorage("preferred_theme");
+  if (saved === "dark" || saved === "light") {
+    return { theme: saved, explicit: true };
+  }
+  // First visit follows the OS/appearance setting instead of forcing light.
+  const prefersDark =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  return { theme: prefersDark ? "dark" : "light", explicit: false };
+}
+
 export const ThemeLanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<Language>(() =>
     resolveLanguage(
@@ -45,10 +57,9 @@ export const ThemeLanguageProvider: React.FC<{ children: React.ReactNode }> = ({
     )
   );
 
-  const [theme, setThemeState] = useState<Theme>(() => {
-    const saved = safeGetStorage("preferred_theme");
-    return saved === "dark" || saved === "light" ? saved : "light";
-  });
+  const [initialTheme] = useState(readInitialTheme);
+  const [theme, setThemeState] = useState<Theme>(initialTheme.theme);
+  const [themeIsExplicit, setThemeIsExplicit] = useState(initialTheme.explicit);
 
   const setLang = (newLang: Language) => {
     setLangState(newLang);
@@ -57,8 +68,19 @@ export const ThemeLanguageProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const setTheme = (newTheme: Theme) => {
     setThemeState(newTheme);
+    setThemeIsExplicit(true);
     safeSetStorage("preferred_theme", newTheme);
   };
+
+  useEffect(() => {
+    // Until the person picks a theme explicitly, follow the OS live.
+    if (themeIsExplicit || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) =>
+      setThemeState(event.matches ? "dark" : "light");
+    media.addEventListener?.("change", onChange);
+    return () => media.removeEventListener?.("change", onChange);
+  }, [themeIsExplicit]);
 
   useEffect(() => {
     const root = window.document.documentElement;
@@ -70,7 +92,7 @@ export const ThemeLanguageProvider: React.FC<{ children: React.ReactNode }> = ({
     const root = window.document.documentElement;
     root.style.colorScheme = theme;
     const themeColor = document.querySelector('meta[name="theme-color"]');
-    themeColor?.setAttribute("content", theme === "dark" ? "#09090b" : "#ffffff");
+    themeColor?.setAttribute("content", theme === "dark" ? "#09090b" : "#fafafa");
     if (theme === "dark") {
       root.classList.add("dark");
     } else {

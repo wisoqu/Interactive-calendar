@@ -103,7 +103,7 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
             {dayBirthdays.map((birthday) => (
               <div
                 key={`birthday-${birthday.user_id}-${birthday.date_at}`}
-                className="flex items-center gap-2 border-b border-rose-100 bg-rose-50/70 px-4 py-2 text-[11px] font-bold text-rose-800 dark:border-rose-950/60 dark:bg-rose-950/20 dark:text-rose-200"
+                className="flex items-center gap-2 border-b border-rose-200 bg-rose-100/80 px-4 py-2 text-[11px] font-bold text-rose-800 dark:border-rose-800/60 dark:bg-rose-900/30 dark:text-rose-200"
               >
                 <Cake className="h-3.5 w-3.5 shrink-0" />
                 <span dir="auto" className="truncate">{birthday.display_name}</span>
@@ -133,7 +133,7 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onSelectEvent(event)}
-                        className="flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+                        className="flex w-full items-start gap-3 bg-zinc-50/60 px-4 py-3 text-left transition hover:bg-zinc-100 dark:bg-zinc-800/30 dark:hover:bg-zinc-800/70"
                       >
                         <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${color.dot}`} />
                         <span className="min-w-0 flex-1">

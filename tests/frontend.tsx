@@ -33,7 +33,9 @@ async function main() {
   const React = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { act } = await import("react");
-  const { ThemeLanguageProvider } = await import("../src/store/ThemeLanguageContext.tsx");
+  const { ThemeLanguageProvider, useThemeLanguage } = await import(
+    "../src/store/ThemeLanguageContext.tsx"
+  );
   const { PresenceDot } = await import("../src/components/PresenceDot.tsx");
   const { ReactionBar } = await import("../src/components/chat/ReactionBar.tsx");
   const { ReadReceipt } = await import("../src/components/chat/ReadReceipt.tsx");
@@ -1191,7 +1193,7 @@ async function main() {
   });
 
 
-  await step("Dark event surfaces, one-tap ICS download and phone bottom navigation", () => {
+  await step("Dark event surfaces, one-tap ICS download and phone bottom navigation", async () => {
     const read = (file: string) =>
       fs.readFileSync(path.join(process.cwd(), file), "utf8");
 
@@ -1200,17 +1202,26 @@ async function main() {
       assert.match(
         colors,
         new RegExp(
-          `block: "bg-${tone}-50 dark:bg-${tone}-900/55 dark:ring-1 dark:ring-inset dark:ring-${tone}-400/40"`
+          `block: "bg-${tone}-200 ring-1 ring-inset ring-${tone}-400 dark:bg-${tone}-800 dark:ring-${tone}-500/70"`
         ),
         `${tone} events get an opaque dark fill and a visible ring`
       );
     }
-    assert.match(colors, /dark:bg-zinc-700\/60 dark:ring-1/);
+    assert.match(
+      colors,
+      /block: "bg-zinc-200 ring-1 ring-inset ring-zinc-400 dark:bg-zinc-700 dark:ring-zinc-500\/70"/
+    );
 
     for (const view of ["DayTimeline", "WeekTimeline", "MonthGridView", "WeekGridView"]) {
       const source = read(`src/components/calendar/${view}.tsx`);
       assert.match(source, /\.block/, `${view} uses the high-contrast event surface`);
       assert.match(source, /dark:text-white/, `${view} uses white event text in dark mode`);
+      const blockLines = source
+        .split("\n")
+        .filter((line) => /color(?:Style)?\.block/.test(line) && /text-zinc-900/.test(line));
+      for (const line of blockLines) {
+        assert.match(line, /dark:text-white/, `${view} keeps event text white on its dark fill`);
+      }
     }
 
     const feedCard = read("src/components/calendar/CalendarFeedCard.tsx");
@@ -1233,6 +1244,48 @@ async function main() {
     const css = read("src/index.css");
     assert.match(css, /font-size: 16px !important/, "Android focus zoom is prevented");
     assert.match(css, /touch-action: manipulation/);
+    assert.match(css, /html\.dark,\s*html\.dark body/, "root surfaces switch with the theme");
+    const provider = read("src/store/ThemeLanguageContext.tsx");
+    assert.match(provider, /prefers-color-scheme: dark/, "first visit follows the system theme");
+    const indexHtml = read("index.html");
+    assert.match(indexHtml, /<script src="\/theme-init\.js"><\/script>/, "theme boots before first paint");
+    assert.doesNotMatch(indexHtml, /<script>\s*\(function \(\) \{\s*try \{\s*var saved/, "CSP-safe external boot script");
+    const themeBoot = read("public/theme-init.js");
+    assert.match(themeBoot, /preferred_theme/);
+    assert.match(themeBoot, /classList\.add\("dark"\)/);
+
+    localStorage.setItem("preferred_theme", "dark");
+    const themeHost = document.createElement("div");
+    document.body.appendChild(themeHost);
+    const ThemeProbe: React.FC = () => {
+      const { theme, setTheme } = useThemeLanguage();
+      return (
+        <button type="button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          {theme}
+        </button>
+      );
+    };
+    const themeRoot = createRoot(themeHost);
+    await act(async () => {
+      themeRoot.render(
+        <ThemeLanguageProvider>
+          <ThemeProbe />
+        </ThemeLanguageProvider>
+      );
+    });
+    assert.equal(document.documentElement.classList.contains("dark"), true, "dark class reaches html");
+    assert.equal(document.documentElement.style.colorScheme, "dark");
+    const toggle = themeHost.querySelector("button")!;
+    await act(async () => {
+      toggle.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(document.documentElement.classList.contains("dark"), false, "light toggle removes dark");
+    assert.equal(document.documentElement.style.colorScheme, "light");
+    await act(async () => {
+      themeRoot.unmount();
+    });
+    themeHost.remove();
+    localStorage.removeItem("preferred_theme");
   });
 
   assert.equal(passed, 22);

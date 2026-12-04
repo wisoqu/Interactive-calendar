@@ -107,7 +107,7 @@ export const DayEventsSheet: React.FC<DayEventsSheetProps> = ({
             {birthdays.map((birthday) => (
               <div
                 key={`${birthday.user_id}-${birthday.date_at}`}
-                className="flex items-center gap-2 rounded-2xl border border-rose-200/80 bg-gradient-to-r from-rose-50 to-zinc-100/80 px-3 py-2.5 text-xs font-bold text-rose-800 dark:border-rose-900/50 dark:from-rose-950/40 dark:to-zinc-900/20 dark:text-rose-200"
+                className="flex items-center gap-2 rounded-2xl border border-rose-300/80 bg-gradient-to-r from-rose-100 to-rose-50 px-3 py-2.5 text-xs font-bold text-rose-800 dark:border-rose-800/60 dark:from-rose-900/35 dark:to-zinc-900/40 dark:text-rose-200"
               >
                 <Cake className="h-4 w-4 shrink-0" />
                 <span dir="auto" className="min-w-0 flex-1 truncate">{birthday.display_name}</span>
@@ -136,7 +136,7 @@ export const DayEventsSheet: React.FC<DayEventsSheetProps> = ({
                     onClose();
                     onSelectEvent(event);
                   }}
-                  className="flex w-full items-center gap-3 rounded-2xl border border-zinc-200/90 bg-white/80 p-3 text-left shadow-sm transition active:scale-[0.99] dark:border-zinc-700/80 dark:bg-zinc-800/70"
+                  className="flex w-full items-center gap-3 rounded-2xl border border-zinc-200 bg-zinc-50/90 p-3 text-left shadow-sm transition active:scale-[0.99] dark:border-zinc-700/80 dark:bg-zinc-800/70"
                   style={{ borderLeft: `4px solid ${color.hex}` }}
                 >
                   <span className="flex w-[78px] shrink-0 items-center gap-1.5 font-mono text-[11px] font-bold tabular-nums text-zinc-500 dark:text-zinc-400">

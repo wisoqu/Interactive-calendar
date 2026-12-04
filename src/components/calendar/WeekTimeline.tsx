@@ -240,7 +240,7 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
                             event.stopPropagation();
                             onSelectItem(ev);
                           }}
-                          className={`absolute z-10 overflow-hidden rounded-md border-y border-r border-l-[3px] px-1 py-0.5 text-left text-[10px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:shadow-md ${color.block} ${
+                          className={`absolute z-10 overflow-hidden rounded-md border-y border-r border-l-[3px] px-1 py-0.5 text-left text-[10px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:shadow-md dark:text-white ${color.block} ${
                             hasConflict ? "ring-1 ring-amber-500/70" : ""
                           } ${ev.hidden ? "opacity-45" : ""}`}
                           style={{

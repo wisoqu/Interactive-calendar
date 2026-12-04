@@ -238,13 +238,13 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                       >
                         <span className="block truncate leading-tight">{ev.title}</span>
                         {height >= 36 && (
-                          <span className="mt-0.5 block truncate font-mono text-[9px] font-medium tabular-nums text-zinc-600 dark:text-zinc-300">
+                          <span className="mt-0.5 block truncate font-mono text-[9px] font-medium tabular-nums text-zinc-700 dark:text-white/80">
                             {startsHere ? time : `→ ${time}`}
                             {endsHere ? "" : " →"}
                           </span>
                         )}
                         {height >= 58 && (
-                          <span className="mt-0.5 block truncate text-[9px] font-medium text-zinc-500 dark:text-zinc-400">
+                          <span className="mt-0.5 block truncate text-[9px] font-medium text-zinc-700 dark:text-white/80">
                             {formatDuration(duration, t)}
                           </span>
                         )}
@@ -402,7 +402,7 @@ const MobileWeekGrid: React.FC<WeekGridViewProps> = ({
         {dayBirthdays.map((birthday) => (
           <div
             key={`${birthday.user_id}-${birthday.date_at}`}
-            className="flex items-center gap-2 border-b border-rose-100 bg-rose-50/70 px-4 py-2 text-[11px] font-bold text-rose-800 dark:border-rose-950/60 dark:bg-rose-950/20 dark:text-rose-200"
+            className="flex items-center gap-2 border-b border-rose-200 bg-rose-100/80 px-4 py-2 text-[11px] font-bold text-rose-800 dark:border-rose-800/60 dark:bg-rose-900/30 dark:text-rose-200"
           >
             <Cake className="h-3.5 w-3.5 shrink-0" />
             <span dir="auto" className="min-w-0 flex-1 truncate">{birthday.display_name}</span>
