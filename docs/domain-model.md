@@ -14,7 +14,7 @@ Represents an individual who can authenticate and participate in shared groups.
 * `username`: unique login handle (3–50 characters, enforced via `UNIQUE` index on `LOWER(username)`). Required. Used for sign-in and for adding a person to a group by handle.
 * `display_name`: visible name shown in groups, chats and events (3–50 characters). Required, defaults to `username`, and is deliberately **not** unique, so two people can share a name. Editable without a password; the login handle is not changed by it.
 * `email`: optional email address (enforced via `UNIQUE` index on `LOWER(email)` when set). Required for email password recovery.
-* `password_hash`: PBKDF2-SHA256 salted password hash (`pbkdf2_sha256$100000$<salt>$<hash>`). Raw password length is restricted to 6–128 characters.
+* `password_hash`: PBKDF2-SHA256 salted password hash (`pbkdf2_sha256$600000$<salt>$<hash>`). New passwords are restricted to 10–128 characters and checked against common/trivial patterns; existing passwords keep working and old 100k hashes are upgraded on the next successful login.
 * `avatar_version`: integer incremented on each avatar upload; `0` means no uploaded avatar. The image itself is stored in `data/avatars/` under the persistent Docker volume; `avatar_url` is derived only for authenticated requests.
 * `last_seen_at`: UTC ISO-8601 timestamp of the last authenticated request, written at most once every 30 s. Clients treat the last 90 s as online.
 * `bio`: optional short self-description, up to 600 characters. Visible to members of shared groups; rendered as plain text.

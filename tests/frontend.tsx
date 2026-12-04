@@ -889,6 +889,9 @@ async function main() {
     assert.match(authPage, /id="register-telegram"/);
     assert.match(authPage, /cleanTelegram/);
     assert.match(authPage, /applyUser\(registered\)/);
+    assert.match(authPage, /PASSWORD_TOO_WEAK/, "registration shows a weak-password reason");
+    assert.match(authPage, /PASSWORD_POLICY_CODES/, "all new-password errors are field-level");
+    assert.match(authPage, /password\.length < MIN_NEW_PASSWORD_LENGTH/);
 
     const chat = fs.readFileSync(path.join(root, "src/components/ChatPanel.tsx"), "utf8");
     assert.match(chat, /id="chat-attach-photo"/);
@@ -1307,7 +1310,11 @@ async function main() {
   dom.window.close();
 }
 
-main().catch((error) => {
-  console.error("FRONTEND DOM CHECKS FAILED:", error);
-  process.exitCode = 1;
-});
+main()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch((error) => {
+    console.error("FRONTEND DOM CHECKS FAILED:", error);
+    process.exit(1);
+  });

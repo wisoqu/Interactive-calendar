@@ -22,6 +22,14 @@ import {
 
 type AuthTab = "login" | "register" | "forgot" | "confirm_reset";
 
+const MIN_NEW_PASSWORD_LENGTH = 10;
+const PASSWORD_POLICY_CODES = new Set([
+  "INVALID_PASSWORD",
+  "PASSWORD_TOO_SHORT",
+  "PASSWORD_TOO_LONG",
+  "PASSWORD_TOO_WEAK",
+]);
+
 export const AuthPage: React.FC = () => {
   const { applyUser, refreshUser } = useAuth();
   const { lang, theme, setTheme, t } = useThemeLanguage();
@@ -127,7 +135,7 @@ export const AuthPage: React.FC = () => {
     } else if (/\s{2,}/.test(cleanUsername)) {
       nextErrors.username = t.username_invalid_format;
     }
-    if (password.length < 6) {
+    if (password.length < MIN_NEW_PASSWORD_LENGTH) {
       nextErrors.password = t.new_password_hint;
     }
     if (cleanTelegram && !isValidTelegramUsername(telegramUsername)) {
@@ -166,8 +174,13 @@ export const AuthPage: React.FC = () => {
         (err.code === "INVALID_USERNAME" || err.code === "USERNAME_TAKEN")
       ) {
         setRegisterErrors({ username: getLocalizedApiError(err, lang, t.error_generic) });
-      } else if (err instanceof ApiError && err.code === "INVALID_PASSWORD") {
+      } else if (
+        err instanceof ApiError &&
+        err.code &&
+        PASSWORD_POLICY_CODES.has(err.code)
+      ) {
         setRegisterErrors({ password: getLocalizedApiError(err, lang, t.error_generic) });
+        document.getElementById("register-password")?.focus();
       } else if (err instanceof ApiError && err.code === "INVALID_TELEGRAM_USERNAME") {
         setRegisterErrors({ telegram: t.telegram_invalid });
       } else {
@@ -594,6 +607,7 @@ export const AuthPage: React.FC = () => {
                     id="register-password"
                     type={showPassword ? "text" : "password"}
                     required
+                    minLength={MIN_NEW_PASSWORD_LENGTH}
                     maxLength={128}
                     autoComplete="new-password"
                     value={password}
@@ -794,7 +808,7 @@ export const AuthPage: React.FC = () => {
                     id="reset-new-password"
                     type={showPassword ? "text" : "password"}
                     required
-                    minLength={6}
+                    minLength={MIN_NEW_PASSWORD_LENGTH}
                     maxLength={128}
                     autoComplete="new-password"
                     value={newPassword}

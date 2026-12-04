@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -37,7 +38,13 @@ import {
   isRateLimitedApiPath,
   isSensitiveStaticPath,
 } from "../server/middleware.ts";
-import { hashResetCode, verifyResetCodeHash } from "../server/crypto.ts";
+import {
+  PASSWORD_HASH_ITERATIONS,
+  hashResetCode,
+  passwordHashNeedsRehash,
+  validateNewPassword,
+  verifyResetCodeHash,
+} from "../server/crypto.ts";
 import {
   eventOverlapsDay,
   findEventConflict,
@@ -228,14 +235,58 @@ async function runAllTests() {
 
   await runStep("Async PBKDF2 hashing, OTP hashing & timing-safe verification", async () => {
     const hash = await hashPassword("MySecretPass123!");
-    assert.ok(hash.startsWith("pbkdf2_sha256$100000$"));
+    assert.ok(hash.startsWith(`pbkdf2_sha256$${PASSWORD_HASH_ITERATIONS}$`));
     assert.equal(await verifyPassword("MySecretPass123!", hash), true);
     assert.equal(await verifyPassword("WrongPassword123!", hash), false);
     assert.equal(await verifyPassword("anything", "malformed_hash"), false);
+    assert.equal(passwordHashNeedsRehash(hash), false);
+
+    const legacySalt = crypto.randomBytes(16).toString("hex");
+    const legacyDigest = crypto
+      .pbkdf2Sync("MySecretPass123!", legacySalt, 100_000, 64, "sha256")
+      .toString("hex");
+    const legacyHash = `pbkdf2_sha256$100000$${legacySalt}$${legacyDigest}`;
+    assert.equal(passwordHashNeedsRehash(legacyHash), true);
+    assert.equal(await verifyPassword("MySecretPass123!", legacyHash), true);
 
     const otpHash = hashResetCode("123456");
     assert.equal(verifyResetCodeHash("123456", otpHash), true);
     assert.equal(verifyResetCodeHash("654321", otpHash), false);
+  });
+
+  await runStep("New-password policy rejects short, common and trivial passwords", () => {
+    assert.equal(validateNewPassword("short")?.code, "PASSWORD_TOO_SHORT");
+    assert.equal(validateNewPassword("a".repeat(129))?.code, "PASSWORD_TOO_LONG");
+    for (const weak of [
+      "password123",
+      "Password123!",
+      "P@ssw0rd2026!",
+      "qwertyuiop",
+      "1234567890",
+      "aaaaaaaaaa",
+      "abc1234567",
+      "school2026",
+      "пароль123456",
+    ]) {
+      assert.equal(
+        validateNewPassword(weak)?.code,
+        "PASSWORD_TOO_WEAK",
+        `expected ${weak} to be rejected`
+      );
+    }
+    assert.equal(validateNewPassword("CorrectHorseBattery42!"), null);
+    assert.equal(
+      validateNewPassword("OwnerTeacher", { username: "ownerteacher" })?.code,
+      "PASSWORD_TOO_WEAK"
+    );
+    assert.equal(
+      validateNewPassword("OwnerTeacher42!", { username: "ownerteacher" })?.code,
+      "PASSWORD_TOO_WEAK"
+    );
+    assert.equal(
+      validateNewPassword("OwnerAccount", { email: "owneraccount@school.ru" })?.code,
+      "PASSWORD_TOO_WEAK"
+    );
   });
 
   await runStep("Multi-day event overlap, dynamic week hour expansion & conflict check", () => {
@@ -360,6 +411,14 @@ async function runAllTests() {
     const fullErr = new ApiError("Full", 403, "CLASSROOM_FULL", { max_members: 25 });
     assert.ok(getLocalizedApiError(fullErr, "ru", "fb").includes("25"));
     assert.ok(getLocalizedApiError(fullErr, "en", "fb").includes("25"));
+
+    const weakPassword = new ApiError("weak", 400, "PASSWORD_TOO_WEAK");
+    assert.ok(getLocalizedApiError(weakPassword, "ru", "fb").includes("простой"));
+    assert.ok(getLocalizedApiError(weakPassword, "en", "fb").includes("easy"));
+
+    const shortPassword = new ApiError("short", 400, "PASSWORD_TOO_SHORT");
+    assert.ok(getLocalizedApiError(shortPassword, "ru", "fb").includes("10"));
+    assert.ok(getLocalizedApiError(shortPassword, "en", "fb").includes("10"));
 
     const boardFull = new ApiError("Full", 400, "BOARD_FULL");
     assert.ok(getLocalizedApiError(boardFull, "ru", "fb").includes("200"));
@@ -943,7 +1002,7 @@ async function runAllTests() {
 
       const caseBypass = await apiRequest(srv.baseUrl, "POST", "/API/auth/login", {
         headers: { Origin: "https://evil-attacker.example" },
-        body: { username: "ownerteacher", password: "Password123!" },
+        body: { username: "ownerteacher", password: "CorrectHorseBattery42!" },
       });
       assert.equal(caseBypass.status, 403);
       assert.equal(caseBypass.data.code, "CORS_REJECTED");
@@ -1027,54 +1086,68 @@ async function runAllTests() {
     let ownerId = "";
     let memberUserId = "";
 
-    await runStep("Password length validation (6..128 chars)", async () => {
+    await runStep("New-password policy (10..128 chars, weak passwords rejected)", async () => {
       const shortRes = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         body: { username: "shortpwd", password: "123" },
       });
       assert.equal(shortRes.status, 400);
-      assert.equal(shortRes.data.code, "INVALID_PASSWORD");
+      assert.equal(shortRes.data.code, "PASSWORD_TOO_SHORT");
 
       const longRes = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         body: { username: "longpwd", password: "a".repeat(129) },
       });
       assert.equal(longRes.status, 400);
-      assert.equal(longRes.data.code, "INVALID_PASSWORD");
+      assert.equal(longRes.data.code, "PASSWORD_TOO_LONG");
+
+      for (const [username, password] of [
+        ["weak_common", "password123"],
+        ["weak_sequence", "qwertyuiop"],
+        ["weak_digits", "1234567890"],
+        ["weak_repeat", "aaaaaaaaaa"],
+      ]) {
+        const weakRes = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+          body: { username, password },
+        });
+        assert.equal(weakRes.status, 400, `${password} must be rejected`);
+        assert.equal(weakRes.data.code, "PASSWORD_TOO_WEAK");
+        assert.match(String(weakRes.data.detail || ""), /простой|просто/i);
+      }
     });
 
     await runStep("Registration & case-insensitive username/email uniqueness", async () => {
       const r1 = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        body: { username: "OwnerTeacher", password: "Password123!", email: "Owner@School.RU" },
+        body: { username: "OwnerTeacher", password: "CorrectHorseBattery42!", email: "Owner@School.RU" },
       });
       assert.equal(r1.status, 201);
       ownerId = r1.data.id;
 
       // Case-insensitive username duplicate
       const dupUser = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        body: { username: "ownerteacher", password: "Password123!" },
+        body: { username: "ownerteacher", password: "CorrectHorseBattery42!" },
       });
       assert.equal(dupUser.status, 400);
       assert.equal(dupUser.data.code, "USERNAME_TAKEN");
 
       // Case-insensitive email duplicate
       const dupEmail = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        body: { username: "different_user", password: "Password123!", email: "owner@school.ru" },
+        body: { username: "different_user", password: "CorrectHorseBattery42!", email: "owner@school.ru" },
       });
       assert.equal(dupEmail.status, 400);
       assert.equal(dupEmail.data.code, "EMAIL_TAKEN");
 
       const r2 = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        body: { username: "class_admin", password: "Password123!", email: "admin@school.ru" },
+        body: { username: "class_admin", password: "CorrectHorseBattery42!", email: "admin@school.ru" },
       });
       assert.equal(r2.status, 201);
 
       const r3 = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        body: { username: "student_one", password: "Password123!" },
+        body: { username: "student_one", password: "CorrectHorseBattery42!" },
       });
       assert.equal(r3.status, 201);
       memberUserId = r3.data.id;
 
       const r4 = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        body: { username: "outsider_student", password: "Password123!" },
+        body: { username: "outsider_student", password: "CorrectHorseBattery42!" },
       });
       assert.equal(r4.status, 201);
     });
@@ -1084,7 +1157,7 @@ async function runAllTests() {
       async () => {
         const loginHttp = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
           jar: ownerJar,
-          body: { username: "ownerteacher", password: "Password123!" }, // case-insensitive login
+          body: { username: "ownerteacher", password: "CorrectHorseBattery42!" }, // case-insensitive login
         });
         assert.equal(loginHttp.status, 200);
         assert.equal(loginHttp.data.id, ownerId);
@@ -1136,7 +1209,7 @@ async function runAllTests() {
         const loginHttps = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
           jar: httpsJar,
           headers: { "X-Forwarded-Proto": "https" },
-          body: { username: "class_admin", password: "Password123!" },
+          body: { username: "class_admin", password: "CorrectHorseBattery42!" },
         });
         assert.equal(loginHttps.status, 200);
         const httpsCookie = httpsJar.lastSetCookieHeaders.join("; ");
@@ -1149,7 +1222,7 @@ async function runAllTests() {
           (
             await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
               jar: adminJar,
-              body: { username: "class_admin", password: "Password123!" },
+              body: { username: "class_admin", password: "CorrectHorseBattery42!" },
             })
           ).status,
           200
@@ -1158,7 +1231,7 @@ async function runAllTests() {
           (
             await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
               jar: memberJar,
-              body: { username: "student_one", password: "Password123!" },
+              body: { username: "student_one", password: "CorrectHorseBattery42!" },
             })
           ).status,
           200
@@ -1167,13 +1240,55 @@ async function runAllTests() {
           (
             await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
               jar: outsiderJar,
-              body: { username: "outsider_student", password: "Password123!" },
+              body: { username: "outsider_student", password: "CorrectHorseBattery42!" },
             })
           ).status,
           200
         );
       }
     );
+
+    await runStep("Successful login upgrades an old 100k hash without changing the password", async () => {
+      const legacyPassword = "123456";
+      const salt = crypto.randomBytes(16).toString("hex");
+      const digest = crypto
+        .pbkdf2Sync(legacyPassword, salt, 100_000, 64, "sha256")
+        .toString("hex");
+      const legacyHash = `pbkdf2_sha256$100000$${salt}$${digest}`;
+      srv.db
+        .prepare(
+          "INSERT INTO users (id, username, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)"
+        )
+        .run(
+          "usr_legacy_password",
+          "legacy_password_user",
+          null,
+          legacyHash,
+          new Date().toISOString()
+        );
+
+      const login = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+        body: { username: "legacy_password_user", password: legacyPassword },
+      });
+      assert.equal(login.status, 200, "old short password must still be accepted");
+
+      const stored = srv.db
+        .prepare("SELECT password_hash FROM users WHERE id = ?")
+        .get("usr_legacy_password") as { password_hash: string };
+      assert.ok(
+        stored.password_hash.startsWith(
+          `pbkdf2_sha256$${PASSWORD_HASH_ITERATIONS}$`
+        ),
+        "the old hash is replaced with current work-factor parameters"
+      );
+      assert.equal(passwordHashNeedsRehash(stored.password_hash), false);
+      assert.equal(await verifyPassword(legacyPassword, stored.password_hash), true);
+
+      const secondLogin = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
+        body: { username: "legacy_password_user", password: legacyPassword },
+      });
+      assert.equal(secondLogin.status, 200, "the same password keeps working after rehash");
+    });
 
     await runStep("Same-origin policy blocks cross-origin reads, preflights and mutations", async () => {
       const evilRes = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
@@ -1197,7 +1312,7 @@ async function runAllTests() {
       const tempJar = new CookieJar();
       await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
         jar: tempJar,
-        body: { username: "student_one", password: "Password123!" },
+        body: { username: "student_one", password: "CorrectHorseBattery42!" },
       });
       const stolenCookie = tempJar.header();
       assert.equal(
@@ -2336,7 +2451,7 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-            body: { username: lonelyName, password: "Password123!" },
+            body: { username: lonelyName, password: "CorrectHorseBattery42!" },
           })
         ).status,
         201
@@ -2345,7 +2460,7 @@ async function runAllTests() {
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
             jar: lonelyJar,
-            body: { username: lonelyName, password: "Password123!" },
+            body: { username: lonelyName, password: "CorrectHorseBattery42!" },
           })
         ).status,
         200
@@ -2384,7 +2499,7 @@ async function runAllTests() {
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
             jar: strangerJar,
-            body: { username: "board_stranger", password: "Password123!" },
+            body: { username: "board_stranger", password: "CorrectHorseBattery42!" },
           })
         ).status,
         201
@@ -2393,7 +2508,7 @@ async function runAllTests() {
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
             jar: strangerJar,
-            body: { username: "board_stranger", password: "Password123!" },
+            body: { username: "board_stranger", password: "CorrectHorseBattery42!" },
           })
         ).status,
         200
@@ -2798,7 +2913,7 @@ async function runAllTests() {
 
       for (let attempt = 1; attempt <= 4; attempt++) {
         const wrongRes = await apiRequest(srv.baseUrl, "POST", "/api/auth/password-reset/confirm", {
-          body: { email: "admin@school.ru", code: wrongCode, new_password: "NewPassword999!" },
+          body: { email: "admin@school.ru", code: wrongCode, new_password: "NewCorrectHorse999!" },
         });
         assert.equal(wrongRes.status, 400);
         assert.equal(wrongRes.data.code, "INVALID_RESET_CODE");
@@ -2806,7 +2921,7 @@ async function runAllTests() {
 
       // 5th wrong attempt triggers lockout (429 RESET_CODE_LOCKED)
       const fifthRes = await apiRequest(srv.baseUrl, "POST", "/api/auth/password-reset/confirm", {
-        body: { email: "admin@school.ru", code: wrongCode, new_password: "NewPassword999!" },
+        body: { email: "admin@school.ru", code: wrongCode, new_password: "NewCorrectHorse999!" },
       });
       assert.equal(fifthRes.status, 429);
       assert.equal(fifthRes.data.code, "RESET_CODE_LOCKED");
@@ -2817,7 +2932,7 @@ async function runAllTests() {
         "POST",
         "/api/auth/password-reset/confirm",
         {
-          body: { email: "admin@school.ru", code: realCode, new_password: "NewPassword999!" },
+          body: { email: "admin@school.ru", code: realCode, new_password: "NewCorrectHorse999!" },
         }
       );
       assert.equal(realAfterLock.status, 400);
@@ -2839,8 +2954,19 @@ async function runAllTests() {
       assert.equal(capturedOtps.length, 1);
       const validCode = capturedOtps[0].code;
 
+      const weakConfirm = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        "/api/auth/password-reset/confirm",
+        {
+          body: { email: "admin@school.ru", code: validCode, new_password: "password123" },
+        }
+      );
+      assert.equal(weakConfirm.status, 400);
+      assert.equal(weakConfirm.data.code, "PASSWORD_TOO_WEAK");
+
       const confirmRes = await apiRequest(srv.baseUrl, "POST", "/api/auth/password-reset/confirm", {
-        body: { email: "admin@school.ru", code: validCode, new_password: "BrandNewPassword2026!" },
+        body: { email: "admin@school.ru", code: validCode, new_password: "BrandNewCorrectHorse2026!" },
       });
       assert.equal(confirmRes.status, 200);
 
@@ -2852,7 +2978,7 @@ async function runAllTests() {
 
       // Reusing same code fails
       const reuse = await apiRequest(srv.baseUrl, "POST", "/api/auth/password-reset/confirm", {
-        body: { email: "admin@school.ru", code: validCode, new_password: "AnotherPassword123!" },
+        body: { email: "admin@school.ru", code: validCode, new_password: "AnotherCorrectHorse42!" },
       });
       assert.equal(reuse.status, 400);
 
@@ -2860,7 +2986,7 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
-            body: { username: "class_admin", password: "Password123!" },
+            body: { username: "class_admin", password: "CorrectHorseBattery42!" },
           })
         ).status,
         401
@@ -2869,7 +2995,7 @@ async function runAllTests() {
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
             jar: adminJar,
-            body: { username: "class_admin", password: "BrandNewPassword2026!" },
+            body: { username: "class_admin", password: "BrandNewCorrectHorse2026!" },
           })
         ).status,
         200
@@ -3099,7 +3225,7 @@ async function runAllTests() {
       });
       try {
         await apiRequest(failSrv.baseUrl, "POST", "/api/auth/register", {
-          body: { username: "rate_victim", password: "CorrectPassword123!" },
+          body: { username: "rate_victim", password: "CorrectHorseBattery42!" },
         });
 
         let failure429 = false;
@@ -3130,7 +3256,7 @@ async function runAllTests() {
         // password from a shared school IP must still sign in even when other
         // people on that IP have been guessing.
         const correctWhileLocked = await apiRequest(failSrv.baseUrl, "POST", "/api/auth/login", {
-          body: { username: "rate_victim", password: "CorrectPassword123!" },
+          body: { username: "rate_victim", password: "CorrectHorseBattery42!" },
         });
         assert.equal(correctWhileLocked.status, 200);
       } finally {
@@ -3149,10 +3275,10 @@ async function runAllTests() {
       try {
         // Registrations do not need cookies, but login exposes cookie flags.
         await apiRequest(proxySrv.baseUrl, "POST", "/api/auth/register", {
-          body: { username: "proxy_user", password: "password123" },
+          body: { username: "proxy_user", password: "CorrectHorseBattery42!" },
         });
         const login = await apiRequest(proxySrv.baseUrl, "POST", "/api/auth/login", {
-          body: { username: "proxy_user", password: "password123" },
+          body: { username: "proxy_user", password: "CorrectHorseBattery42!" },
           headers: { "X-Forwarded-Proto": "https" },
         });
         assert.equal(login.status, 200);
@@ -3193,10 +3319,10 @@ async function runAllTests() {
       });
       try {
         await apiRequest(directSrv.baseUrl, "POST", "/api/auth/register", {
-          body: { username: "direct_user", password: "password123" },
+          body: { username: "direct_user", password: "CorrectHorseBattery42!" },
         });
         const spoofed = await apiRequest(directSrv.baseUrl, "POST", "/api/auth/login", {
-          body: { username: "direct_user", password: "password123" },
+          body: { username: "direct_user", password: "CorrectHorseBattery42!" },
           headers: { "X-Forwarded-Proto": "https" },
         });
         assert.equal(spoofed.status, 200);
@@ -3226,7 +3352,7 @@ async function runAllTests() {
         // bombs must not turn into CPU amplification before rate limiting.
         const compressed = await apiRequest(bigSrv.baseUrl, "POST", "/api/auth/login", {
           headers: { "Content-Encoding": "gzip" },
-          body: { username: "compressed_user", password: "password123" },
+          body: { username: "compressed_user", password: "CorrectHorseBattery42!" },
         });
         assert.equal(compressed.status, 415);
         assert.equal(compressed.data.code, "UNSUPPORTED_ENCODING");
@@ -3448,7 +3574,7 @@ async function runAllTests() {
         const registered = await apiRequest(accountSrv.baseUrl, "POST", "/api/auth/register", {
           jar,
           headers: { "X-Forwarded-For": "198.51.100.10" },
-          body: { username: "account_budget_user", password: "Password123!" },
+          body: { username: "account_budget_user", password: "CorrectHorseBattery42!" },
         });
         assert.equal(registered.status, 201);
 
@@ -3487,7 +3613,7 @@ async function runAllTests() {
       const attempt = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         body: {
           username: "role_attempt",
-          password: "Password123!",
+          password: "CorrectHorseBattery42!",
           email: "role_attempt@example.com",
           role: "admin",
           is_admin: true,
@@ -3511,11 +3637,11 @@ async function runAllTests() {
       // The same protection applies to member management and chat writes.
       const memberJarLocal = new CookieJar();
       await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        body: { username: "field_guard_user", password: "Password123!" },
+        body: { username: "field_guard_user", password: "CorrectHorseBattery42!" },
       });
       await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
         jar: memberJarLocal,
-        body: { username: "field_guard_user", password: "Password123!" },
+        body: { username: "field_guard_user", password: "CorrectHorseBattery42!" },
       });
       const classCreate = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
         jar: memberJarLocal,
@@ -3540,7 +3666,7 @@ async function runAllTests() {
         process.env.REGISTRATION_MODE = "closed";
         delete process.env.REGISTRATION_INVITE_CODE;
         const closed = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-          body: { username: "mode_closed_user", password: "Password123!" },
+          body: { username: "mode_closed_user", password: "CorrectHorseBattery42!" },
         });
         assert.equal(closed.status, 403);
         assert.equal(closed.data.code, "REGISTRATION_CLOSED");
@@ -3548,7 +3674,7 @@ async function runAllTests() {
         process.env.REGISTRATION_MODE = "invite";
         process.env.REGISTRATION_INVITE_CODE = "school-invite-2026";
         const missing = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-          body: { username: "mode_invite_user", password: "Password123!" },
+          body: { username: "mode_invite_user", password: "CorrectHorseBattery42!" },
         });
         assert.equal(missing.status, 400);
         assert.equal(missing.data.code, "INVALID_INVITE_CODE");
@@ -3556,7 +3682,7 @@ async function runAllTests() {
         const wrong = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
           body: {
             username: "mode_invite_user",
-            password: "Password123!",
+            password: "CorrectHorseBattery42!",
             invite_code: "wrong-code",
           },
         });
@@ -3566,7 +3692,7 @@ async function runAllTests() {
         const accepted = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
           body: {
             username: "mode_invite_user",
-            password: "Password123!",
+            password: "CorrectHorseBattery42!",
             invite_code: "school-invite-2026",
           },
         });
@@ -3592,7 +3718,7 @@ async function runAllTests() {
         "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR42u3OIQEAAAgDsKd5/0B0gRiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABD4OceasImh4AAAAASUVORK5CYII=";
 
       const reg = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        body: { username: "profile_user", password: "OldPassword123!" },
+        body: { username: "profile_user", password: "OldCorrectHorseBattery42!" },
       });
       assert.equal(reg.status, 201);
       assert.equal(reg.data.avatar_url, null);
@@ -3600,11 +3726,11 @@ async function runAllTests() {
 
       await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
         jar: profileJar,
-        body: { username: "profile_user", password: "OldPassword123!" },
+        body: { username: "profile_user", password: "OldCorrectHorseBattery42!" },
       });
       await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
         jar: secondJar,
-        body: { username: "profile_user", password: "OldPassword123!" },
+        body: { username: "profile_user", password: "OldCorrectHorseBattery42!" },
       });
 
       const invalidAvatar = await apiRequest(srv.baseUrl, "POST", "/api/auth/me/avatar", {
@@ -3667,7 +3793,7 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-            body: { username: "profile_other", password: "OldPassword123!" },
+            body: { username: "profile_other", password: "OldCorrectHorseBattery42!" },
           })
         ).status,
         201
@@ -3676,7 +3802,7 @@ async function runAllTests() {
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
             jar: otherProfileJar,
-            body: { username: "profile_other", password: "OldPassword123!" },
+            body: { username: "profile_other", password: "OldCorrectHorseBattery42!" },
           })
         ).status,
         200
@@ -3698,7 +3824,7 @@ async function runAllTests() {
 
       const rename = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
         jar: profileJar,
-        body: { username: "profile_renamed", current_password: "OldPassword123!" },
+        body: { username: "profile_renamed", current_password: "OldCorrectHorseBattery42!" },
       });
       assert.equal(rename.status, 200);
       assert.equal(rename.data.username, "profile_renamed");
@@ -3762,17 +3888,29 @@ async function runAllTests() {
       assert.equal(displayMessage.data.sender_display_name, "Profile Person");
 
       const oldLogin = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
-        body: { username: "profile_user", password: "OldPassword123!" },
+        body: { username: "profile_user", password: "OldCorrectHorseBattery42!" },
       });
       assert.equal(oldLogin.status, 401);
       const newLogin = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
-        body: { username: "profile_renamed", password: "OldPassword123!" },
+        body: { username: "profile_renamed", password: "OldCorrectHorseBattery42!" },
       });
       assert.equal(newLogin.status, 200);
 
+      const weakChange = await apiRequest(srv.baseUrl, "POST", "/api/auth/change-password", {
+        jar: profileJar,
+        body: { current_password: "OldCorrectHorseBattery42!", new_password: "password123" },
+      });
+      assert.equal(weakChange.status, 400);
+      assert.equal(weakChange.data.code, "PASSWORD_TOO_WEAK");
+      // A rejected new password must not revoke sessions or change the login.
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar: profileJar })).status,
+        200
+      );
+
       const change = await apiRequest(srv.baseUrl, "POST", "/api/auth/change-password", {
         jar: profileJar,
-        body: { current_password: "OldPassword123!", new_password: "NewPassword123!" },
+        body: { current_password: "OldCorrectHorseBattery42!", new_password: "NewCorrectHorse42!" },
       });
       assert.equal(change.status, 200);
 
@@ -3789,7 +3927,7 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
-            body: { username: "profile_renamed", password: "OldPassword123!" },
+            body: { username: "profile_renamed", password: "OldCorrectHorseBattery42!" },
           })
         ).status,
         401
@@ -3797,7 +3935,7 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
-            body: { username: "profile_renamed", password: "NewPassword123!" },
+            body: { username: "profile_renamed", password: "NewCorrectHorse42!" },
           })
         ).status,
         200
@@ -3853,7 +3991,7 @@ async function runAllTests() {
 
       const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         jar: deleteJar,
-        body: { username: "delete_me_user", password: "DeleteMe123!" },
+        body: { username: "delete_me_user", password: "DeleteMeCorrectHorse42!" },
       });
       assert.equal(registered.status, 201);
       const deletedUserId = registered.data.id as string;
@@ -3861,7 +3999,7 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-            body: { username: "delete_survivor", password: "Password123!" },
+            body: { username: "delete_survivor", password: "CorrectHorseBattery42!" },
           })
         ).status,
         201
@@ -3870,7 +4008,7 @@ async function runAllTests() {
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
             jar: memberJar,
-            body: { username: "delete_survivor", password: "Password123!" },
+            body: { username: "delete_survivor", password: "CorrectHorseBattery42!" },
           })
         ).status,
         200
@@ -3936,7 +4074,7 @@ async function runAllTests() {
 
       const unknownField = await apiRequest(srv.baseUrl, "DELETE", "/api/auth/me", {
         jar: deleteJar,
-        body: { password: "DeleteMe123!", force: true },
+        body: { password: "DeleteMeCorrectHorse42!", force: true },
       });
       assert.equal(unknownField.status, 400);
       assert.equal(
@@ -3946,7 +4084,7 @@ async function runAllTests() {
 
       const deleted = await apiRequest(srv.baseUrl, "DELETE", "/api/auth/me", {
         jar: deleteJar,
-        body: { password: "DeleteMe123!" },
+        body: { password: "DeleteMeCorrectHorse42!" },
       });
       assert.equal(deleted.status, 200);
       assert.equal(deleted.data.success, true);
@@ -3959,7 +4097,7 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
-            body: { username: "delete_me_user", password: "DeleteMe123!" },
+            body: { username: "delete_me_user", password: "DeleteMeCorrectHorse42!" },
           })
         ).status,
         401,
@@ -3990,7 +4128,7 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
-            body: { username: "delete_survivor", password: "Password123!" },
+            body: { username: "delete_survivor", password: "CorrectHorseBattery42!" },
           })
         ).status,
         200,
@@ -4004,7 +4142,7 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-            body: { username: "ban_owner", password: "Password123!" },
+            body: { username: "ban_owner", password: "CorrectHorseBattery42!" },
           })
         ).status,
         201
@@ -4012,18 +4150,18 @@ async function runAllTests() {
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-            body: { username: "ban_target", password: "Password123!" },
+            body: { username: "ban_target", password: "CorrectHorseBattery42!" },
           })
         ).status,
         201
       );
       await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
         jar: banOwnerJar,
-        body: { username: "ban_owner", password: "Password123!" },
+        body: { username: "ban_owner", password: "CorrectHorseBattery42!" },
       });
       await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
         jar: banTargetJar,
-        body: { username: "ban_target", password: "Password123!" },
+        body: { username: "ban_target", password: "CorrectHorseBattery42!" },
       });
 
       const group = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
@@ -4146,11 +4284,11 @@ async function runAllTests() {
         ["chat_outsider", chatOutsiderJar],
       ] as Array<[string, CookieJar]>) {
         await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-          body: { username: name, password: "Password123!" },
+          body: { username: name, password: "CorrectHorseBattery42!" },
         });
         await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
           jar,
-          body: { username: name, password: "Password123!" },
+          body: { username: name, password: "CorrectHorseBattery42!" },
         });
       }
 
@@ -4324,7 +4462,7 @@ async function runAllTests() {
         jar,
         body: {
           username: "onboarding_user",
-          password: "Password123!",
+          password: "CorrectHorseBattery42!",
           telegram_username: "@onboarding_tg",
         },
       });
@@ -4440,7 +4578,7 @@ async function runAllTests() {
       const viewerJar = new CookieJar();
       await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         jar: viewerJar,
-        body: { username: "profile_viewer", password: "Password123!" },
+        body: { username: "profile_viewer", password: "CorrectHorseBattery42!" },
       });
       const joined = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
         jar: viewerJar,
@@ -4534,12 +4672,12 @@ async function runAllTests() {
       const peerJar = new CookieJar();
       const birthdayUser = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         jar: birthdayJar,
-        body: { username: "birthday_owner", password: "Password123!" },
+        body: { username: "birthday_owner", password: "CorrectHorseBattery42!" },
       });
       assert.equal(birthdayUser.status, 201);
       await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         jar: peerJar,
-        body: { username: "birthday_peer", password: "Password123!" },
+        body: { username: "birthday_peer", password: "CorrectHorseBattery42!" },
       });
 
       const now = new Date();
@@ -4648,7 +4786,7 @@ async function runAllTests() {
       ] as Array<[string, CookieJar]>) {
         const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
           jar,
-          body: { username: name, password: "Password123!" },
+          body: { username: name, password: "CorrectHorseBattery42!" },
         });
         assert.equal(registered.status, 201);
       }
@@ -4795,12 +4933,12 @@ async function runAllTests() {
         ["dm_carol", carolJar],
       ] as Array<[string, CookieJar]>) {
         const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-          body: { username: name, password: "Password123!" },
+          body: { username: name, password: "CorrectHorseBattery42!" },
         });
         assert.equal(registered.status, 201);
         const loggedIn = await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
           jar,
-          body: { username: name, password: "Password123!" },
+          body: { username: name, password: "CorrectHorseBattery42!" },
         });
         assert.equal(loggedIn.status, 200);
       }
@@ -5056,7 +5194,7 @@ async function runAllTests() {
         assert.equal(
           (
             await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-              body: { username: name, password: "Password123!" },
+              body: { username: name, password: "CorrectHorseBattery42!" },
             })
           ).status,
           201
@@ -5065,7 +5203,7 @@ async function runAllTests() {
           (
             await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
               jar,
-              body: { username: name, password: "Password123!" },
+              body: { username: name, password: "CorrectHorseBattery42!" },
             })
           ).status,
           200
@@ -5362,7 +5500,7 @@ async function runAllTests() {
           assert.equal(
             (
               await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-                body: { username: name, password: "Password123!" },
+                body: { username: name, password: "CorrectHorseBattery42!" },
               })
             ).status,
             201
@@ -5371,7 +5509,7 @@ async function runAllTests() {
             (
               await apiRequest(srv.baseUrl, "POST", "/api/auth/login", {
                 jar,
-                body: { username: name, password: "Password123!" },
+                body: { username: name, password: "CorrectHorseBattery42!" },
               })
             ).status,
             200
@@ -6025,12 +6163,12 @@ async function runAllTests() {
       const bobJar = new CookieJar();
       const alice = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         jar: aliceJar,
-        body: { username: `cal_alice_${stamp}`, password: "Password123!" },
+        body: { username: `cal_alice_${stamp}`, password: "CorrectHorseBattery42!" },
       });
       assert.equal(alice.status, 201);
       const bob = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         jar: bobJar,
-        body: { username: `cal_bob_${stamp}`, password: "Password123!" },
+        body: { username: `cal_bob_${stamp}`, password: "CorrectHorseBattery42!" },
       });
       assert.equal(bob.status, 201);
       const bobId = (
@@ -6390,7 +6528,7 @@ async function runAllTests() {
       const jar = new CookieJar();
       const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         jar,
-        body: { username: `cal_src_${stamp}`, password: "Password123!" },
+        body: { username: `cal_src_${stamp}`, password: "CorrectHorseBattery42!" },
       });
       assert.equal(registered.status, 201);
       const userId = registered.data.id as string;
@@ -6561,7 +6699,7 @@ async function runAllTests() {
       const jar = new CookieJar();
       const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         jar,
-        body: { username: `cal_rem_${stamp}`, password: "Password123!" },
+        body: { username: `cal_rem_${stamp}`, password: "CorrectHorseBattery42!" },
       });
       assert.equal(registered.status, 201);
 
@@ -6776,7 +6914,7 @@ async function runAllTests() {
         const jar = new CookieJar();
         const registration = await apiRequest(tgSrv.baseUrl, "POST", "/api/auth/register", {
           jar,
-          body: { username: "tg_owner", password: "Password123!" },
+          body: { username: "tg_owner", password: "CorrectHorseBattery42!" },
         });
         assert.equal(registration.status, 201);
 
@@ -6845,7 +6983,7 @@ async function runAllTests() {
         }
         const digest = calls[calls.length - 1].body.text;
         assert.match(digest, /Завтрашняя контрольная/);
-        assert.doesNotMatch(digest, /Password123!/, "the digest carries no credentials");
+        assert.doesNotMatch(digest, /CorrectHorseBattery42!/, "the digest carries no credentials");
 
         const firstPass = await runDueTelegramDigests(tgSrv.db, {
           token: "123:test",
@@ -6891,7 +7029,14 @@ async function runAllTests() {
   }
 }
 
-runAllTests().catch((err) => {
-  console.error("\nVERIFICATION SUITE FAILED:", err);
-  process.exit(1);
-});
+runAllTests()
+  .then(() => {
+    // The schedulers and HTTP keep-alive agents can leave handles open even
+    // after every server has been closed. Exit explicitly so CI reports the
+    // result instead of waiting for the test runner's idle timeout.
+    process.exit(0);
+  })
+  .catch((err) => {
+    console.error("\nVERIFICATION SUITE FAILED:", err);
+    process.exit(1);
+  });
