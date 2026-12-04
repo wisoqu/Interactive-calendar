@@ -110,7 +110,7 @@ export async function sendResetEmail(
       text,
       html,
     });
-    console.log(`[SMTP] Код восстановления отправлен на адрес ${toEmail}`);
+    console.log("[SMTP] Код восстановления отправлен.");
     return true;
   } catch (err) {
     console.error("[SMTP ERROR] Не удалось отправить письмо через SMTP:", err);

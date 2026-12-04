@@ -82,7 +82,7 @@ SMTP_SECURE=false
 * **Non-root execution (`docker-entrypoint.sh`)**: ensures `/app/data` is owned by `node:node` on container boot and drops privileges via `su-exec node` so the Node.js application never runs as `root`.
 * **WAL-safe directory mount (`docker-compose.yml`)**: SQLite in `WAL` mode creates companion `-wal` and `-shm` files alongside `calendar_db.sqlite`, so `./data` is mounted as a directory to `/app/data`. The image's `healthcheck` monitors `/api/health`.
 * **Notifications**: Web Push requires HTTPS (or `localhost`). Nginx must not strip `Authorization`/`TTL`/`Content-Encoding` on same-origin API requests; no special location block is needed because the browser talks directly to the push service and the server only makes an outbound HTTPS request. iOS delivers push only to a Home Screen web app on 16.4+; Android/desktop work in a normal tab after the user enables notifications in Account settings.
-* **Operational defaults**: `init: true` (tini forwards signals), `stop_grace_period: 15s`, and JSON log rotation (`10 MB × 3`) so a small VPS disk cannot fill up with logs.
+* **Operational defaults**: `init: true` (tini forwards signals), `stop_grace_period: 15s`, `security_opt: no-new-privileges:true`, and JSON log rotation (`10 MB × 3`) so a small VPS disk cannot fill up with logs.
 
 ```yaml
 services:
@@ -94,6 +94,8 @@ services:
     restart: unless-stopped
     init: true
     stop_grace_period: 15s
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${BIND_HOST:-0.0.0.0}:${PORT:-3000}:${PORT:-3000}"
     env_file:
@@ -219,7 +221,7 @@ Local checks (no server required):
 npm ci
 npm run lint          # strict TypeScript
 npm test              # 67 integration/unit checks + 22 DOM checks, включая CORS/same-origin и brute-force бюджеты
-npm run test:install  # 89 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
+npm run test:install  # 94 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```
 

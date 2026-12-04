@@ -8,6 +8,10 @@ services:
     # Use tini as PID 1 so SIGTERM is forwarded to Node for a clean shutdown
     init: true
     stop_grace_period: 15s
+    # A compromised Node process must not be able to gain extra privileges
+    # (setuid binaries are not needed by the app).
+    security_opt:
+      - no-new-privileges:true
     ports:
       # BIND_HOST=127.0.0.1 when the app is published through Nginx/HTTPS
       # so port 3000 cannot be reached directly from the internet.

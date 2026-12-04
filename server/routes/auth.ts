@@ -1333,11 +1333,11 @@ export function createAuthRouter({
 
         sendResetEmail(cleanEmail, user.display_name || user.username, code, emailLang)
           .then((sent) => {
-            if (!sent && process.env.NODE_ENV !== "production") {
-              console.log(`[DEV OTP] Пользователь: ${user.username} (${cleanEmail}) | Код: ${code}`);
+            if (!sent && process.env.NODE_ENV === "development") {
+              console.log(`[DEV OTP] Пользователь: ${user.username} | Код: ${code}`);
             } else if (!sent) {
               console.warn(
-                `[SMTP NOT CONFIGURED] Запрошен сброс пароля для ${cleanEmail}, но отправка не удалась.`
+                "[SMTP NOT CONFIGURED] Запрошен сброс пароля, но отправка письма не удалась."
               );
             }
           })

@@ -15,6 +15,10 @@ set -Eeuo pipefail
 PROJECT_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 BACKUP_FILE="${BACKUP_FILE:-$HOME/calendar-backup-update-$(date +%Y-%m-%d_%H%M%S).tgz}"
 
+HEALTH_TMP=""
+cleanup() { [ -z "$HEALTH_TMP" ] || rm -f "$HEALTH_TMP"; }
+trap cleanup EXIT
+
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok() { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m  !\033[0m %s\n' "$*"; }
@@ -85,9 +89,12 @@ if ! "${COMPOSE[@]}" up -d --build; then
 fi
 
 log "Ожидаю готовность базы данных..."
+# mktemp creates a private 0600 file and avoids a predictable /tmp path that a
+# local user could pre-create as a symlink when update.sh runs through sudo.
+HEALTH_TMP="$(mktemp "${TMPDIR:-/tmp}/ic-update-health.XXXXXX")"
 READY=0
 for _ in $(seq 1 120); do
-  if curl -fsS --max-time 3 "http://127.0.0.1:${APP_PORT}/api/health/db" >/tmp/ic-update-health.json 2>/dev/null; then
+  if curl -fsS --max-time 3 "http://127.0.0.1:${APP_PORT}/api/health/db" >"$HEALTH_TMP" 2>/dev/null; then
     READY=1
     break
   fi
@@ -100,8 +107,9 @@ if [ "$READY" != "1" ]; then
   fail "Приложение не поднялось за 120 секунд. Данные не удалены. Последний бэкап: $BACKUP_FILE"
 fi
 
-SCHEMA_VERSION="$(sed -n 's/.*"schema_version":[[:space:]]*\([0-9][0-9]*\).*/\1/p' /tmp/ic-update-health.json | head -n 1)"
-rm -f /tmp/ic-update-health.json
+SCHEMA_VERSION="$(sed -n 's/.*"schema_version":[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$HEALTH_TMP" | head -n 1)"
+rm -f "$HEALTH_TMP"
+HEALTH_TMP=""
 
 ok "Приложение здорово. Версия схемы БД: ${SCHEMA_VERSION:-неизвестна}"
 

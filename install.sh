@@ -62,6 +62,7 @@ SMTP_FROM_IN="${SMTP_FROM:-}"
 # Каталоги Nginx можно переопределить (используется тестовым стендом).
 NGINX_SITES_AVAILABLE_DIR="${NGINX_SITES_AVAILABLE_DIR:-/etc/nginx/sites-available}"
 NGINX_SITES_ENABLED_DIR="${NGINX_SITES_ENABLED_DIR:-/etc/nginx/sites-enabled}"
+NGINX_CONF_D_DIR="${NGINX_CONF_D_DIR:-/etc/nginx/conf.d}"
 LETSENCRYPT_LIVE_DIR="${LETSENCRYPT_LIVE_DIR:-/etc/letsencrypt/live}"
 
 SUDO=()
@@ -397,6 +398,22 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
   fi
 fi
+
+# Certbot creates the 443 server block separately from the HTTP vhost written
+# below, so `server_tokens off;` inside one server block would not hide the
+# version on the HTTPS side. This drop-in lives in the http context and is
+# inherited by every server block, including the one Certbot adds later.
+write_nginx_security_conf() {
+  local security_conf="${NGINX_CONF_D_DIR}/interactive-calendar-security.conf"
+  "${SUDO[@]}" mkdir -p "$NGINX_CONF_D_DIR"
+  "${SUDO[@]}" tee "$security_conf" >/dev/null <<'EOF'
+# Managed by Interactive Calendar install.sh. Do not edit by hand.
+# Hide the Nginx version on HTTP *and* HTTPS error pages. Certbot creates the
+# TLS server block after this file, so keeping the directive at http scope is
+# what makes it apply to both.
+server_tokens off;
+EOF
+}
 
 if ! [[ "$APP_PORT" =~ ^[0-9]+$ ]] || [ "$APP_PORT" -lt 1 ] || [ "$APP_PORT" -gt 65535 ]; then
   log_err "Ошибка: некорректный порт приложения «${APP_PORT}» (ожидается 1–65535)."
@@ -898,6 +915,7 @@ if [ -n "$DOMAIN_NAME" ] && [ "$SKIP_SSL" != "1" ] && [ "$HTTPS_ALREADY" != "1" 
     NGINX_IPV6_LISTEN="    listen [::]:80;"
   fi
   "${SUDO[@]}" mkdir -p "$NGINX_SITES_AVAILABLE_DIR" "$NGINX_SITES_ENABLED_DIR"
+  write_nginx_security_conf
   "${SUDO[@]}" tee "$NGINX_CONF" >/dev/null <<EOF
 server {
     listen 80;
@@ -1002,6 +1020,18 @@ fi
 
 if [ "$HTTPS_ALREADY" = "1" ]; then
   FINAL_URL="https://${DOMAIN_NAME}"
+  # An existing installation keeps its vhost, but the http-scope security
+  # snippet still needs to be added (older releases did not create it).
+  write_nginx_security_conf
+  if "${SUDO[@]}" nginx -t >/dev/null 2>&1; then
+    if command -v systemctl >/dev/null 2>&1; then
+      "${SUDO[@]}" systemctl reload nginx >/dev/null 2>&1 || true
+    else
+      "${SUDO[@]}" nginx -s reload >/dev/null 2>&1 || true
+    fi
+  else
+    log_warn "Nginx не принял новый security-конфиг; проверьте ${NGINX_CONF_D_DIR}."
+  fi
   # На всякий случай сохраняем приватную публикацию порта и доверие к Nginx.
   if [ "$(read_env_value "$ENV_FILE" BIND_HOST)" != "127.0.0.1" ] || [ "$(read_env_value "$ENV_FILE" TRUST_PROXY)" != "1" ]; then
     set_env_key "$ENV_FILE" "BIND_HOST" "127.0.0.1"
