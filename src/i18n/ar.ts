@@ -553,6 +553,8 @@ export const ar: Translations = {
   schedule_label: "جدول اليوم",
   calendar_google_add: "إضافة إلى تقويم Google",
   calendar_google_hint: "سيطلب تقويم Google تأكيد الاشتراك. تظهر الأحداث الجديدة خلال يوم.",
+  calendar_download: "تنزيل ملف .ics",
+  calendar_download_hint: "يفتح الملف في تقويم الهاتف أو يُنزَّل. الرابط أدناه للاشتراك الحي.",
 
   duration_h: "{h} س",
   duration_m: "{m} د",
@@ -560,6 +562,7 @@ export const ar: Translations = {
 
   // Personal calendar
   my_calendar: "تقويمي",
+  main_navigation: "التنقل الرئيسي",
   groups: "المجموعات",
   day: "يوم",
   my_calendar_subtitle: "كل مجموعاتك وخططك الشخصية والتقويمات المستوردة في مكان واحد",

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { CalendarPlus, Check, Copy, ExternalLink, Link2, RefreshCw, Trash2 } from "lucide-react";
+import { CalendarPlus, Check, Copy, Download, ExternalLink, Link2, RefreshCw, Trash2 } from "lucide-react";
 import { apiClient, type CalendarFeedInfo } from "../../api/client.ts";
 import { useThemeLanguage } from "../../store/ThemeLanguageContext.tsx";
 import { getLocalizedApiError } from "../../utils/errorMessages.ts";
@@ -54,6 +54,9 @@ export const CalendarFeedCard: React.FC<CalendarFeedCardProps> = ({ collapsible 
   })();
 
   const googleCalendarUrl = googleCalendarUrlFor(feedUrl);
+  const downloadUrl = feedUrl
+    ? `${feedUrl}${feedUrl.includes("?") ? "&" : "?"}download=1`
+    : "";
 
   const createFeed = async (rotate: boolean) => {
     setLoading(true);
@@ -108,6 +111,18 @@ export const CalendarFeedCard: React.FC<CalendarFeedCardProps> = ({ collapsible 
           </a>
           <p className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
             {t.calendar_google_hint}
+          </p>
+          <a
+            id="calendar-download-link"
+            href={downloadUrl}
+            download="interactive-calendar.ics"
+            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-zinc-300 bg-white px-3 py-2 text-[11px] font-bold text-zinc-800 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {t.calendar_download}
+          </a>
+          <p className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+            {t.calendar_download_hint}
           </p>
           <details className="rounded-xl border border-zinc-200 dark:border-zinc-700">
             <summary className="cursor-pointer px-2.5 py-2 text-[10px] font-bold text-zinc-500 dark:text-zinc-400">

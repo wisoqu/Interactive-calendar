@@ -6,7 +6,10 @@ export const EVENT_COLOR_OPTIONS: Array<{
   labelKey: keyof Translations;
   swatch: string;
   dot: string;
+  /** Soft badge/pill tint; use `block` for clickable event surfaces. */
   tint: string;
+  /** Event surface: stronger fill and inset ring in dark mode. */
+  block: string;
   hex: string;
 }> = [
   {
@@ -16,6 +19,7 @@ export const EVENT_COLOR_OPTIONS: Array<{
     dot: "bg-zinc-500",
     hex: "#71717a",
     tint: "bg-zinc-100 dark:bg-zinc-800",
+    block: "bg-zinc-100 dark:bg-zinc-700/60 dark:ring-1 dark:ring-inset dark:ring-zinc-400/40",
   },
   {
     value: "blue",
@@ -24,6 +28,7 @@ export const EVENT_COLOR_OPTIONS: Array<{
     dot: "bg-blue-500",
     hex: "#3b82f6",
     tint: "bg-blue-50 dark:bg-blue-950/40",
+    block: "bg-blue-50 dark:bg-blue-900/55 dark:ring-1 dark:ring-inset dark:ring-blue-400/40",
   },
   {
     value: "emerald",
@@ -32,6 +37,7 @@ export const EVENT_COLOR_OPTIONS: Array<{
     dot: "bg-emerald-500",
     hex: "#10b981",
     tint: "bg-emerald-50 dark:bg-emerald-950/40",
+    block: "bg-emerald-50 dark:bg-emerald-900/55 dark:ring-1 dark:ring-inset dark:ring-emerald-400/40",
   },
   {
     value: "amber",
@@ -40,6 +46,7 @@ export const EVENT_COLOR_OPTIONS: Array<{
     dot: "bg-amber-500",
     hex: "#f59e0b",
     tint: "bg-amber-50 dark:bg-amber-950/40",
+    block: "bg-amber-50 dark:bg-amber-900/55 dark:ring-1 dark:ring-inset dark:ring-amber-400/40",
   },
   {
     value: "rose",
@@ -48,6 +55,7 @@ export const EVENT_COLOR_OPTIONS: Array<{
     dot: "bg-rose-500",
     hex: "#f43f5e",
     tint: "bg-rose-50 dark:bg-rose-950/40",
+    block: "bg-rose-50 dark:bg-rose-900/55 dark:ring-1 dark:ring-inset dark:ring-rose-400/40",
   },
   {
     value: "violet",
@@ -56,6 +64,7 @@ export const EVENT_COLOR_OPTIONS: Array<{
     dot: "bg-violet-500",
     hex: "#8b5cf6",
     tint: "bg-violet-50 dark:bg-violet-950/40",
+    block: "bg-violet-50 dark:bg-violet-900/55 dark:ring-1 dark:ring-inset dark:ring-violet-400/40",
   },
 ];
 

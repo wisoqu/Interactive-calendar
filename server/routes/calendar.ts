@@ -367,7 +367,13 @@ export function createIcsRouter({ db, enableRateLimit, rateLimits }: CalendarRou
       raw
     );
     res.setHeader("Content-Type", "text/calendar; charset=utf-8");
-    res.setHeader("Content-Disposition", 'inline; filename="interactive-calendar.ics"');
+    // `?download=1` turns the same secret feed into a one-tap file download for
+    // Android/desktop. Subscribed clients keep the inline response.
+    const asAttachment = req.query.download === "1" || req.query.download === "true";
+    res.setHeader(
+      "Content-Disposition",
+      `${asAttachment ? "attachment" : "inline"}; filename="interactive-calendar.ics"`
+    );
     res.setHeader("Cache-Control", "no-store");
     res.send(ics);
   });

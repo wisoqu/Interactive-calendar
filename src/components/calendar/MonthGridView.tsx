@@ -165,7 +165,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                           e.stopPropagation();
                           onSelectEvent(ev);
                         }}
-                        className={`flex w-full flex-col justify-center overflow-hidden rounded-lg border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-1 text-left text-[11px] font-semibold leading-tight text-zinc-900 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md hover:brightness-95 dark:border-zinc-600 dark:text-zinc-100 ${colorStyle.tint}`}
+                        className={`flex w-full flex-col justify-center overflow-hidden rounded-lg border-y border-r border-l-[3px] border-zinc-300 px-1.5 py-1 text-left text-[11px] font-semibold leading-tight text-zinc-900 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md hover:brightness-95 dark:border-zinc-600 dark:text-white ${colorStyle.block}`}
                         style={{ borderLeftColor: colorStyle.hex, minHeight: blockHeight }}
                         title={`${ev.title} (${new Date(ev.starts_at).toLocaleString(
                           locale

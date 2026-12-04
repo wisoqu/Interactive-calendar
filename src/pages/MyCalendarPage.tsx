@@ -5,6 +5,7 @@ import {
   CalendarRange,
   ChevronLeft,
   ChevronRight,
+  Download,
   Plus,
   Printer,
   RefreshCw,
@@ -92,6 +93,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
   const [sources, setSources] = useState<CalendarSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [feedDownloadBusy, setFeedDownloadBusy] = useState(false);
   const [selected, setSelected] = useState<CalendarItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
@@ -369,6 +371,29 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
     }
   };
 
+  const handleQuickFeedDownload = async () => {
+    if (feedDownloadBusy) return;
+    setFeedDownloadBusy(true);
+    setError(null);
+    try {
+      let info = await apiClient.getCalendarFeed();
+      if (!info.url) {
+        info = await apiClient.createCalendarFeed(false);
+      }
+      if (!info.url) throw new Error("FEED_URL_MISSING");
+      const link = document.createElement("a");
+      link.href = `${info.url}${info.url.includes("?") ? "&" : "?"}download=1`;
+      link.download = "interactive-calendar.ics";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      setError(getLocalizedApiError(err, lang, t.error_generic));
+    } finally {
+      setFeedDownloadBusy(false);
+    }
+  };
+
   const title = view === "day" ? formatDayTitle(anchor, lang) : formatWeekTitle(weekDays, lang);
   const todayKey = localDayKey(new Date());
   const isToday = view === "day" && localDayKey(anchor) === todayKey;
@@ -406,9 +431,21 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
+            id="calendar-download-quick"
+            type="button"
+            onClick={() => void handleQuickFeedDownload()}
+            disabled={feedDownloadBusy}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
+            title={t.calendar_download}
+            aria-label={t.calendar_download}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">{t.calendar_download}</span>
+          </button>
+          <button
             type="button"
             onClick={() => setImportOpen(true)}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
             title={t.schedule_import}
             aria-label={t.schedule_import}
           >
@@ -418,7 +455,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
           <button
             type="button"
             onClick={() => window.print()}
-            className="hidden min-h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:inline-flex print:hidden"
+            className="hidden min-h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:inline-flex sm:min-h-10 print:hidden"
             title={t.print_schedule}
           >
             <Printer className="h-3.5 w-3.5" />
@@ -442,7 +479,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
             <button
               type="button"
               onClick={() => setAnchor((current) => shiftAnchor(current, view, -1))}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-900 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:rounded-full"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-900 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-10 sm:w-10 sm:rounded-full"
               aria-label={t.previous}
               title={t.previous}
             >
@@ -452,14 +489,14 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
               type="button"
               onClick={() => setAnchor(new Date())}
               disabled={isToday && view === "day"}
-              className="inline-flex min-h-10 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-bold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:rounded-full"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-xs font-bold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:min-h-10 sm:rounded-full"
             >
               {t.today}
             </button>
             <button
               type="button"
               onClick={() => setAnchor((current) => shiftAnchor(current, view, 1))}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-900 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:rounded-full"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-900 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-10 sm:w-10 sm:rounded-full"
               aria-label={t.next}
               title={t.next}
             >
@@ -480,7 +517,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
               type="button"
               onClick={() => setView("day")}
               aria-pressed={view === "day"}
-              className={`inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-[11px] font-bold transition sm:flex-none ${
+              className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-[11px] font-bold transition sm:min-h-9 sm:flex-none ${
                 view === "day"
                   ? "bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900"
                   : "text-zinc-600 hover:bg-white dark:text-zinc-300 dark:hover:bg-zinc-700"
@@ -493,7 +530,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
               type="button"
               onClick={() => setView("week")}
               aria-pressed={view === "week"}
-              className={`inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-[11px] font-bold transition sm:flex-none ${
+              className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-[11px] font-bold transition sm:min-h-9 sm:flex-none ${
                 view === "week"
                   ? "bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900"
                   : "text-zinc-600 hover:bg-white dark:text-zinc-300 dark:hover:bg-zinc-700"
@@ -516,7 +553,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
               type="button"
               onClick={() => setSourceFilter(new Set())}
               aria-pressed={sourceFilter.size === 0}
-              className={`min-h-9 shrink-0 rounded-full border px-3 text-[11px] font-bold transition ${
+              className={`min-h-10 shrink-0 rounded-full border px-3 text-[11px] font-bold transition sm:min-h-9 ${
                 sourceFilter.size === 0
                   ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                   : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
@@ -532,7 +569,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
                   type="button"
                   onClick={() => toggleSourceFilter(chip.key)}
                   aria-pressed={active}
-                  className={`min-h-9 max-w-[180px] shrink-0 truncate rounded-full border px-3 text-[11px] font-bold transition ${
+                  className={`min-h-10 max-w-[180px] shrink-0 truncate rounded-full border px-3 text-[11px] font-bold transition sm:min-h-9 ${
                     active
                       ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                       : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
@@ -547,7 +584,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
                 type="button"
                 onClick={() => setShowHidden((value) => !value)}
                 aria-pressed={showHidden}
-                className={`min-h-9 shrink-0 rounded-full border px-3 text-[11px] font-bold transition ${
+                className={`min-h-10 shrink-0 rounded-full border px-3 text-[11px] font-bold transition sm:min-h-9 ${
                   showHidden
                     ? "border-zinc-500 bg-zinc-200 text-zinc-900 dark:border-zinc-400 dark:bg-zinc-700 dark:text-zinc-100"
                     : "border-dashed border-zinc-300 bg-white text-zinc-500 hover:border-zinc-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-400"
@@ -741,6 +778,16 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
           if (item.classroom_id) onOpenClassroom?.(item.classroom_id);
         }}
       />
+
+      <button
+        type="button"
+        onClick={() => openEditor(anchor, new Date().getHours())}
+        className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] end-4 z-30 inline-flex h-14 items-center gap-2 rounded-2xl bg-zinc-900 px-4 text-xs font-extrabold text-white shadow-[0_12px_30px_-12px_rgba(24,24,27,0.7)] transition active:scale-95 dark:bg-zinc-100 dark:text-zinc-900 sm:hidden print:hidden"
+        aria-label={t.add_event}
+      >
+        <Plus className="h-4 w-4" />
+        {t.add_event}
+      </button>
 
       <ScheduleImportDialog
         open={importOpen}

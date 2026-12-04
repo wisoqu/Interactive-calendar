@@ -553,6 +553,8 @@ export const zh: Translations = {
   schedule_label: "当天课程表",
   calendar_google_add: "添加到 Google 日历",
   calendar_google_hint: "Google 日历会要求确认订阅。新活动会在一天内出现。",
+  calendar_download: "下载 .ics 文件",
+  calendar_download_hint: "文件会在手机日历中打开或直接下载。下方链接用于实时订阅。",
 
   duration_h: "{h} 小时",
   duration_m: "{m} 分钟",
@@ -560,6 +562,7 @@ export const zh: Translations = {
 
   // Personal calendar
   my_calendar: "我的日历",
+  main_navigation: "主导航",
   groups: "群组",
   day: "日",
   my_calendar_subtitle: "所有群组、个人计划和导入的日历集中在一处",

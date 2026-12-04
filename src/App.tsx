@@ -27,6 +27,7 @@ import {
   Moon,
   Settings as SettingsIcon,
   Sun,
+  UserRound,
   Users,
 } from "lucide-react";
 
@@ -255,7 +256,7 @@ const ClassroomDashboard: React.FC = () => {
         className="sticky top-0 z-40 border-b border-zinc-200/70 bg-white/80 backdrop-blur-xl transition-colors duration-150 dark:border-zinc-800/80 dark:bg-zinc-900/80"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex min-h-16 flex-wrap items-center justify-between gap-2 py-2 sm:h-16 sm:flex-nowrap sm:gap-4 sm:py-0">
+          <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-1.5 sm:h-16 sm:flex-nowrap sm:gap-4 sm:py-0">
             {/* Brand Wordmark */}
             <button
               type="button"
@@ -360,27 +361,31 @@ const ClassroomDashboard: React.FC = () => {
                 {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
 
-              <LanguagePickerButton
-                id="lang-toggle-btn"
-                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:px-2.5"
-              />
+              <div className="hidden sm:block">
+                <LanguagePickerButton
+                  id="lang-toggle-btn"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 text-xs font-bold text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+                />
+              </div>
 
               {currentClassroom && (
-                <button
-                  id="chat-toggle-header"
-                  type="button"
-                  onClick={() => setChatOpen(true)}
-                  className="relative inline-flex h-11 w-11 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 sm:h-9 sm:w-9"
-                  title={t.chat_open}
-                  aria-label={t.chat_open}
-                >
-                  <MessageSquare className="h-4 w-4" />
-                  {unreadCount > 0 && (
-                    <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-white bg-red-600 px-1 text-[9px] font-extrabold leading-none text-white dark:border-zinc-900">
-                      {unreadCount > 99 ? "99+" : unreadCount}
-                    </span>
-                  )}
-                </button>
+                <div className="relative hidden sm:block">
+                  <button
+                    id="chat-toggle-header"
+                    type="button"
+                    onClick={() => setChatOpen(true)}
+                    className="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-zinc-900 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+                    title={t.chat_open}
+                    aria-label={t.chat_open}
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                    {unreadCount > 0 && (
+                      <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-white bg-red-600 px-1 text-[9px] font-extrabold leading-none text-white dark:border-zinc-900">
+                        {unreadCount > 99 ? "99+" : unreadCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
               )}
 
               {user && (
@@ -397,17 +402,19 @@ const ClassroomDashboard: React.FC = () => {
                 </button>
               )}
 
-              <button
-                id="logout-btn"
-                type="button"
-                onClick={logout}
-                className="inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-full bg-zinc-900 px-0 text-xs font-bold text-white shadow-sm transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:h-9 sm:w-auto sm:px-3.5"
-                title={t.logout}
-                aria-label={t.logout}
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t.logout}</span>
-              </button>
+              <div className="hidden sm:block">
+                <button
+                  id="logout-btn"
+                  type="button"
+                  onClick={logout}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-zinc-900 px-3.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+                  title={t.logout}
+                  aria-label={t.logout}
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  {t.logout}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -415,7 +422,7 @@ const ClassroomDashboard: React.FC = () => {
 
       {/* Primary navigation: personal calendar first, groups second.
           Kept as its own strip so the header stays compact on a 360 px phone. */}
-      <div className="border-b border-zinc-200 bg-white transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="hidden border-b border-zinc-200 bg-white transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900 sm:block">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <nav
             className="no-scrollbar flex items-center gap-1.5 overflow-x-auto py-1.5"
@@ -425,7 +432,7 @@ const ClassroomDashboard: React.FC = () => {
               id="nav-my-calendar"
               type="button"
               onClick={() => setActiveTab("my")}
-              aria-current={activeTab === "my" ? "page" : undefined}
+              aria-current={activeTab === "my" && !accountOpen && !chatOpen ? "page" : undefined}
               className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-bold transition ${
                 activeTab === "my"
                   ? "bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900"
@@ -522,7 +529,7 @@ const ClassroomDashboard: React.FC = () => {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-4 sm:px-6 sm:py-8 lg:px-8">
+      <main className="w-full max-w-7xl flex-1 mx-auto px-4 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-8 lg:px-8">
         {activeTab === "my" ? (
           <MyCalendarPage
             focusEventId={focusEventId}
@@ -552,9 +559,74 @@ const ClassroomDashboard: React.FC = () => {
       </main>
 
       {/* Quiet Footer */}
-      <footer className="mt-auto border-t border-zinc-200 bg-white pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center text-xs text-zinc-500 transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+      <footer className="mt-auto hidden border-t border-zinc-200 bg-white pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center text-xs text-zinc-500 transition-colors duration-150 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 sm:block">
         <div>{t.footer_text}</div>
       </footer>
+
+      {/* Android/phone bottom navigation: thumb-reachable primary destinations. */}
+      <nav
+        id="mobile-bottom-nav"
+        aria-label={t.main_navigation}
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 pb-[env(safe-area-inset-bottom)] print:hidden shadow-[0_-8px_30px_-20px_rgba(24,24,27,0.45)] backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/95 sm:hidden"
+      >
+        <div className={`mx-auto grid max-w-md ${currentClassroom ? "grid-cols-4" : "grid-cols-3"}`}>
+          <button
+            type="button"
+            onClick={() => setActiveTab("my")}
+            aria-current={activeTab === "my" && !accountOpen && !chatOpen ? "page" : undefined}
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition ${
+              activeTab === "my"
+                ? "text-zinc-900 dark:text-white"
+                : "text-zinc-500 dark:text-zinc-400"
+            }`}
+          >
+            <Calendar className="h-5 w-5" />
+            <span className="max-w-full truncate px-0.5">{t.my_calendar}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("groups")}
+            aria-current={activeTab !== "my" && !chatOpen && !accountOpen ? "page" : undefined}
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition ${
+              activeTab !== "my" && !chatOpen && !accountOpen
+                ? "text-zinc-900 dark:text-white"
+                : "text-zinc-500 dark:text-zinc-400"
+            }`}
+          >
+            <Users className="h-5 w-5" />
+            <span className="max-w-full truncate px-0.5">{t.groups}</span>
+          </button>
+          {currentClassroom && (
+            <button
+              type="button"
+              onClick={() => setChatOpen(true)}
+              aria-current={chatOpen ? "page" : undefined}
+              className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition ${
+                chatOpen ? "text-zinc-900 dark:text-white" : "text-zinc-500 dark:text-zinc-400"
+              }`}
+            >
+              <MessageSquare className="h-5 w-5" />
+              <span className="max-w-full truncate px-0.5">{t.chat_title}</span>
+              {unreadCount > 0 && (
+                <span className="absolute end-[calc(50%-18px)] top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-extrabold leading-none text-white">
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setAccountOpen(true)}
+            aria-current={accountOpen ? "page" : undefined}
+            className={`flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition ${
+              accountOpen ? "text-zinc-900 dark:text-white" : "text-zinc-500 dark:text-zinc-400"
+            }`}
+          >
+            <UserRound className="h-5 w-5" />
+            <span className="max-w-full truncate px-0.5">{t.account_title}</span>
+          </button>
+        </div>
+      </nav>
 
       <NotificationWindow onOpen={openNotification} />
 

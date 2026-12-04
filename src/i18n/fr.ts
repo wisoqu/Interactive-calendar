@@ -553,6 +553,8 @@ export const fr: Translations = {
   schedule_label: "Emploi du temps du jour",
   calendar_google_add: "Ajouter à Google Agenda",
   calendar_google_hint: "Google Agenda demandera de confirmer l’abonnement. Les nouveaux événements apparaissent sous 24 h.",
+  calendar_download: "Télécharger le fichier .ics",
+  calendar_download_hint: "Le fichier s'ouvre dans le calendrier du téléphone ou se télécharge. Le lien ci-dessous sert à l'abonnement.",
 
   duration_h: "{h}h",
   duration_m: "{m} mn",
@@ -560,6 +562,7 @@ export const fr: Translations = {
 
   // Personal calendar
   my_calendar: "Mon calendrier",
+  main_navigation: "Navigation principale",
   groups: "Groupes",
   day: "Jour",
   my_calendar_subtitle: "Tous vos groupes, vos projets personnels et vos calendriers importés au même endroit",

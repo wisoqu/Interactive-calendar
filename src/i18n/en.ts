@@ -553,6 +553,8 @@ export const en: Translations = {
   schedule_label: "Schedule for the day",
   calendar_google_add: "Add to Google Calendar",
   calendar_google_hint: "Google Calendar will ask you to confirm the subscription. New events appear within a day.",
+  calendar_download: "Download .ics file",
+  calendar_download_hint: "The file opens in your phone's calendar or downloads. Use the link below for a live subscription.",
 
   duration_h: "{h} h",
   duration_m: "{m} min",
@@ -560,6 +562,7 @@ export const en: Translations = {
 
   // Personal calendar
   my_calendar: "My calendar",
+  main_navigation: "Main navigation",
   groups: "Groups",
   day: "Day",
   my_calendar_subtitle: "All your groups, personal plans and imported calendars in one place",

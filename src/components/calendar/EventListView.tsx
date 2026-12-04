@@ -108,7 +108,7 @@ export const EventListView: React.FC<EventListViewProps> = ({
               <div
                 key={ev.id}
                 id={`event-row-${ev.id}`}
-                className={`group flex flex-col justify-between gap-4 rounded-[24px] border-y border-r border-l-4 border-zinc-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-600 sm:flex-row ${
+                className={`group flex flex-col justify-between gap-4 rounded-[24px] border-y border-r border-l-4 border-zinc-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md dark:border-zinc-700 dark:bg-zinc-800/80 dark:shadow-black/20 dark:hover:border-zinc-500 dark:hover:bg-zinc-800 sm:flex-row ${
                   isPast ? "opacity-75" : ""
                 }`}
                 style={{ borderLeftColor: colorStyle.hex }}

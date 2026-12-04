@@ -553,6 +553,8 @@ export const ko: Translations = {
   schedule_label: "오늘의 시간표",
   calendar_google_add: "Google 캘린더에 추가",
   calendar_google_hint: "Google 캘린더에서 구독 확인을 요청합니다. 새 일정은 하루 안에 표시됩니다.",
+  calendar_download: "ICS 파일 다운로드",
+  calendar_download_hint: "휴대폰 캘린더에서 열리거나 다운로드됩니다. 아래 링크는 실시간 구독용입니다.",
 
   duration_h: "{h}시간",
   duration_m: "{m}분",
@@ -560,6 +562,7 @@ export const ko: Translations = {
 
   // Personal calendar
   my_calendar: "내 캘린더",
+  main_navigation: "기본 탐색",
   groups: "그룹",
   day: "일",
   my_calendar_subtitle: "모든 그룹, 개인 일정, 가져온 캘린더를 한곳에서",

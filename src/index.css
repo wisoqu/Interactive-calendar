@@ -170,3 +170,37 @@ body,
     print-color-adjust: exact;
   }
 }
+
+
+/*
+ * Android polish:
+ * - Chrome zooms the page when a focused input is smaller than 16px. The app
+ *   uses compact 12px inputs, so keep the visual density but stop the zoom.
+ * - Native pickers, scrollbars and the status bar follow the theme.
+ * - Taps get no 300ms delay and no grey flash.
+ */
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 640px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

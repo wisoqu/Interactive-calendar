@@ -553,6 +553,8 @@ export const ru: Translations = {
   schedule_label: "Расписание на день",
   calendar_google_add: "Добавить в Google Календарь",
   calendar_google_hint: "Google Календарь попросит подтвердить подписку. Новые события появятся в течение суток.",
+  calendar_download: "Скачать файл .ics",
+  calendar_download_hint: "Файл сразу откроется в календаре на телефоне или скачается. Ссылка ниже — для живой подписки.",
 
   duration_h: "{h} ч",
   duration_m: "{m} мин",
@@ -560,6 +562,7 @@ export const ru: Translations = {
 
   // Personal calendar
   my_calendar: "Мой календарь",
+  main_navigation: "Основная навигация",
   groups: "Группы",
   day: "День",
   my_calendar_subtitle: "Все ваши группы, личные планы и импортированные календари в одном месте",

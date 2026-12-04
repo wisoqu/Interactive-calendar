@@ -567,9 +567,12 @@ export interface Translations {
   schedule_label: string;
   calendar_google_add: string;
   calendar_google_hint: string;
+  calendar_download: string;
+  calendar_download_hint: string;
 
   // Personal calendar ("Мой календарь")
   my_calendar: string;
+  main_navigation: string;
   groups: string;
   day: string;
   my_calendar_subtitle: string;

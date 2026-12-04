@@ -125,7 +125,11 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
                   const end = new Date(event.ends_at);
                   const startsHere = isSameLocalDay(start, day);
                   return (
-                    <li key={event.id}>
+                    <li
+                      key={event.id}
+                      className="border-l-[3px]"
+                      style={{ borderLeftColor: color.hex }}
+                    >
                       <button
                         type="button"
                         onClick={() => onSelectEvent(event)}

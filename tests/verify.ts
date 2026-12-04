@@ -816,7 +816,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 606);
+      assert.equal(referenceKeys.length, 609);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -2168,6 +2168,25 @@ async function runAllTests() {
       assert.ok(feedRes.data.includes(`UID:event-${ev1Id}@interactive-calendar`));
       assert.ok(feedRes.data.includes("STATUS:CONFIRMED"));
       assert.ok(feedRes.data.includes("DTSTART:"));
+
+      // The same secret feed can be forced into a file download (`?download=1`)
+      // while subscribed clients keep the inline calendar body.
+      const downloadRes = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `${createdFeed.data.path}?download=1`
+      );
+      assert.equal(downloadRes.status, 200);
+      assert.match(
+        downloadRes.res.headers.get("content-disposition") || "",
+        /^attachment; filename="interactive-calendar\.ics"$/,
+        "download=1 returns an attachment"
+      );
+      assert.equal(
+        feedRes.res.headers.get("content-disposition"),
+        'inline; filename="interactive-calendar.ics"',
+        "plain feed URL stays inline for subscriptions"
+      );
 
       // Deleting an event publishes a cancellation with the same stable UID.
       const doomed = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classroomId}/events`, {
