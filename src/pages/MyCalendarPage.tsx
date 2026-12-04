@@ -5,6 +5,7 @@ import {
   CalendarRange,
   ChevronLeft,
   ChevronRight,
+  Download,
   Plus,
   Printer,
   RefreshCw,
@@ -92,6 +93,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
   const [sources, setSources] = useState<CalendarSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [feedDownloadBusy, setFeedDownloadBusy] = useState(false);
   const [selected, setSelected] = useState<CalendarItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
@@ -369,6 +371,29 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
     }
   };
 
+  const handleQuickFeedDownload = async () => {
+    if (feedDownloadBusy) return;
+    setFeedDownloadBusy(true);
+    setError(null);
+    try {
+      let info = await apiClient.getCalendarFeed();
+      if (!info.url) {
+        info = await apiClient.createCalendarFeed(false);
+      }
+      if (!info.url) throw new Error("FEED_URL_MISSING");
+      const link = document.createElement("a");
+      link.href = `${info.url}${info.url.includes("?") ? "&" : "?"}download=1`;
+      link.download = "interactive-calendar.ics";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      setError(getLocalizedApiError(err, lang, t.error_generic));
+    } finally {
+      setFeedDownloadBusy(false);
+    }
+  };
+
   const title = view === "day" ? formatDayTitle(anchor, lang) : formatWeekTitle(weekDays, lang);
   const todayKey = localDayKey(new Date());
   const isToday = view === "day" && localDayKey(anchor) === todayKey;
@@ -406,9 +431,21 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
+            id="calendar-download-quick"
+            type="button"
+            onClick={() => void handleQuickFeedDownload()}
+            disabled={feedDownloadBusy}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
+            title={t.calendar_download}
+            aria-label={t.calendar_download}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">{t.calendar_download}</span>
+          </button>
+          <button
             type="button"
             onClick={() => setImportOpen(true)}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
             title={t.schedule_import}
             aria-label={t.schedule_import}
           >
@@ -418,7 +455,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
           <button
             type="button"
             onClick={() => window.print()}
-            className="hidden min-h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:inline-flex print:hidden"
+            className="hidden min-h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:inline-flex sm:min-h-10 print:hidden"
             title={t.print_schedule}
           >
             <Printer className="h-3.5 w-3.5" />

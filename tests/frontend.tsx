@@ -1218,6 +1218,11 @@ async function main() {
     assert.match(feedCard, /download=\"interactive-calendar\.ics\"/);
     assert.match(feedCard, /download=1/);
 
+    const personalPage = read("src/pages/MyCalendarPage.tsx");
+    assert.match(personalPage, /id="calendar-download-quick"/, "personal calendar header has a one-tap download");
+    assert.match(personalPage, /createCalendarFeed\(false\)/, "the download creates the feed when it does not exist yet");
+    assert.match(personalPage, /download=1/);
+
     const app = read("src/App.tsx");
     assert.match(app, /id="mobile-bottom-nav"/, "phone navigation is thumb reachable");
     assert.match(app, /pb-\[calc\(5\.25rem\+env\(safe-area-inset-bottom\)\)\]/, "content clears the bottom bar");
