@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Cake, Clock, Pin, Plus, X } from "lucide-react";
+import { AlertTriangle, Cake, Clock, Pin, X } from "lucide-react";
 import type { CalendarConflict, CalendarItem } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { HOUR_HEIGHT, layoutDay } from "../../utils/weekLayout.ts";
@@ -97,7 +97,7 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
                 type="button"
                 onClick={() => onSelectItem(item)}
                 data-testid="allday-item"
-                className={`flex min-h-9 w-full items-center gap-2 rounded-lg border-l-[3px] px-2 py-1.5 text-left text-[11px] font-bold text-zinc-900 transition hover:brightness-95 dark:text-zinc-100 ${color.tint}`}
+                className={`flex min-h-9 w-full items-center gap-2 rounded-lg border-l-[3px] px-2 py-1.5 text-left text-[11px] font-bold text-zinc-900 transition hover:brightness-95 dark:text-white ${color.block}`}
                 style={{ borderLeftColor: color.hex }}
               >
                 <Cake className="h-3 w-3 shrink-0 opacity-60" />
@@ -179,8 +179,8 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
                   }}
                   data-testid="day-item"
                   data-item-id={ev.id}
-                  className={`absolute z-10 overflow-hidden rounded-lg border-y border-r border-l-[3px] px-1.5 py-1 text-left text-[11px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/40 dark:text-zinc-100 sm:px-2 ${
-                    color.tint
+                  className={`absolute z-10 overflow-hidden rounded-lg border-y border-r border-l-[3px] px-1.5 py-1 text-left text-[11px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/40 dark:text-white sm:px-2 ${
+                    color.block
                   } ${hasConflict ? "ring-1 ring-amber-500/70" : ""} ${
                     ev.hidden ? "opacity-45" : ""
                   }`}
@@ -220,17 +220,6 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
               );
             })}
 
-            {onCreateAt && (
-              <button
-                type="button"
-                onClick={() => onCreateAt(date, Math.min(maxHour, Math.max(minHour, now.getHours())))}
-                className="absolute bottom-3 end-3 z-20 inline-flex h-10 items-center gap-1.5 rounded-full bg-zinc-900 px-3 text-[11px] font-bold text-white shadow-lg transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:hidden"
-                aria-label={t.add_personal_event}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {t.add_personal_event}
-              </button>
-            )}
           </div>
         </div>
       </div>

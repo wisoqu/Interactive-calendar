@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Pin, Plus } from "lucide-react";
+import { AlertTriangle, Pin } from "lucide-react";
 import type { CalendarConflict, CalendarItem } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
@@ -153,7 +153,7 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
                         key={`allday-${item.kind}-${item.id}`}
                         type="button"
                         onClick={() => onSelectItem(item)}
-                        className={`block min-h-7 w-full truncate rounded-md border-l-[3px] px-1.5 py-1 text-left text-[10px] font-bold text-zinc-900 dark:text-zinc-100 ${color.tint}`}
+                        className={`block min-h-7 w-full truncate rounded-md border-l-[3px] px-1.5 py-1 text-left text-[10px] font-bold text-zinc-900 dark:text-white ${color.block}`}
                         style={{ borderLeftColor: color.hex }}
                       >
                         {item.title}
@@ -240,7 +240,7 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
                             event.stopPropagation();
                             onSelectItem(ev);
                           }}
-                          className={`absolute z-10 overflow-hidden rounded-md border-y border-r border-l-[3px] px-1 py-0.5 text-left text-[10px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:shadow-md ${color.tint} ${
+                          className={`absolute z-10 overflow-hidden rounded-md border-y border-r border-l-[3px] px-1 py-0.5 text-left text-[10px] font-semibold text-zinc-900 shadow-sm transition hover:z-30 hover:shadow-md ${color.block} ${
                             hasConflict ? "ring-1 ring-amber-500/70" : ""
                           } ${ev.hidden ? "opacity-45" : ""}`}
                           style={{
@@ -275,17 +275,6 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
         </div>
       </div>
 
-      {onCreateAt && (
-        <button
-          type="button"
-          onClick={() => onCreateAt(weekDays[Math.max(0, todayIndex)] ?? weekDays[0], new Date().getHours())}
-          className="fixed bottom-5 end-5 z-30 inline-flex h-11 items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 text-[11px] font-bold text-white shadow-lg transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 sm:hidden"
-          aria-label={t.add_personal_event}
-        >
-          <Plus className="h-4 w-4" />
-          {t.add_personal_event}
-        </button>
-      )}
     </section>
   );
 };

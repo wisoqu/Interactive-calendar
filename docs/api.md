@@ -508,8 +508,11 @@ Private one-to-one messages between people who share at least one group. Sending
 | `POST` | `/api/calendar/feed/rotate` | revoke the old URL and issue a new token |
 | `DELETE` | `/api/calendar/feed` | delete the subscription (204) |
 | `GET` | `/ics/:token.ics` | public read-only ICS; no cookies, `Cache-Control: no-store` |
+| `GET` | `/ics/:token.ics?download=1` | same body with `Content-Disposition: attachment` (one-tap file download) |
 
 The feed contains events from all classrooms the token owner belongs to plus the owner's private events (`UID:personal-<id>@interactive-calendar`, `CATEGORIES:Personal`), using stable `UID:event-<id>@interactive-calendar`, `SEQUENCE` from `events.sequence`, UTC timestamps, and `STATUS:CANCELLED` for recent deletions. Visible co-members' birthdays are added as all-day events (`UID:birthday-<user_id>@interactive-calendar`, `SUMMARY:🎂 Name`) with `RRULE:FREQ=YEARLY`; only day and month are used, and hiding the birthday removes the series. An unknown token, or an owner with neither classrooms nor private events, returns `404`.
+
+`?download=1` (or `?download=true`) keeps the secret token semantics but marks the response as an attachment, so Android/desktop save `interactive-calendar.ics` instead of rendering it; `download` is never cached and the plain URL remains inline for subscription clients. The browser still needs a user gesture (the "Download .ics" button) before a download starts.
 
 The SPA builds the Google Calendar subscription link as `https://calendar.google.com/calendar/render?cid=` + URL-encoded `webcal://…` of the token URL. Google Calendar shows its own confirmation dialog; no file download or manual import is required. Updates are polled by Google, typically within 24 hours. For a single event, the details dialog builds an instant `action=TEMPLATE` URL with UTC `dates=YYYYMMDDTHHMMSSZ/…`, `text` and optional `details`; this needs no subscription and opens the event pre-filled.
 

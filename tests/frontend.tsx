@@ -1190,8 +1190,48 @@ async function main() {
     await view.unmount();
   });
 
-  assert.equal(passed, 21);
-  console.log("\nALL 21 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+
+  await step("Dark event surfaces, one-tap ICS download and phone bottom navigation", () => {
+    const read = (file: string) =>
+      fs.readFileSync(path.join(process.cwd(), file), "utf8");
+
+    const colors = read("src/utils/eventColors.ts");
+    for (const tone of ["blue", "emerald", "amber", "rose", "violet"]) {
+      assert.match(
+        colors,
+        new RegExp(
+          `block: "bg-${tone}-50 dark:bg-${tone}-900/55 dark:ring-1 dark:ring-inset dark:ring-${tone}-400/40"`
+        ),
+        `${tone} events get an opaque dark fill and a visible ring`
+      );
+    }
+    assert.match(colors, /dark:bg-zinc-700\/60 dark:ring-1/);
+
+    for (const view of ["DayTimeline", "WeekTimeline", "MonthGridView", "WeekGridView"]) {
+      const source = read(`src/components/calendar/${view}.tsx`);
+      assert.match(source, /\.block/, `${view} uses the high-contrast event surface`);
+      assert.match(source, /dark:text-white/, `${view} uses white event text in dark mode`);
+    }
+
+    const feedCard = read("src/components/calendar/CalendarFeedCard.tsx");
+    assert.match(feedCard, /calendar-download-link/);
+    assert.match(feedCard, /download=\"interactive-calendar\.ics\"/);
+    assert.match(feedCard, /download=1/);
+
+    const app = read("src/App.tsx");
+    assert.match(app, /id="mobile-bottom-nav"/, "phone navigation is thumb reachable");
+    assert.match(app, /pb-\[calc\(5\.25rem\+env\(safe-area-inset-bottom\)\)\]/, "content clears the bottom bar");
+    assert.match(app, /id="chat-toggle-header"[\s\S]{0,400}hidden sm:block|hidden sm:block[\s\S]{0,400}id="chat-toggle-header"/);
+
+    const account = read("src/components/AccountModal.tsx");
+    assert.match(account, /id="account-mobile-controls"/, "language and logout moved into the account sheet on phones");
+    const css = read("src/index.css");
+    assert.match(css, /font-size: 16px !important/, "Android focus zoom is prevented");
+    assert.match(css, /touch-action: manipulation/);
+  });
+
+  assert.equal(passed, 22);
+  console.log("\nALL 22 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

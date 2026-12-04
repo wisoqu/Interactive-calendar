@@ -60,7 +60,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ---
 
 ## ADR-9: Seven Client-Side Dictionaries Instead of Runtime Translation Services
-* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 515 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
+* **Decision**: Ship seven static translation dictionaries (`src/i18n/`, 609 keys each) with the SPA and resolve the active language in `ThemeLanguageContext`. Arabic sets `dir="rtl"`; dates and the analog clock use the selected locale. Backend error codes remain language-neutral and are mapped on the client.
 * **Context**: The application must work on an isolated VPS without third-party APIs, and switching languages must be instant and work offline. A translation service or server-side rendering would add network dependencies and complicate caching.
 * **Consequence**: No runtime translation cost and no external availability risk. The trade-off is an explicit key checklist: every new UI string must be added to all seven dictionaries, which is enforced by the dictionary audit test. Email templates and raw API `detail` strings remain RU/EN; other locales fall back to English by design.
 

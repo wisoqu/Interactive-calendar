@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Loader2,
   LockKeyhole,
+  LogOut,
   NotepadText,
   Send,
   Trash2,
@@ -20,6 +21,7 @@ import { ConfirmModal, type ConfirmModalState } from "./ConfirmModal.tsx";
 import { apiClient, ApiError } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
+import { LanguagePickerButton } from "./LanguagePicker.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import type { User } from "../types.ts";
 import { displayNameOf } from "../utils/displayName.ts";
@@ -944,6 +946,26 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                 {passwordBusy ? t.saving : t.change_password}
               </button>
             </form>
+
+            <div id="account-mobile-controls" className={`${sectionClass} space-y-3 sm:hidden`}>
+              <div className="flex min-h-11 items-center justify-between gap-3">
+                <span className="text-xs font-extrabold text-zinc-800 dark:text-zinc-100">
+                  {t.choose_language}
+                </span>
+                <LanguagePickerButton className="inline-flex h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-bold text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100" />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  void logout();
+                }}
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+              >
+                <LogOut className="h-4 w-4" />
+                {t.logout}
+              </button>
+            </div>
 
             <div
               id="account-danger-zone"

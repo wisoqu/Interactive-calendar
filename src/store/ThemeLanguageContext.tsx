@@ -68,6 +68,9 @@ export const ThemeLanguageProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     const root = window.document.documentElement;
+    root.style.colorScheme = theme;
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    themeColor?.setAttribute("content", theme === "dark" ? "#09090b" : "#ffffff");
     if (theme === "dark") {
       root.classList.add("dark");
     } else {

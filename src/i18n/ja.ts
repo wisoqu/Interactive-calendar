@@ -553,6 +553,8 @@ export const ja: Translations = {
   schedule_label: "その日の時間割",
   calendar_google_add: "Google カレンダーに追加",
   calendar_google_hint: "Google カレンダーで登録の確認があります。新しい予定は1日以内に反映されます。",
+  calendar_download: "ICS ファイルをダウンロード",
+  calendar_download_hint: "スマートフォンのカレンダーで開くか、ダウンロードされます。下のリンクは継続購読用です。",
 
   duration_h: "{h}時間",
   duration_m: "{m}分",
@@ -560,6 +562,7 @@ export const ja: Translations = {
 
   // Personal calendar
   my_calendar: "マイカレンダー",
+  main_navigation: "メインナビゲーション",
   groups: "グループ",
   day: "日",
   my_calendar_subtitle: "すべてのグループ、個人の予定、取り込んだカレンダーを一か所に",
