@@ -242,7 +242,7 @@ export const AuthPage: React.FC = () => {
           id="auth-theme-toggle-btn"
           type="button"
           onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-200 bg-white/80 text-zinc-900 shadow-sm backdrop-blur transition-colors hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-zinc-200 bg-white/80 text-zinc-900 shadow-sm backdrop-blur transition-colors hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
           title={t.toggle_theme}
           aria-label={t.toggle_theme}
         >
@@ -251,7 +251,7 @@ export const AuthPage: React.FC = () => {
 
         <LanguagePickerButton
           id="auth-lang-toggle-btn"
-          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-white/80 px-3 text-xs font-bold text-zinc-900 shadow-sm backdrop-blur transition-colors hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+          className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-white/80 px-3 text-xs font-bold text-zinc-900 shadow-sm backdrop-blur transition-colors hover:bg-white dark:border-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
         />
       </div>
 

@@ -130,7 +130,7 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                   {dayBirthdays.map((birthday) => (
                     <div
                       key={`birthday-${birthday.user_id}-${birthday.date_at}`}
-                      className="flex max-w-full items-center gap-1 rounded-lg border border-rose-200/80 bg-gradient-to-r from-rose-50 to-zinc-100/80 px-1.5 py-1 text-[10px] font-bold leading-tight text-rose-800 shadow-sm dark:border-rose-900/50 dark:from-rose-950/40 dark:to-zinc-900/20 dark:text-rose-200"
+                      className="flex max-w-full items-center gap-1 rounded-lg border border-rose-300/80 bg-gradient-to-r from-rose-100 to-rose-50 px-1.5 py-1 text-[10px] font-bold leading-tight text-rose-800 shadow-sm dark:border-rose-800/60 dark:from-rose-900/35 dark:to-zinc-900/40 dark:text-rose-200"
                       title={`${t.birthday_label}: ${birthday.display_name}`}
                     >
                       <Cake className="h-2.5 w-2.5 shrink-0" />
@@ -173,12 +173,12 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                       >
                         <div className="flex w-full items-center justify-between gap-1">
                           <span className="truncate">{ev.title}</span>
-                          <span className="text-[10px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                          <span className="text-[10px] font-mono tabular-nums text-zinc-700 dark:text-white/80 shrink-0">
                             {timeLabel}
                           </span>
                         </div>
                         {blockHeight >= 30 && (
-                          <span className="mt-0.5 truncate text-[9px] font-medium text-zinc-500 dark:text-zinc-400">
+                          <span className="mt-0.5 truncate text-[9px] font-medium text-zinc-700 dark:text-white/80">
                             {durationMinutes >= 60
                               ? durationMinutes % 60
                                 ? t.duration_hm
