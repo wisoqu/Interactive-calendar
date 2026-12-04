@@ -27,7 +27,7 @@ This document records the key engineering decisions behind the Interactive Calen
 ---
 
 ## ADR-4: Non-Blocking Async PBKDF2 & Modular Backend Decomposition
-* **Decision**: Split backend responsibilities across `server/{types,crypto,db,migrations,mailer,middleware}.ts` and `server/routes/{auth,classrooms,directMessages}.ts`, and execute `PBKDF2-SHA256` (100,000 iterations, password length bounded to 6–128 chars) asynchronously via `crypto.pbkdf2` on Node's libuv thread pool.
+* **Decision**: Split backend responsibilities across `server/{types,crypto,db,migrations,mailer,middleware}.ts` and `server/routes/{auth,classrooms,directMessages}.ts`, and execute `PBKDF2-SHA256` (600,000 iterations; new passwords 10–128 chars with a common-pattern check) asynchronously via `crypto.pbkdf2` on Node's libuv thread pool. Existing hashes are upgraded in place after a successful login; old passwords are never rejected or changed.
 * **Context**: Synchronous `pbkdf2Sync` blocks the single-threaded Express event loop during concurrent logins/registrations and makes large-password DoS trivial.
 * **Consequence**: Concurrent authentication requests remain responsive and the backend is cleanly separated into testable, maintainable modules.
 

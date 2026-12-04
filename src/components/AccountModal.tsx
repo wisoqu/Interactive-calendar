@@ -916,7 +916,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                 id="account-new-password"
                 type="password"
                 required
-                minLength={6}
+                minLength={10}
                 maxLength={128}
                 autoComplete="new-password"
                 placeholder={`${t.new_password} · ${t.new_password_hint}`}
@@ -928,7 +928,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                 id="account-confirm-password"
                 type="password"
                 required
-                minLength={6}
+                minLength={10}
                 maxLength={128}
                 autoComplete="new-password"
                 placeholder={t.confirm_new_password}

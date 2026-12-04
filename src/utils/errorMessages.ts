@@ -19,8 +19,20 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     en: "Username must be between 3 and 50 valid characters.",
   },
   INVALID_PASSWORD: {
-    ru: "Пароль должен содержать от 6 до 128 символов.",
-    en: "Password must be between 6 and 128 characters.",
+    ru: "Укажите пароль от 10 до 128 символов.",
+    en: "Enter a password between 10 and 128 characters long.",
+  },
+  PASSWORD_TOO_SHORT: {
+    ru: "Пароль должен содержать не менее 10 символов.",
+    en: "Password must contain at least 10 characters.",
+  },
+  PASSWORD_TOO_LONG: {
+    ru: "Пароль не должен быть длиннее 128 символов.",
+    en: "Password must be at most 128 characters long.",
+  },
+  PASSWORD_TOO_WEAK: {
+    ru: "Пароль слишком простой. Не используйте популярные слова, повторяющиеся символы, последовательности или своё имя пользователя.",
+    en: "This password is too easy to guess. Avoid common words, repeated characters, sequences, or your username.",
   },
   INVALID_EMAIL: {
     ru: "Указан некорректный адрес электронной почты.",
@@ -55,8 +67,8 @@ const CODE_MESSAGES: Record<string, { ru: string; en: string }> = {
     en: "Invalid or missing invitation code.",
   },
   INVALID_RESET_INPUT: {
-    ru: "Укажите почту, 6-значный код и новый пароль (от 6 до 128 символов).",
-    en: "Enter your email, 6-digit code, and new password (6–128 characters).",
+    ru: "Укажите почту, 6-значный код и новый пароль.",
+    en: "Enter your email, 6-digit code, and new password.",
   },
   INVALID_RESET_CODE: {
     ru: "Неверный или недействительный код подтверждения.",

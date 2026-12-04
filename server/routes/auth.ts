@@ -8,7 +8,8 @@ import {
   hashResetCode,
   hashSessionToken,
   MAX_PASSWORD_LENGTH,
-  MIN_PASSWORD_LENGTH,
+  passwordHashNeedsRehash,
+  validateNewPassword,
   verifyPassword,
   verifyResetCodeHash,
 } from "../crypto.ts";
@@ -52,8 +53,8 @@ const MAX_KEY_DATES_PER_USER = 20;
 // the same KDF cost as existing accounts, so response time cannot be used to
 // enumerate usernames. The plaintext is random and is not stored anywhere.
 const DUMMY_PASSWORD_HASH =
-  "pbkdf2_sha256$100000$73ff59a989f24ae0ebbddf508a06e3a5$" +
-  "174f30aa96efc9b6236ccf32cbbe26174b4ea71f480a4e5817cd8f6d25a66584b9dfdbcede44cbe8484d038ea4105cfd893f83614da627afdc10b9488ea0c95f";
+  "pbkdf2_sha256$600000$0c782f22b9876dba22c27ea450a99edd$" +
+  "b092c74839abdd4e06536c2f0354109bac9d50abfd0467cc7741d85ca70fcc3e0b3a8808c859fcc3e3e505a50366a22e1200b2ed9c8f0e419da3d9db57169abd";
 
 interface AuthRouterDeps {
   db: Database.Database;
@@ -78,6 +79,42 @@ function formatUser(user: UserRecord) {
     telegram_username: user.telegram_username || null,
     onboarding_completed: Boolean(user.onboarding_completed_at),
   };
+}
+
+/**
+ * Replaces a pre-600k PBKDF2 record after the password has just been verified.
+ * The conditional UPDATE protects a password that was changed concurrently:
+ * if another request already wrote a new hash, the old password must not open a
+ * fresh session. A successful concurrent login that rehashed the same password
+ * is harmless, so the latest hash is verified once more before rejecting.
+ */
+async function upgradePasswordHashIfNeeded(
+  db: Database.Database,
+  user: UserRecord,
+  password: string
+): Promise<boolean> {
+  if (!passwordHashNeedsRehash(user.password_hash)) return true;
+
+  try {
+    const upgraded = await hashPassword(password);
+    const result = db
+      .prepare("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?")
+      .run(upgraded, user.id, user.password_hash);
+    if (result.changes > 0) {
+      user.password_hash = upgraded;
+      return true;
+    }
+
+    const latest = db
+      .prepare("SELECT password_hash FROM users WHERE id = ?")
+      .get(user.id) as { password_hash: string } | undefined;
+    return Boolean(latest && (await verifyPassword(password, latest.password_hash)));
+  } catch (error) {
+    // The original hash is still valid. A failed upgrade must not turn a
+    // correct sign-in into a 500; the next successful login will retry it.
+    console.error("[auth] password hash upgrade failed:", error);
+    return true;
+  }
 }
 
 function normalizeBio(raw: unknown): string | null {
@@ -283,15 +320,18 @@ export function createAuthRouter({
         return;
       }
 
-      if (
-        typeof password !== "string" ||
-        password.length < MIN_PASSWORD_LENGTH ||
-        password.length > MAX_PASSWORD_LENGTH
-      ) {
+      if (typeof password !== "string") {
         res.status(400).json({
           code: "INVALID_PASSWORD",
-          detail: `Пароль должен содержать от ${MIN_PASSWORD_LENGTH} до ${MAX_PASSWORD_LENGTH} символов.`,
+          detail: "Укажите пароль.",
         });
+        return;
+      }
+      const passwordPolicyError = validateNewPassword(password, {
+        username: cleanUsername,
+      });
+      if (passwordPolicyError) {
+        res.status(400).json(passwordPolicyError);
         return;
       }
 
@@ -438,6 +478,16 @@ export function createAuthRouter({
             return;
           }
           loginFailureGate.recordFailure(req);
+          res.status(401).json({
+            code: "INVALID_CREDENTIALS",
+            detail: "Неверное имя пользователя или пароль.",
+          });
+          return;
+        }
+
+        // Upgrade the stored hash before issuing a session. The password is
+        // unchanged; only the KDF parameters move to the current defaults.
+        if (!(await upgradePasswordHashIfNeeded(db, user, password))) {
           res.status(401).json({
             code: "INVALID_CREDENTIALS",
             detail: "Неверное имя пользователя или пароль.",
@@ -1064,13 +1114,11 @@ export function createAuthRouter({
         const { current_password, new_password } = req.body || {};
         if (
           typeof current_password !== "string" ||
-          typeof new_password !== "string" ||
-          new_password.length < MIN_PASSWORD_LENGTH ||
-          new_password.length > MAX_PASSWORD_LENGTH
+          typeof new_password !== "string"
         ) {
           res.status(400).json({
             code: "INVALID_PASSWORD",
-            detail: `Пароль должен содержать от ${MIN_PASSWORD_LENGTH} до ${MAX_PASSWORD_LENGTH} символов.`,
+            detail: "Укажите текущий и новый пароль.",
           });
           return;
         }
@@ -1080,6 +1128,15 @@ export function createAuthRouter({
           | undefined;
         if (!current) {
           res.status(401).json({ code: "UNAUTHORIZED", detail: "Пользователь не найден." });
+          return;
+        }
+
+        const passwordPolicyError = validateNewPassword(new_password, {
+          username: current.username,
+          email: current.email || undefined,
+        });
+        if (passwordPolicyError) {
+          res.status(400).json(passwordPolicyError);
           return;
         }
 
@@ -1307,14 +1364,21 @@ export function createAuthRouter({
         !cleanEmail ||
         !EMAIL_REGEX.test(cleanEmail) ||
         !/^\d{6}$/.test(cleanCode) ||
-        typeof new_password !== "string" ||
-        new_password.length < MIN_PASSWORD_LENGTH ||
-        new_password.length > MAX_PASSWORD_LENGTH
+        typeof new_password !== "string"
       ) {
         res.status(400).json({
           code: "INVALID_RESET_INPUT",
-          detail: `Укажите почту, 6-значный код и новый пароль (от ${MIN_PASSWORD_LENGTH} до ${MAX_PASSWORD_LENGTH} символов).`,
+          detail: "Укажите почту, 6-значный код и новый пароль.",
         });
+        return;
+      }
+
+      // Validate the prospective password before looking the email up, so an
+      // unknown address and a known address with a weak password cannot be
+      // distinguished by the error response.
+      const passwordPolicyError = validateNewPassword(new_password);
+      if (passwordPolicyError) {
+        res.status(400).json(passwordPolicyError);
         return;
       }
 

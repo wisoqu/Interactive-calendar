@@ -60,7 +60,7 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "telegram_username": "@ivan_petrov"
   }
   ```
-* **Validation**: `username` 3–50 chars (case-insensitive unique), `password` 6–128 chars, optional `email` (case-insensitive unique when provided), optional `telegram_username` (a leading `@` is stripped; 5–32 Latin letters, digits or `_`, starting with a letter), and `invite_code` only when `REGISTRATION_MODE=invite`. Unknown fields (for example `role` or `is_admin`) are rejected with `400 UNKNOWN_FIELD`; no role is accepted by registration.
+* **Validation**: `username` 3–50 chars (case-insensitive unique), `password` 10–128 chars, optional `email` (case-insensitive unique when provided), optional `telegram_username` (a leading `@` is stripped; 5–32 Latin letters, digits or `_`, starting with a letter), and `invite_code` only when `REGISTRATION_MODE=invite`. A new password is rejected with `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG` or `400 PASSWORD_TOO_WEAK` when it is a common password, a sequence/repetition, all digits, or the account's own username/email local part. Unknown fields (for example `role` or `is_admin`) are rejected with `400 UNKNOWN_FIELD`; no role is accepted by registration.
 * **Registration modes**: `open` (default), `invite` (wrong/missing code → `400 INVALID_INVITE_CODE`), `closed` (→ `403 REGISTRATION_CLOSED`). Existing users are unaffected.
 * **Session on success**: registration also creates a normal HttpOnly `session_id` session. The SPA immediately shows the onboarding/profile screen and then the calendar; a separate login round-trip is not required. The response includes `bio`, `birth_date` and `onboarding_completed: false`.
 * **Response (201 Created)**:
@@ -228,7 +228,7 @@ Titles are 1–80 characters, `date_at` is a real `YYYY-MM-DD` between 1900 and 
     "new_password": "NewSecurePassword456"
   }
   ```
-* **Behavior**: Verifies 6-digit OTP SHA-256 hash & 15-minute expiry. Locks out the OTP after **5 failed attempts** (`429`, `code: "RESET_CODE_LOCKED"`). On success, updates the PBKDF2 password hash, marks the code as used, and atomically revokes all active sessions for the user.
+* **Behavior**: Verifies 6-digit OTP SHA-256 hash & 15-minute expiry. Locks out the OTP after **5 failed attempts** (`429`, `code: "RESET_CODE_LOCKED"`). The prospective password must satisfy the same 10–128 character/new-password policy as registration (`PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`, `PASSWORD_TOO_WEAK`) before the email is looked up, so a weak-password error cannot be used for email enumeration. On success, updates the PBKDF2 password hash (600,000 iterations), marks the code as used, and atomically revokes all active sessions for the user.
 * **Response (200 OK)**:
   ```json
   {
