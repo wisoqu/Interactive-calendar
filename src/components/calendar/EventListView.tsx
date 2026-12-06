@@ -6,7 +6,9 @@ import { isMultiDayEvent } from "../../utils/calendarDate.ts";
 import { localeFor } from "../../i18n/languages.ts";
 import { eventColorOption } from "../../utils/eventColors.ts";
 
-type ListFilter = "upcoming" | "all" | "past";
+export type EventListFilter = "upcoming" | "all" | "past";
+
+type ListFilter = EventListFilter;
 
 interface EventListViewProps {
   events: CalendarEvent[];
@@ -16,6 +18,9 @@ interface EventListViewProps {
   t: Translations;
   onEdit: (ev: CalendarEvent) => void;
   onDelete: (eventId: string) => void;
+  /** Optional controlled filter so the page can label what will be printed. */
+  filter?: ListFilter;
+  onFilterChange?: (filter: ListFilter) => void;
 }
 
 export const EventListView: React.FC<EventListViewProps> = ({
@@ -26,8 +31,15 @@ export const EventListView: React.FC<EventListViewProps> = ({
   t,
   onEdit,
   onDelete,
+  filter: controlledFilter,
+  onFilterChange,
 }) => {
-  const [filter, setFilter] = useState<ListFilter>("upcoming");
+  const [internalFilter, setInternalFilter] = useState<ListFilter>("upcoming");
+  const filter = controlledFilter ?? internalFilter;
+  const setFilter = (next: ListFilter) => {
+    if (onFilterChange) onFilterChange(next);
+    else setInternalFilter(next);
+  };
 
   if (loading) {
     return (

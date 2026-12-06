@@ -33,7 +33,10 @@ import { CalendarFeedCard } from "../components/calendar/CalendarFeedCard.tsx";
 import { SchedulePhotoBar } from "../components/calendar/SchedulePhotoBar.tsx";
 import { BirthdayStrip } from "../components/calendar/BirthdayStrip.tsx";
 import { SchedulePhotoDialog } from "../components/calendar/SchedulePhotoDialog.tsx";
-import { EventListView } from "../components/calendar/EventListView.tsx";
+import {
+  EventListView,
+  type EventListFilter,
+} from "../components/calendar/EventListView.tsx";
 import { EVENT_TYPE_OPTIONS } from "../utils/eventTypes.ts";
 import {
   Calendar as CalendarIcon,
@@ -95,6 +98,7 @@ export const CalendarPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
 
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [listFilter, setListFilter] = useState<EventListFilter>("upcoming");
   const [typeFilter, setTypeFilter] = useState<EventType | "all">("all");
   const [currentDate, setCurrentDate] = useState(new Date());
 
@@ -497,15 +501,19 @@ export const CalendarPage: React.FC = () => {
   }[viewMode];
   const printPeriodLabel =
     viewMode === "grid"
-      ? `${getMonthName(currentDate, lang)} ${currentDate.getFullYear()}`
-      : `${weekDays[0].toLocaleDateString(locale, {
-          day: "numeric",
-          month: "short",
-        })} – ${weekDays[6].toLocaleDateString(locale, {
-          day: "numeric",
-          month: "short",
-          year: "numeric",
-        })}`;
+      ? // getMonthName already includes the year.
+        getMonthName(currentDate, lang)
+      : viewMode === "list"
+        ? // The list is not tied to the visible week; label its active filter.
+          { upcoming: t.upcoming, all: t.all_events, past: t.past }[listFilter]
+        : `${weekDays[0].toLocaleDateString(locale, {
+            day: "numeric",
+            month: "short",
+          })} – ${weekDays[6].toLocaleDateString(locale, {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+          })}`;
 
   const viewButtonClass = (mode: ViewMode) =>
     `calendar-view-tab flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-bold transition-colors sm:min-h-0 sm:rounded-full sm:px-3 sm:text-xs ${
@@ -555,6 +563,7 @@ export const CalendarPage: React.FC = () => {
             onClick={() => window.print()}
             className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white px-4 py-2.5 text-xs font-bold text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:w-auto print:hidden"
             title={t.print_schedule}
+            aria-label={t.print_schedule}
           >
             <Printer className="h-4 w-4" />
             <span>{t.print_schedule}</span>
@@ -815,6 +824,8 @@ export const CalendarPage: React.FC = () => {
           canManage={canManage}
           lang={lang}
           t={t}
+          filter={listFilter}
+          onFilterChange={setListFilter}
           onEdit={handleOpenEditForm}
           onDelete={handleDelete}
         />

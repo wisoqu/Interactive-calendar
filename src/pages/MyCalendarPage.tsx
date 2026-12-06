@@ -467,13 +467,15 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
             <span className="hidden lg:inline">{t.schedule_import}</span>
           </button>
           <button
+            id="print-my-calendar-btn"
             type="button"
             onClick={() => window.print()}
-            className="hidden min-h-10 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:inline-flex sm:min-h-10 print:hidden"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:min-h-10 sm:px-3 print:hidden"
             title={t.print_schedule}
+            aria-label={t.print_schedule}
           >
             <Printer className="h-3.5 w-3.5" />
-            {t.print_schedule}
+            <span className="hidden sm:inline">{t.print_schedule}</span>
           </button>
           <button
             type="button"
@@ -742,7 +744,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
       )}
 
       {view === "day" && dayItems.length === 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 print:hidden">
           <button
             type="button"
             onClick={() => openEditor(anchor, new Date().getHours())}
