@@ -374,6 +374,57 @@ async function main() {
     window.matchMedia = originalMatchMedia;
   });
 
+  await step("Printing is landscape, marginless and keeps the selected calendar view", () => {
+    const read = (file: string) => fs.readFileSync(path.join(process.cwd(), file), "utf8");
+    const css = read("src/index.css");
+    const pageStart = css.indexOf("\n@page {");
+    assert.ok(pageStart >= 0, "the print stylesheet declares a page box");
+    const pageRule = css.slice(pageStart, css.indexOf("}", pageStart) + 1);
+    assert.match(pageRule, /size:\s*A4 landscape/, "the calendar prints in landscape");
+    assert.match(pageRule, /margin:\s*0/, "a zero page margin suppresses browser headers/footers");
+    assert.doesNotMatch(css, /size:\s*A4 portrait/, "no portrait rule remains");
+    assert.match(
+      css,
+      /body\s*\{[\s\S]*?padding:\s*8mm 10mm !important/,
+      "body padding restores a printable margin after the page margin is zeroed"
+    );
+    assert.match(
+      css,
+      /#classroom-print-header,\s*#my-calendar-print-header\s*\{[\s\S]*?display:\s*block !important/,
+      "the two calendar pages own their paper heading"
+    );
+    assert.match(css, /#month-grid \[class\*="min-h-\[112px\]"\][\s\S]*?min-height:\s*96px !important/);
+    assert.match(css, /@media \(max-height: 260mm\)/, "the month grid tightens on a short sheet");
+    assert.match(
+      css,
+      /\.print\\:hidden\s*\{[\s\S]*?display:\s*none !important/,
+      "print:hidden wins over a display utility on the same element"
+    );
+    assert.match(css, /#root\s*\{[\s\S]*?min-height:\s*0 !important/, "the app shell does not force a blank second page");
+    assert.match(
+      css,
+      /\[data-testid="day-timeline"\] \[data-testid="day-item"\][\s\S]*?padding-top:\s*1px !important/,
+      "a one-hour event keeps its title and time inside the printed card"
+    );
+
+    const day = read("src/components/calendar/DayTimeline.tsx");
+    assert.match(day, /<p[^>]*print:hidden[^>]*>\s*\{t\.no_events_day_hint\}/, "the empty-day hint is a screen-only action");
+
+    const calendar = read("src/pages/CalendarPage.tsx");
+    assert.match(calendar, /viewMode === "list"[\s\S]{0,180}t\.upcoming, all: t\.all_events, past: t\.past/, "list print heading follows its filter, not a week range");
+    assert.match(calendar, /filter=\{listFilter\}/, "the printed list heading and visible filter share one state");
+    assert.match(calendar, /id="print-calendar-btn"/);
+    const personal = read("src/pages/MyCalendarPage.tsx");
+    assert.match(personal, /id="print-my-calendar-btn"/, "personal calendar can print from a phone");
+    assert.match(
+      personal,
+      /id="print-my-calendar-btn"[\s\S]*?<span className="hidden sm:inline">/,
+      "the phone print control stays an icon with an accessible label"
+    );
+    assert.match(personal, /dayItems\.length === 0[\s\S]{0,120}print:hidden/, "empty-day actions are not printed");
+    assert.match(personal, /aria-label=\{t\.print_schedule\}/);
+  });
+
   await step("Week agenda groups events by day and shows type/audience badges", async () => {
     const monday = new Date(2026, 2, 2);
     const tuesday = new Date(2026, 2, 3);
@@ -1305,8 +1356,8 @@ async function main() {
     localStorage.removeItem("preferred_theme");
   });
 
-  assert.equal(passed, 22);
-  console.log("\nALL 22 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  assert.equal(passed, 23);
+  console.log("\nALL 23 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

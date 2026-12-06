@@ -141,24 +141,49 @@ body,
  * Printing a calendar should look like the selected calendar, not like a
  * screenshot of the app chrome. The page is always light (the theme provider
  * removes `dark` on beforeprint) and every internal scroll container is
- * released so all hours and all seven columns reach the paper. Portrait fits
- * month, day and week grids; the week keeps ~96px per column after the scrollers
- * are released, so no horizontal clipping remains.
+ * released so all hours and all seven columns reach the paper.
+ *
+ * The sheet is landscape: a month has seven columns, a week has seven day
+ * columns plus the hour gutter, and a day timeline is intentionally wide.
+ * Portrait made those grids either tiny or clipped.
+ *
+ * `@page { margin: 0 }` is what removes Chrome's automatic header/footer
+ * (the printed domain, URL, date and page number). The real paper margin is
+ * recreated with `body` padding, because a zero page margin means the browser
+ * has no margin box left in which to draw its own chrome.
  */
 @page {
-  size: A4 portrait;
-  margin: 8mm;
+  size: A4 landscape;
+  margin: 0;
 }
 
 @media print {
+  /* Belt-and-braces: Tailwind's generated `print:hidden` must beat a
+     display utility from the same element (flex/inline-flex/block). */
+  .print\:hidden {
+    display: none !important;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 0 !important;
+  }
+
   html,
   body {
     background: #fff !important;
     color: #000 !important;
+    width: 100% !important;
   }
 
   body {
-    min-height: 0;
+    margin: 0 !important;
+    /* Keep content away from the printer's non-printable edge, but let the
+       page itself stay margin-less so no browser header/footer is drawn. */
+    padding: 8mm 10mm !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   #app-header-nav,
@@ -178,6 +203,7 @@ body,
   #workspace-app {
     display: block !important;
     min-height: 0 !important;
+    overflow: visible !important;
     background: #fff !important;
     color: #000 !important;
   }
@@ -198,6 +224,17 @@ body,
 
   #calendar-view-container > * + * {
     margin-top: 0.5rem !important;
+  }
+
+  /* Own paper heading. It replaces the hidden screen toolbar and is not the
+     browser's URL/date footer. */
+  #classroom-print-header,
+  #my-calendar-print-header {
+    display: block !important;
+    margin: 0 0 4mm !important;
+    padding: 0 0 2mm !important;
+    break-after: avoid;
+    page-break-after: avoid;
   }
 
   /* The wrappers around month/week grids are wide enough for a phone scroll. */
@@ -233,6 +270,7 @@ body,
   [data-testid="week-timeline"],
   #week-grid,
   #month-grid {
+    overflow: visible !important;
     border: 1px solid #d4d4d8 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
@@ -241,7 +279,7 @@ body,
   /* The vertical grid is pixel-positioned in JS; on paper one hour is smaller
      but the event titles keep their own font size. */
   [data-testid="day-timeline"] {
-    --hour-height: 30px !important;
+    --hour-height: 28px !important;
     --event-min-height: 16px !important;
   }
 
@@ -252,23 +290,69 @@ body,
   }
 
   /* A month event chip can be 72px tall on screen because the grid scrolls.
-     On paper the duration bar is expendable; keeping one 24px line per event
-     prevents a busy day from pushing the six-row grid onto a second sheet. */
+     On paper the duration bar is expendable; keeping one compact line per
+     event lets a normal school month fit on one landscape sheet. */
   #month-grid button[style] {
-    min-height: 24px !important;
-    max-height: 28px !important;
+    min-height: 16px !important;
+    max-height: 18px !important;
+    padding: 0 3px !important;
+    line-height: 1.1 !important;
+  }
+
+  #month-grid [class*="h-6 w-6"] {
+    height: 18px !important;
+    width: 18px !important;
+    font-size: 10px !important;
+  }
+
+  #month-grid [class*="pb-1"] {
+    padding-bottom: 0 !important;
   }
 
   #month-grid button[style] > span {
     display: none !important;
   }
 
-  /* A month row is 112px (six rows ≈ 178mm), which fits the 281mm portrait
-     sheet together with both headings. Tighten only if the paper is short. */
+  #month-grid [class*="space-y-1"] > * + * {
+    margin-top: 1px !important;
+  }
+
+  /* Six month rows at 96px are 146mm: they leave room for both headings and
+     the body padding on a 210mm-high landscape sheet. */
   @media (max-height: 260mm) {
     #month-grid [class*="min-h-[112px]"] {
       min-height: 96px !important;
+      padding: 4px !important;
     }
+
+    #month-grid [class*="py-2.5"] {
+      padding-top: 4px !important;
+      padding-bottom: 4px !important;
+    }
+  }
+
+  [data-testid="day-timeline"] [data-testid="day-item"],
+  [data-testid="week-timeline"] [data-testid="week-item"],
+  #week-grid button[style] {
+    padding-top: 1px !important;
+    padding-bottom: 1px !important;
+    padding-inline: 4px !important;
+  }
+
+  /* A one-hour lesson is 28px tall on paper. Its second line is a hint, not
+     the title: never let it push the title out of the card or clip a time
+     label in half. */
+  [data-testid="day-timeline"] [data-testid="day-item"] .line-clamp-2,
+  [data-testid="week-timeline"] [data-testid="week-item"] .line-clamp-2,
+  #week-grid button[style] .truncate {
+    -webkit-line-clamp: 1 !important;
+  }
+
+  [data-testid="day-timeline"] [data-testid="day-item"] [class*="mt-0.5"],
+  [data-testid="week-timeline"] [data-testid="week-item"] [class*="mt-0.5"],
+  #week-grid button[style] [class*="mt-0.5"] {
+    margin-top: 0 !important;
+    line-height: 1 !important;
   }
 
   [data-testid="day-timeline"] button,
@@ -278,6 +362,8 @@ body,
     font-size: 10px !important;
   }
 
+  /* Whole grids should not be split by a page break. Agenda/list cards can
+     break between cards, but never through one card. */
   [data-testid="day-timeline"],
   [data-testid="week-timeline"],
   #week-grid,
@@ -290,6 +376,27 @@ body,
   #event-list > * {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  /* The agenda can hold a whole week; compact its spacing so a normal week
+     fits one landscape sheet and an empty week does not need two. */
+  #week-agenda > div {
+    display: none !important;
+  }
+
+  #week-agenda section > div {
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
+  }
+
+  #week-agenda section > p {
+    padding-top: 3px !important;
+    padding-bottom: 3px !important;
+  }
+
+  #week-agenda section li button {
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
   }
 
   [data-testid="day-timeline"],

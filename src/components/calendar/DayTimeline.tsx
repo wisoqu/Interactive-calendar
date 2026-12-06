@@ -230,7 +230,9 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
         <div className="flex flex-col items-center gap-1 border-t border-zinc-200 px-4 py-6 text-center dark:border-zinc-800">
           <Clock className="h-5 w-5 text-zinc-300 dark:text-zinc-600" />
           <p className="text-xs font-bold text-zinc-700 dark:text-zinc-200">{t.no_events_day}</p>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t.no_events_day_hint}</p>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 print:hidden">
+            {t.no_events_day_hint}
+          </p>
         </div>
       )}
     </section>
