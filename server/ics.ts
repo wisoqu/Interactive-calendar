@@ -780,26 +780,71 @@ export function validateCalendarSourceUrl(raw: unknown): IcsUrlValidation {
   return { ok: true, url: parsed.toString() };
 }
 
-/** DNS lookup that refuses to connect to a private address. */
-function pinnedLookup(
+type PinnedLookupCallback = (
+  err: NodeJS.ErrnoException | null,
+  address: string | dns.LookupAddress[],
+  family?: number
+) => void;
+
+export type DnsLookup = (
   hostname: string,
   options: dns.LookupOptions,
-  callback: (err: NodeJS.ErrnoException | null, address: string, family: number) => void
-): void {
-  dns.lookup(hostname, { ...options, all: false }, (error, address, family) => {
-    if (error) {
-      callback(error, "", 4);
-      return;
-    }
-    if (typeof address !== "string" || isPrivateAddress(address)) {
-      const blocked: NodeJS.ErrnoException = new Error("BLOCKED_ADDRESS");
-      blocked.code = "BLOCKED_ADDRESS";
-      callback(blocked, "", 4);
-      return;
-    }
-    callback(null, address, family);
+  callback: (err: NodeJS.ErrnoException | null, addresses: dns.LookupAddress[]) => void
+) => void;
+
+const defaultDnsLookup: DnsLookup = (hostname, options, callback) => {
+  dns.lookup(hostname, { ...options, all: true }, (error, addresses) => {
+    callback(error, addresses);
   });
+};
+
+/**
+ * DNS lookup that refuses to connect to a private address.
+ *
+ * `net.connect` calls the custom lookup in two shapes: with `{ all: true }`
+ * (Node's happy-eyeballs path, the default since Node 20) it expects an array
+ * of `{ address, family }`, and with `all: false` it expects `(address, family)`.
+ * Returning a string for the array shape makes Node throw
+ * `ERR_INVALID_IP_ADDRESS` before a single byte is sent, so both branches are
+ * handled explicitly here.
+ */
+export function createPinnedLookup(resolve: DnsLookup = defaultDnsLookup) {
+  return function pinnedLookup(
+    hostname: string,
+    options: dns.LookupOptions,
+    callback: PinnedLookupCallback
+  ): void {
+    const wantsAll = options.all === true;
+    resolve(hostname, { ...options, all: true }, (error, addresses) => {
+      if (error) {
+        if (wantsAll) callback(error, []);
+        else callback(error, "", 4);
+        return;
+      }
+      const publicAddresses = (addresses || []).filter(
+        (entry) => entry && typeof entry.address === "string" && !isPrivateAddress(entry.address)
+      );
+      if (publicAddresses.length === 0) {
+        const blocked: NodeJS.ErrnoException = new Error("BLOCKED_ADDRESS");
+        blocked.code = "BLOCKED_ADDRESS";
+        if (wantsAll) callback(blocked, []);
+        else callback(blocked, "", 4);
+        return;
+      }
+      if (wantsAll) {
+        callback(null, publicAddresses);
+        return;
+      }
+      // Prefer IPv4 when the host publishes both families: small VPS images
+      // often have an AAAA record but no working IPv6 route.
+      const chosen =
+        publicAddresses.find((entry) => entry.family === 4) || publicAddresses[0];
+      callback(null, chosen.address, chosen.family);
+    });
+  };
 }
+
+const pinnedLookup = createPinnedLookup();
 
 export interface FetchIcsResult {
   body: string;

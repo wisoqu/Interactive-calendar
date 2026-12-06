@@ -618,6 +618,12 @@ export interface Translations {
   subscription_never_synced: string;
   subscription_error: string;
   subscription_error_hint: string;
+  subscription_error_link: string;
+  subscription_error_access: string;
+  subscription_error_network: string;
+  subscription_error_remote: string;
+  subscription_error_format: string;
+  subscription_error_too_large: string;
   subscription_secret_warning: string;
   how_to_get_ics: string;
   how_to_get_ics_google: string;

@@ -338,7 +338,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
     setSourcesError(null);
     const result = await apiClient.addCalendarSource({ url, name: name || undefined });
     if (!result.sync.ok) {
-      setSourcesError(t.subscription_error_hint);
+      setSourcesError(result.sync.error || t.subscription_error_hint);
     }
     await load();
   };
@@ -348,7 +348,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
     setSourcesError(null);
     try {
       const result = await apiClient.syncCalendarSource(sourceId);
-      if (!result.sync.ok) setSourcesError(t.subscription_error_hint);
+      if (!result.sync.ok) setSourcesError(result.sync.error || t.subscription_error_hint);
       await load();
     } catch (err) {
       setSourcesError(getLocalizedApiError(err, lang, t.error_generic));
