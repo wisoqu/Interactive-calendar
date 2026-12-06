@@ -31,7 +31,7 @@ sudo bash /opt/interactive-calendar/update.sh
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health/db
-# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":17}
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":18}
 
 cd /opt/interactive-calendar
 docker compose ps
@@ -41,12 +41,12 @@ docker compose logs --tail=120
 Признаки успешного обновления:
 
 * контейнер в состоянии `healthy`;
-* `schema_version` равен **17**;
+* `schema_version` равен **18**;
 * в логах нет `SQLITE_ERROR`, `Migration failed` или циклических перезапусков;
 * существующие пользователи входят, группы и события на месте, история чата и личных сообщений доступна;
 * вкладка «Хранилище» открывается и позволяет создать карточку; у старых групп она пустая.
 
-Версия схемы ниже 17 означает, что контейнер работает на старом образе или миграция не выполнилась. Проверьте, что `git log -1` показывает новый коммит, и пересоберите: `docker compose up -d --build`.
+Версия схемы ниже 18 означает, что контейнер работает на старом образе или миграция не выполнилась. Проверьте, что `git log -1` показывает новый коммит, и пересоберите: `docker compose up -d --build`.
 
 ## Первое обновление со старой версии
 
