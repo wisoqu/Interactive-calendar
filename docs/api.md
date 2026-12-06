@@ -657,7 +657,7 @@ Web Push is optional and self-contained: the server stores browser subscriptions
 ## 9. Health & Error Format
 
 * `GET /api/health` (alias `/health`) -> `{ "status": "healthy", "timestamp": "..." }` (`Cache-Control: no-store`)
-* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 17 }` (used by Docker healthcheck and `install.sh`)
+* `GET /api/health/db` (alias `/health/db`) -> `{ "status": "healthy", "database": "sqlite", "connection": "ok", "schema_version": 18 }` (used by Docker healthcheck and `install.sh`)
 * `GET /security.txt` and `GET /.well-known/security.txt` -> RFC 9116 contact (`text/plain`, `Cache-Control: public, max-age=3600`), never the SPA fallback.
 * Malformed JSON returns `400 INVALID_JSON`; bodies above `256kb` return `413 PAYLOAD_TOO_LARGE`; profile/key-date and normal chat routes keep this small limit, while photo uploads (`chat/messages` and `schedule` POST) accept up to `6mb` JSON and Nginx caps bodies at `8M`:
   ```json

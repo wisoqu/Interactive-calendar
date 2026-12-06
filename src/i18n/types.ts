@@ -673,6 +673,13 @@ export interface Translations {
   store_title_required: string;
   store_choose_file: string;
   store_link_invalid: string;
+  store_paste_hint: string;
+  store_paste_empty: string;
+  store_pasted_file: string;
+  store_cubes_hint: string;
+  store_shake: string;
+  store_view_cubes: string;
+  store_cubes_overflow: string;
   ics_import_title: string;
   ics_import_short: string;
   ics_import_desc: string;

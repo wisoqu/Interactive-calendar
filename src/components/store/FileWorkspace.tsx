@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Boxes,
+  ClipboardPaste,
   Download,
   FileImage,
   FileText,
   FolderOpen,
   Link2,
+  List as ListIcon,
   Loader2,
   Plus,
+  RotateCcw,
   Trash2,
   UploadCloud,
   X,
@@ -19,8 +23,22 @@ import { useThemeLanguage } from "../../store/ThemeLanguageContext.tsx";
 import type { Translations } from "../../i18n/types.ts";
 import { localeFor } from "../../i18n/languages.ts";
 import { getLocalizedApiError } from "../../utils/errorMessages.ts";
+import {
+  clipboardFileName,
+  extractClipboardUrl,
+  firstClipboardFile,
+  normalizeClipboardFile,
+} from "../../utils/clipboard.ts";
+
 import { ConfirmModal, type ConfirmModalState } from "../ConfirmModal.tsx";
 import { NoticeModal, type NoticeModalState } from "../NoticeModal.tsx";
+
+// Matter.js is only needed when the cube view is open; keep it out of the
+// initial bundle so opening a calendar on a phone stays fast.
+const FilePhysicsSpace = React.lazy(async () => {
+  const module = await import("./FilePhysicsSpace.tsx");
+  return { default: module.FilePhysicsSpace };
+});
 
 /** Mirrors the server allowlist so a wrong file is rejected before upload. */
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
@@ -48,6 +66,34 @@ function formatSize(bytes: number): string {
   return `${bytes} B`;
 }
 
+/** Safari/Chrome can put a WebP or GIF on the clipboard; the server stores PNG/JPEG. */
+async function prepareClipboardFile(file: File, index = 0): Promise<File> {
+  const normalized = normalizeClipboardFile(file, index);
+  if (normalized.type === "image/png" || normalized.type === "image/jpeg") return normalized;
+  if (!normalized.type.startsWith("image/") || typeof createImageBitmap !== "function") {
+    return normalized;
+  }
+  try {
+    const bitmap = await createImageBitmap(normalized);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    if (!context) return normalized;
+    context.drawImage(bitmap, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/png")
+    );
+    if (!blob) return normalized;
+    return new File([blob], clipboardFileName("", "image/png", index), {
+      type: "image/png",
+      lastModified: Date.now(),
+    });
+  } catch {
+    return normalized;
+  }
+}
+
 export const FileWorkspace: React.FC<FileWorkspaceProps> = ({
   classroomId,
   role,
@@ -69,6 +115,11 @@ export const FileWorkspace: React.FC<FileWorkspaceProps> = ({
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState<NoticeModalState | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmModalState | null>(null);
+  const [layout, setLayout] = useState<"cubes" | "list">("cubes");
+  const [shakeSignal, setShakeSignal] = useState(0);
+  const [pasteBusy, setPasteBusy] = useState(false);
+  const [pasteFieldOpen, setPasteFieldOpen] = useState(false);
+  const [cubeCount, setCubeCount] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(
@@ -104,22 +155,143 @@ export const FileWorkspace: React.FC<FileWorkspaceProps> = ({
     onCountChange?.(files.length);
   }, [files.length, onCountChange]);
 
-  const chooseFile = (picked: File | null) => {
-    if (!picked) return;
+  const chooseFile = useCallback(
+    (picked: File | null, suggestedTitle?: string) => {
+      if (!picked) return;
+      setError(null);
+      if (picked.size > MAX_FILE_BYTES) {
+        setError(t.store_file_too_large);
+        return;
+      }
+      if (!ALLOWED_EXTENSIONS.test(picked.name)) {
+        setError(t.store_file_unsupported);
+        return;
+      }
+      setFile(picked);
+      setMode("file");
+      setFormOpen(true);
+      setPasteFieldOpen(false);
+      setTitle((current) =>
+        current.trim() ? current : suggestedTitle || picked.name.replace(/\.[^.]+$/, "").slice(0, 120)
+      );
+    },
+    [t.store_file_too_large, t.store_file_unsupported]
+  );
+
+  const openLinkForm = useCallback((value: string) => {
     setError(null);
-    if (picked.size > MAX_FILE_BYTES) {
-      setError(t.store_file_too_large);
-      return;
-    }
-    if (!ALLOWED_EXTENSIONS.test(picked.name)) {
-      setError(t.store_file_unsupported);
-      return;
-    }
-    setFile(picked);
-    setMode("file");
+    setUrl(value);
+    setMode("link");
     setFormOpen(true);
-    if (!title.trim()) {
-      setTitle(picked.name.replace(/\.[^.]+$/, "").slice(0, 120));
+    setPasteFieldOpen(false);
+    try {
+      const suggested = new URL(value).hostname.replace(/^www\./, "").slice(0, 120);
+      setTitle((current) => (current.trim() ? current : suggested));
+    } catch {
+      /* The submit handler reports an invalid link. */
+    }
+  }, []);
+
+  /** Handles text/URI-list links and clipboard files from paste or drop. */
+  const processClipboardData = useCallback(
+    (data: DataTransfer | null | undefined): boolean => {
+      if (!data) return false;
+      const file = firstClipboardFile(data);
+      if (file) {
+        void prepareClipboardFile(file)
+          .then((prepared) => chooseFile(prepared, t.store_pasted_file))
+          .catch(() => setError(t.store_file_unsupported));
+        return true;
+      }
+      for (const type of ["text/uri-list", "text/plain", "text/html"]) {
+        const found = extractClipboardUrl(data.getData(type));
+        if (found) {
+          openLinkForm(found);
+          return true;
+        }
+      }
+      return false;
+    },
+    [chooseFile, openLinkForm, t.store_file_unsupported, t.store_pasted_file]
+  );
+
+  useEffect(() => {
+    const handlePaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      // Let the browser paste into form fields; a modal owns the shortcut otherwise.
+      if (
+        target &&
+        typeof target.closest === "function" &&
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      if (processClipboardData(event.clipboardData)) event.preventDefault();
+    };
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [processClipboardData]);
+
+  const pasteFromClipboard = async () => {
+    if (pasteBusy) return;
+    setError(null);
+    setPasteBusy(true);
+    let handled = false;
+    try {
+      const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+      if (clipboard?.read) {
+        try {
+          const items = await clipboard.read();
+          for (let index = 0; index < items.length && !handled; index += 1) {
+            const item = items[index];
+            const fileType = item.types.find(
+              (type) => type.startsWith("image/") || type === "application/pdf"
+            );
+            if (fileType) {
+              const blob = await item.getType(fileType);
+              const prepared = await prepareClipboardFile(
+                new File([blob], clipboardFileName("", fileType, index), { type: fileType }),
+                index
+              );
+              chooseFile(prepared, t.store_pasted_file);
+              handled = true;
+              break;
+            }
+            if (item.types.includes("text/plain")) {
+              const text = await (await item.getType("text/plain")).text();
+              const found = extractClipboardUrl(text);
+              if (found) {
+                openLinkForm(found);
+                handled = true;
+              }
+            }
+          }
+        } catch {
+          /* Permission denied or an unsupported clipboard item; try readText. */
+        }
+      }
+      if (!handled && clipboard?.readText) {
+        try {
+          const text = await clipboard.readText();
+          const found = extractClipboardUrl(text);
+          if (found) {
+            openLinkForm(found);
+            handled = true;
+          }
+        } catch {
+          /* Ignore and offer the manual paste field below. */
+        }
+      }
+      if (!handled) {
+        setPasteFieldOpen(true);
+        setError(t.store_paste_empty);
+      }
+    } catch {
+      setPasteFieldOpen(true);
+      setError(t.store_paste_empty);
+    } finally {
+      setPasteBusy(false);
     }
   };
 
@@ -205,6 +377,13 @@ export const FileWorkspace: React.FC<FileWorkspaceProps> = ({
     return t.store_expires_in.replace("{n}", String(days));
   };
 
+  const shownCubeCount = cubeCount > 0 ? cubeCount : files.length;
+
+  const openEntry = (entry: StoreFile) => {
+    const href = entry.kind === "link" ? entry.url : entry.content_url;
+    if (href) window.open(href, "_blank", "noopener,noreferrer");
+  };
+
   return (
     <div id="store-files-view" className="space-y-4">
       <div
@@ -217,22 +396,9 @@ export const FileWorkspace: React.FC<FileWorkspaceProps> = ({
         onDrop={(event) => {
           event.preventDefault();
           setDragging(false);
-          const droppedFile = event.dataTransfer.files?.[0];
-          if (droppedFile) {
-            chooseFile(droppedFile);
-            return;
-          }
-          // Dragging a link from a browser address bar or another page puts
+          // Dropping a link from a browser address bar or another page puts
           // text/uri-list on the dataTransfer, not a File object.
-          const droppedUrl =
-            event.dataTransfer.getData("text/uri-list") ||
-            event.dataTransfer.getData("text/plain");
-          if (/^https?:\/\//i.test(droppedUrl.trim())) {
-            setMode("link");
-            setUrl(droppedUrl.trim());
-            setFormOpen(true);
-            setError(null);
-          }
+          processClipboardData(event.dataTransfer);
         }}
         className={`rounded-[26px] border-2 border-dashed p-5 text-center transition ${
           dragging
@@ -260,18 +426,68 @@ export const FileWorkspace: React.FC<FileWorkspaceProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setMode("link");
-              setFormOpen(true);
-              setError(null);
-            }}
+            onClick={() => openLinkForm("")}
             className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-300 bg-white px-4 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
           >
             <Link2 className="h-3.5 w-3.5" />
             {t.store_add_link}
           </button>
+          <button
+            type="button"
+            id="store-paste-button"
+            onClick={() => void pasteFromClipboard()}
+            disabled={pasteBusy}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-900/15 bg-zinc-100 px-4 text-xs font-bold text-zinc-800 transition hover:bg-zinc-200 disabled:opacity-60 dark:border-zinc-100/20 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+          >
+            {pasteBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <ClipboardPaste className="h-3.5 w-3.5" />
+            )}
+            {t.paste_from_clipboard}
+          </button>
         </div>
-        <p className="mt-2 text-[10px] font-semibold text-zinc-400 dark:text-zinc-500">
+        {pasteFieldOpen && (
+          <div className="mx-auto mt-2 flex max-w-md items-center gap-1.5">
+            <input
+              id="store-paste-input"
+              autoFocus
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+              onPaste={(event) => {
+                if (processClipboardData(event.clipboardData)) event.preventDefault();
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                const found = extractClipboardUrl(url);
+                if (found) openLinkForm(found);
+                else setError(t.store_paste_empty);
+              }}
+              placeholder="https://"
+              aria-label={t.store_link_url}
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              className="min-h-11 min-w-0 flex-1 rounded-xl border border-zinc-200 bg-white px-3 text-base text-zinc-900 outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 sm:text-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const found = extractClipboardUrl(url);
+                if (found) openLinkForm(found);
+                else setError(t.store_paste_empty);
+              }}
+              className="min-h-11 rounded-xl bg-zinc-900 px-3 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900"
+            >
+              {t.store_add_link}
+            </button>
+          </div>
+        )}
+        <p className="mx-auto mt-2 max-w-md text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
+          {t.store_paste_hint}
+        </p>
+        <p className="mt-1 text-[10px] font-semibold text-zinc-400 dark:text-zinc-500">
           {t.store_retention_hint}
         </p>
         <input
@@ -420,7 +636,84 @@ export const FileWorkspace: React.FC<FileWorkspaceProps> = ({
           </p>
         </div>
       ) : (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <>
+          {layout === "cubes" ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[20px] border border-zinc-200 bg-white/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900/50">
+                <p className="min-w-[200px] flex-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  {t.store_cubes_hint}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    id="store-shake-btn"
+                    onClick={() => setShakeSignal((value) => value + 1)}
+                    className="inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 motion-reduce:hidden dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {t.store_shake}
+                  </button>
+                  <div
+                    role="group"
+                    aria-label={t.store_view_cubes}
+                    className="flex rounded-full border border-zinc-200 bg-zinc-100/70 p-0.5 dark:border-zinc-700 dark:bg-zinc-800/70"
+                  >
+                    <button
+                      type="button"
+                      id="store-layout-cubes"
+                      aria-pressed={layout === "cubes"}
+                      onClick={() => setLayout("cubes")}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-zinc-900 transition dark:text-zinc-50"
+                    >
+                      <Boxes className="h-3.5 w-3.5" />
+                      {t.store_view_cubes}
+                    </button>
+                    <button
+                      type="button"
+                      id="store-layout-list"
+                      aria-pressed={false}
+                      onClick={() => setLayout("list")}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-zinc-500 transition hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    >
+                      <ListIcon className="h-3.5 w-3.5" />
+                      {t.list}
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <React.Suspense
+                fallback={
+                  <div className="h-[430px] animate-pulse rounded-[28px] border border-zinc-200 bg-white/60 sm:h-[540px] dark:border-zinc-800 dark:bg-zinc-900/60" />
+                }
+              >
+                <FilePhysicsSpace
+                  files={files}
+                  canDelete={canDelete}
+                  onOpen={openEntry}
+                  onDelete={requestDelete}
+                  shakeSignal={shakeSignal}
+                  lang={lang}
+                  t={t}
+                  onVisibleCountChange={setCubeCount}
+                />
+              </React.Suspense>
+              {files.length > shownCubeCount && (
+                <p className="text-center text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                  {t.store_cubes_overflow
+                    .replace("{n}", String(shownCubeCount))
+                    .replace("{total}", String(files.length))}{" "}
+                  <button
+                    type="button"
+                    onClick={() => setLayout("list")}
+                    className="underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100"
+                  >
+                    {t.list}
+                  </button>
+                </p>
+              )}
+            </>
+          ) : (
+        <ul id="store-files-list" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {files.map((entry) => {
             const href = entry.kind === "link" ? entry.url : entry.content_url;
             return (
@@ -523,6 +816,8 @@ export const FileWorkspace: React.FC<FileWorkspaceProps> = ({
             );
           })}
         </ul>
+          )}
+        </>
       )}
 
       <ConfirmModal
