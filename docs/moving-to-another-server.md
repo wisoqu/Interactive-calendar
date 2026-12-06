@@ -56,7 +56,7 @@ docker compose up -d --build
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health/db
-# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":17}
+# {"status":"healthy","database":"sqlite","connection":"ok","schema_version":18}
 
 sqlite3 /opt/interactive-calendar/data/calendar_db.sqlite 'PRAGMA integrity_check;'
 # ok

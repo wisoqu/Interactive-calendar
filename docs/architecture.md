@@ -38,7 +38,7 @@ The project is built around a lightweight, single-runtime modular TypeScript sta
 │  state · DM preferences · class_chat_mutes · class_board_   │
 │  items · event_reminders · ICS tokens · push subscriptions  │
 │  key dates · expiring photos · birthday_notifications       │
-│                    schema_migrations (v17)                   │
+│                    schema_migrations (v18)                   │
 │        Persisted in ./data/calendar_db.sqlite + avatars/    │
 └─────────────────────────────────────────────────────────────┘
 ```

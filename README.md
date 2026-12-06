@@ -4,7 +4,7 @@
 
 > **Документация:** [оглавление](docs/README.md) · [обновление сервера](docs/UPDATING.md) · [архитектура](docs/architecture.md) · [API](docs/api.md) · [модель данных](docs/domain-model.md) · [чат](docs/chat.md)
 >
-> **Текущее состояние:** схема БД **v18** · интерфейс на **7 языках** (включая RTL) · **102** автотеста (72 API + 30 DOM) и **94** проверки установщика.
+> **Текущее состояние:** схема БД **v18** · интерфейс на **7 языках** (включая RTL) · **104** автотеста (74 API + 30 DOM) и **94** проверки установщика.
 
 <details>
 <summary><b>Содержание</b></summary>
@@ -123,7 +123,7 @@
 - `push_subscriptions` — Web Push-подписки браузеров (`endpoint` уникален, ключи `p256dh`/`auth`, лимит 20 устройств на пользователя).
 - `app_settings` — служебные настройки экземпляра (в частности, VAPID-ключи, если они не заданы в окружении).
 - `telegram_links` / `telegram_link_codes` — необязательная привязка личного Telegram-чата (режим и время дайджеста) и одноразовые коды на 10 минут; удаляются вместе с аккаунтом.
-- `schema_migrations` — журнал применённых миграций (`version`, `name`, `applied_at`); текущая версия — **17**.
+- `schema_migrations` — журнал применённых миграций (`version`, `name`, `applied_at`); текущая версия — **18**.
 
 Схема обновляется версионированными миграциями из `server/migrations.ts`; журнал применённых версий хранится в `schema_migrations`, текущая версия видна в `GET /api/health/db` (`schema_version`).
 
@@ -235,7 +235,7 @@ git pull --ff-only
 docker compose up -d --build
 curl -fsS http://127.0.0.1:3000/api/health/db
 ```
-После этого `update.sh` появится в репозитории, и дальше можно обновляться одной командой. Ожидаемый `schema_version` после обновления — **17**.
+После этого `update.sh` появится в репозитории, и дальше можно обновляться одной командой. Ожидаемый `schema_version` после обновления — **18**.
 
 **Когда всё-таки нужен `install.sh`:**
 
@@ -475,7 +475,7 @@ bash /opt/interactive-calendar/install.sh --domain calendar.example.ru --email a
 ```bash
 curl -fsS https://ваш-домен/api/health
 curl -fsS https://ваш-домен/api/health/db
-# ожидается "status":"healthy" и "schema_version":17
+# ожидается "status":"healthy" и "schema_version":18
 ```
 
 ---
@@ -536,6 +536,7 @@ npm start
 | [`docs/deployment.md`](docs/deployment.md) | Docker-образ, переменные `.env`, Nginx/Certbot, бэкапы и диагностика |
 | [`docs/chat.md`](docs/chat.md) | Polling-архитектура чата, mute/block и аудит потребления памяти |
 | [`docs/security.md`](docs/security.md) | Модель безопасности, CORS/same-origin, брутфорс, cookie и аудит статики |
+| [`docs/security-audit-2026-12-06.md`](docs/security-audit-2026-12-06.md) | Аудит кода и живой площадки 06.12.2026: находки, приоритеты и проверки |
 | [`docs/decisions.md`](docs/decisions.md) | ADR: почему выбраны SQLite, cookie-сессии, RBAC, Node 24 и polling |
 | [`docs/mobile-ui-2026-11-28.md`](docs/mobile-ui-2026-11-28.md) | Нижняя навигация Android, контраст событий и мобильная полировка |
 
@@ -561,7 +562,7 @@ Interactive-calendar/
 │   │       ├── WeekGridView.tsx       # Неделя: пропорциональные высоты и дорожки пересечений
 │   │       └── MonthGridView.tsx      # Месяц: чипы событий по длительности
 │   ├── pages/                         # Экраны: вход, обзор групп, календарь, хранилище, участники, настройки
-│   ├── i18n/                          # 7 словарей по 683 ключа, языки и resolveLanguage
+│   ├── i18n/                          # 7 словарей по 689 ключей, языки и resolveLanguage
 │   ├── store/                         # Контексты сессии и языка/темы (7 языков, RTL, Light/Dark)
 │   ├── utils/                         # Даты, ошибки API, геометрия, раскладка недели, реакции, push, хранилище
 │   ├── types.ts                       # Типы сущностей предметной области
@@ -571,7 +572,7 @@ Interactive-calendar/
 │   ├── types.ts                       # Общие типы запросов/ответов и ролей
 │   ├── crypto.ts                      # Асинхронный PBKDF2-SHA256, OTP-хеширование, генераторы ID
 │   ├── db.ts                          # Инициализация SQLite (WAL, FK ON DELETE CASCADE), очистка
-│   ├── migrations.ts                  # Версионированные миграции до schema_version 17
+│   ├── migrations.ts                  # Версионированные миграции до schema_version 18
 │   ├── mailer.ts                      # Отправка SMTP-писем (RU/EN) с таймаутами
 │   ├── middleware.ts                  # Сессии (HttpOnly + SameSite=Strict), same-origin policy, rate limit, RBAC
 │   ├── presence.ts                    # Присутствие с записью last_seen_at не чаще раза в 30 с
