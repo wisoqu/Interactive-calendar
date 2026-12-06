@@ -1474,8 +1474,168 @@ async function main() {
     assert.match(files, /text\/uri-list/, "dragging a link from a browser creates no File");
   });
 
-  assert.equal(passed, 26);
-  console.log("\nALL 26 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  await step("Paste accepts links, image names and exposes a mobile clipboard button", async () => {
+    const { extractClipboardUrl, clipboardFileName, normalizeClipboardFile } = await import(
+      "../src/utils/clipboard.ts"
+    );
+    assert.equal(
+      extractClipboardUrl("Ссылка: https://example.com/page)."),
+      "https://example.com/page",
+      "trailing sentence punctuation is not part of the link"
+    );
+    assert.equal(
+      extractClipboardUrl('<a href="https://ya.ru/schedule?day=2">Яндекс</a>'),
+      "https://ya.ru/schedule?day=2",
+      "links inside rich HTML are understood"
+    );
+    assert.equal(extractClipboardUrl("просто текст без ссылки"), null);
+    assert.match(clipboardFileName("", "image/webp", 2), /^clipboard-\d+-2\.webp$/);
+    const unnamed = normalizeClipboardFile(
+      new File([new Uint8Array([1, 2, 3])], "image", { type: "image/png" }),
+      0
+    );
+    assert.match(unnamed.name, /\.png$/, "a clipboard image gets an extension for the server");
+
+    const files = fs.readFileSync(
+      path.join(process.cwd(), "src/components/store/FileWorkspace.tsx"),
+      "utf8"
+    );
+    assert.match(files, /id="store-paste-button"/, "phones get an explicit paste action");
+    assert.match(files, /addEventListener\("paste"/, "Ctrl+V and ⌘V work outside form fields");
+    assert.match(files, /navigator\.clipboard/);
+    assert.match(files, /clipboard\?\.read/, "images can be read from the clipboard");
+    assert.match(files, /store-paste-input/, "permission-denied browsers get a manual field");
+    assert.match(files, /<FilePhysicsSpace/, "the cube playground replaces the plain list");
+    assert.match(files, /id="store-layout-list"/, "the list stays available for large storage");
+  });
+
+  await step("Physics cubes keep a fixed contour and expose open/delete actions", async () => {
+    const { FilePhysicsSpace } = await import("../src/components/store/FilePhysicsSpace.tsx");
+    const widthDescriptor = Object.getOwnPropertyDescriptor(
+      window.HTMLElement.prototype,
+      "clientWidth"
+    );
+    const heightDescriptor = Object.getOwnPropertyDescriptor(
+      window.HTMLElement.prototype,
+      "clientHeight"
+    );
+    Object.defineProperty(window.HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return (this as HTMLElement).getAttribute("data-testid") === "store-cube-space" ? 820 : 0;
+      },
+    });
+    Object.defineProperty(window.HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() {
+        return (this as HTMLElement).getAttribute("data-testid") === "store-cube-space" ? 540 : 0;
+      },
+    });
+    const stamp = new Date().toISOString();
+    const twoFiles: import("../src/types.ts").StoreFile[] = [
+      {
+        id: "cube-link",
+        classroom_id: "class-1",
+        uploader_id: "u1",
+        uploader_username: "owner",
+        uploader_display_name: "Owner",
+        kind: "link",
+        title: "Расписание",
+        url: "https://example.com/schedule",
+        size_bytes: 0,
+        created_at: stamp,
+        expires_at: stamp,
+      },
+      {
+        id: "cube-image",
+        classroom_id: "class-1",
+        uploader_id: "u1",
+        uploader_username: "owner",
+        uploader_display_name: "Owner",
+        kind: "image",
+        title: "Фото доски",
+        file_name: "board.png",
+        mime_type: "image/png",
+        size_bytes: 1024,
+        content_url: "/api/classrooms/class-1/files/cube-image/content",
+        created_at: stamp,
+        expires_at: stamp,
+      },
+    ];
+    let opened = "";
+    let deleted = "";
+    const view = await render(
+      <FilePhysicsSpace
+        files={twoFiles}
+        canDelete={() => true}
+        onOpen={(entry) => {
+          opened = entry.id;
+        }}
+        onDelete={(entry) => {
+          deleted = entry.id;
+        }}
+        shakeSignal={0}
+        lang="en"
+        t={en}
+      />
+    );
+    assert.ok(container.querySelector('[data-testid="store-cube-space"]'));
+    const cubes = Array.from(container.querySelectorAll("[data-file-cube]"));
+    assert.equal(cubes.length, 2, "every stored item gets a cube");
+    assert.ok(cubes[0].querySelector("[data-cube-visual]"), "the cube has a fixed visual shell");
+    assert.equal(cubes[0].getAttribute("role"), "button", "the whole cube is tappable");
+    assert.equal(cubes[0].getAttribute("tabindex"), "0");
+    const deleteButton = cubes[1].querySelector("button[aria-label]") as HTMLButtonElement;
+    assert.ok(deleteButton, "the delete action is not lost behind the physics tile");
+    await act(async () => {
+      deleteButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(deleted, "cube-image");
+    assert.equal(opened, "", "deleting does not also open the file");
+    await act(async () => {
+      cubes[0].dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(opened, "cube-link");
+    await view.unmount();
+    if (widthDescriptor) {
+      Object.defineProperty(window.HTMLElement.prototype, "clientWidth", widthDescriptor);
+    } else {
+      delete (window.HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
+    }
+    if (heightDescriptor) {
+      Object.defineProperty(window.HTMLElement.prototype, "clientHeight", heightDescriptor);
+    } else {
+      delete (window.HTMLElement.prototype as unknown as Record<string, unknown>).clientHeight;
+    }
+  });
+
+  await step("Cube helpers spread spawns, shrink crowded floors and cap throws", async () => {
+    const {
+      CUBE_MAX_VISIBLE,
+      cubeLayoutForStage,
+      cubeSpawnPosition,
+      throwCubeVelocity,
+    } = await import("../src/utils/cubePhysics.ts");
+    assert.equal(CUBE_MAX_VISIBLE, 60);
+    assert.deepEqual(cubeLayoutForStage(820, 540, 8), { size: 136, count: 8 });
+    assert.equal(cubeLayoutForStage(320, 430, 8).size, 104, "phones use smaller tiles");
+    assert.deepEqual(cubeLayoutForStage(820, 540, 60), { size: 78, count: 60 });
+    const phoneLayout = cubeLayoutForStage(390, 430, 60);
+    assert.equal(phoneLayout.size, 72);
+    assert.equal(phoneLayout.count, 25, "a phone only shows what fits on its floor");
+    assert.equal(cubeLayoutForStage(320, 430, 60).count, 20);
+    assert.ok(phoneLayout.count < 60, "the rest stays in list mode");
+    const spawn = cubeSpawnPosition(1, 820, 136);
+    assert.ok(spawn.x >= 68 && spawn.x <= 752, "the first row starts inside the side walls");
+    assert.ok(spawn.y < 0, "cubes fall in from above the stage");
+    const throwVelocity = throwCubeVelocity(5000, -5000, 0.01);
+    assert.equal(throwVelocity.vx, 2400);
+    assert.equal(throwVelocity.vy, -2400);
+    assert.deepEqual(throwCubeVelocity(0, 0, 0), { vx: 0, vy: 0 });
+  });
+
+  assert.equal(passed, 29);
+  console.log("\nALL 29 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 
