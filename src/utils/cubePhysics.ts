@@ -66,8 +66,10 @@ export function cubeSpawnPosition(
     columns === 1
       ? usable / 2
       : Math.min(usable, (column / (columns - 1)) * usable);
+  // Spawn inside the stage: the ceiling stops an upward throw immediately, so
+  // starting above it would trap the first row outside the visible area.
   return {
     x: x + size / 2,
-    y: -size / 2 - (index % 4) * 12,
+    y: size / 2 + 6 + (index % 4) * 10,
   };
 }

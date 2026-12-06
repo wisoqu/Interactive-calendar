@@ -10,6 +10,7 @@ import {
 import type { CalendarSource } from "../../types.ts";
 import type { Translations } from "../../store/ThemeLanguageContext.tsx";
 import { eventColorOption } from "../../utils/eventColors.ts";
+import { subscriptionErrorText } from "../../utils/subscriptionError.ts";
 import { localeFor, type Language } from "../../i18n/languages.ts";
 
 interface CalendarSourcesCardProps {
@@ -118,6 +119,15 @@ export const CalendarSourcesCard: React.FC<CalendarSourcesCardProps> = ({
                 const color = eventColorOption(source.color);
                 const busy = busyId === source.id;
                 const failed = source.last_sync_status === "error";
+                const errorDetail = failed
+                  ? `${t.subscription_error} · ${
+                      subscriptionErrorText(source.last_error, t) ?? t.subscription_error_hint
+                    }${
+                      source.last_error && source.last_error !== "SYNC_FAILED"
+                        ? ` (${source.last_error})`
+                        : ""
+                    }`
+                  : "";
                 return (
                   <li
                     key={source.id}
@@ -140,7 +150,7 @@ export const CalendarSourcesCard: React.FC<CalendarSourcesCardProps> = ({
                         }`}
                       >
                         {failed
-                          ? `${t.subscription_error} · ${t.subscription_error_hint}`
+                          ? errorDetail
                           : source.last_synced_at
                             ? t.subscription_last_sync.replace(
                                 "{when}",
@@ -211,14 +221,18 @@ export const CalendarSourcesCard: React.FC<CalendarSourcesCardProps> = ({
             </div>
           </form>
 
-          {(localError || error) && (
-            <p
-              role="alert"
-              className="rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700 dark:bg-rose-950/40 dark:text-rose-200"
-            >
-              {localError || error}
-            </p>
-          )}
+          {(() => {
+            const message = localError || (error ? subscriptionErrorText(error, t) || error : null);
+            if (!message) return null;
+            return (
+              <p
+                role="alert"
+                className="rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700 dark:bg-rose-950/40 dark:text-rose-200"
+              >
+                {message}
+              </p>
+            );
+          })()}
 
           <details className="rounded-xl bg-zinc-50 px-3 py-2 dark:bg-zinc-800/60">
             <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-zinc-700 dark:text-zinc-200">

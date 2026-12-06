@@ -211,7 +211,7 @@ One materialised occurrence of a subscribed calendar, replaced on every sync.
 ### BirthdayNotification (`birthday_notifications`)
 Idempotency ledger for annual birthday notifications. It stores no content and no birth year.
 * `birthday_user_id`, `recipient_id`: references `users(id) ON DELETE CASCADE`.
-* `year`: local year in `BIRTHDAY_TIMEZONE` (default `Europe/Tallinn`).
+* `year`: calendar year of the birthday being reminded about (not necessarily the year the push was sent — a reminder sent on 26 December for 2 January belongs to the next year).
 * `channel`: `push` or `email`; the composite primary key `(birthday_user_id, recipient_id, year, channel)` prevents a duplicate after a restart.
 * `delivered_at`: UTC ISO-8601 timestamp.
 * Recipients are co-members of shared groups, excluding the birthday person; hidden birthdays are skipped. Push is always attempted; email is attempted when SMTP is configured and the recipient has an address, and is recorded only after a successful send.

@@ -757,7 +757,7 @@ export const CalendarPage: React.FC = () => {
         }}
       />
 
-      <BirthdayStrip birthdays={birthdays} lang={lang} t={t} />
+      {viewMode === "list" && <BirthdayStrip birthdays={birthdays} lang={lang} t={t} />}
 
       <div
         id="calendar-period-view"

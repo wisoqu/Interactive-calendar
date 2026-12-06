@@ -156,6 +156,12 @@ export const FilePhysicsSpace: React.FC<FilePhysicsSpaceProps> = ({
         isStatic: true,
         label: "floor",
       }),
+      // A ceiling matters as much as the floor: otherwise a strong throw sends
+      // the tile off-screen and the user waits for gravity to bring it back.
+      Bodies.rectangle(stage.width / 2, -thickness / 2, stage.width + 240, thickness, {
+        isStatic: true,
+        label: "ceiling",
+      }),
       Bodies.rectangle(-thickness / 2, stage.height / 2, thickness, stage.height * 3, {
         isStatic: true,
         label: "left",
@@ -275,6 +281,12 @@ export const FilePhysicsSpace: React.FC<FilePhysicsSpaceProps> = ({
         if (body.position.y > height - half) {
           Body.setPosition(body, { x: body.position.x, y: height - half });
           Body.setVelocity(body, { x: body.velocity.x * 0.5, y: 0 });
+        } else if (body.position.y < half) {
+          Body.setPosition(body, { x: body.position.x, y: half });
+          Body.setVelocity(body, {
+            x: body.velocity.x,
+            y: Math.abs(body.velocity.y) * 0.35,
+          });
         }
         if (body.position.x < half) {
           Body.setPosition(body, { x: half, y: body.position.y });
@@ -317,7 +329,7 @@ export const FilePhysicsSpace: React.FC<FilePhysicsSpaceProps> = ({
       const cubeSize = sizeRef.current;
       const half = cubeSize / 2;
       const nextX = clamp(event.clientX - rect.left - drag.offsetX, half, Math.max(half, rect.width - half));
-      const nextY = clamp(event.clientY - rect.top - drag.offsetY, -cubeSize, Math.max(half, rect.height - half));
+      const nextY = clamp(event.clientY - rect.top - drag.offsetY, half, Math.max(half, rect.height - half));
       const now = performance.now();
       const seconds = Math.max(0.008, (now - drag.lastTime) / 1000);
       const velocity = throwCubeVelocity(nextX - drag.lastX, nextY - drag.lastY, seconds);

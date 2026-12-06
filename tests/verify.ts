@@ -15,6 +15,7 @@ import { filterProfanity } from "../server/profanity.ts";
 import type { RateLimitConfig } from "../server/types.ts";
 import { isAllowedPushEndpoint } from "../server/push.ts";
 import {
+  createPinnedLookup,
   expandIcsEvent,
   isPrivateAddress,
   parseIcsCalendar,
@@ -57,6 +58,7 @@ import {
 } from "../src/utils/calendarDate.ts";
 import { periodDirection, swipeDirection } from "../src/utils/swipe.ts";
 import { getLocalizedApiError } from "../src/utils/errorMessages.ts";
+import { subscriptionErrorText } from "../src/utils/subscriptionError.ts";
 import {
   clampCropOffset,
   clampZoom,
@@ -884,7 +886,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 683);
+      assert.equal(referenceKeys.length, 689);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -5133,7 +5135,7 @@ async function runAllTests() {
       assert.ok(pngBase64.length > 50);
     });
 
-    await runStep("Birthday notifications reach group peers once per year", async () => {
+    await runStep("Birthday reminders reach group peers one week before, once per year", async () => {
       const birthdayJar = new CookieJar();
       const peerJar = new CookieJar();
       const birthdayUser = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
@@ -5147,8 +5149,11 @@ async function runAllTests() {
       });
 
       const now = new Date();
-      const month = String(now.getUTCMonth() + 1).padStart(2, "0");
-      const day = String(now.getUTCDate()).padStart(2, "0");
+      const target = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 7)
+      );
+      const month = String(target.getUTCMonth() + 1).padStart(2, "0");
+      const day = String(target.getUTCDate()).padStart(2, "0");
       const setBirthday = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
         jar: birthdayJar,
         body: { birth_date: `2000-${month}-${day}` },
@@ -5166,6 +5171,16 @@ async function runAllTests() {
         body: { invite_code: group.data.invite_code },
       });
       assert.equal(joined.status, 200);
+
+      // Before the local morning hour the scheduler must stay silent, even on
+      // the day exactly one week before the birthday.
+      const earlyPass = await runBirthdayNotifications(
+        srv.db,
+        new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 3)),
+        { timeZone: "UTC", notifyHour: 9 }
+      );
+      assert.equal(earlyPass.birthdays, 0);
+      assert.equal(earlyPass.recipients, 0);
 
       const firstPass = await runBirthdayNotifications(srv.db, now, {
         timeZone: "UTC",
@@ -5202,24 +5217,22 @@ async function runAllTests() {
         1
       );
 
-      // Before the local morning hour the scheduler must stay silent.
-      const earlyPass = await runBirthdayNotifications(
-        srv.db,
-        new Date(Date.UTC(now.getUTCFullYear() + 1, now.getUTCMonth(), now.getUTCDate(), 3)),
-        { timeZone: "UTC", notifyHour: 9 }
-      );
-      assert.equal(earlyPass.birthdays, 0);
-      assert.equal(earlyPass.recipients, 0);
-
-      // A Feb 29 birthday is observed on Feb 28 in a non-leap year.
+      // A Feb 29 birthday is observed on Feb 28 in a non-leap year; its
+      // reminder therefore goes out on Feb 21.
       const leapBirthday = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
         jar: birthdayJar,
         body: { birth_date: "2000-02-29" },
       });
       assert.equal(leapBirthday.status, 200);
+      const tooEarlyForLeap = await runBirthdayNotifications(
+        srv.db,
+        new Date(Date.UTC(2027, 1, 20, 12)),
+        { timeZone: "UTC", notifyHour: 0 }
+      );
+      assert.equal(tooEarlyForLeap.birthdays, 0);
       const fallbackPass = await runBirthdayNotifications(
         srv.db,
-        new Date(Date.UTC(2027, 1, 28, 12)),
+        new Date(Date.UTC(2027, 1, 21, 12)),
         { timeZone: "UTC", notifyHour: 0 }
       );
       assert.equal(fallbackPass.birthdays, 1);
@@ -6621,6 +6634,59 @@ async function runAllTests() {
       assert.equal(isPrivateAddress("::1"), true);
       assert.equal(isPrivateAddress("fd00::1"), true);
       assert.equal(isPrivateAddress("2001:4860:4860::8888"), false);
+    });
+
+    await runStep("DNS pinning honours both Node lookup shapes", () => {
+      const answers = [
+        { address: "2a00:1450:4010:c0e::64", family: 6 },
+        { address: "142.250.74.100", family: 4 },
+      ];
+      const lookup = createPinnedLookup((_hostname, _options, callback) => callback(null, answers));
+
+      let arrayResult: unknown;
+      lookup("calendar.google.com", { all: true }, (error, address) => {
+        assert.equal(error, null);
+        arrayResult = address;
+      });
+      assert.ok(
+        Array.isArray(arrayResult),
+        "all:true must receive an array, otherwise Node throws ERR_INVALID_IP_ADDRESS"
+      );
+      assert.deepEqual(arrayResult, answers);
+
+      let singleAddress = "";
+      let singleFamily = 0;
+      lookup("calendar.google.com", { all: false }, (error, address, family) => {
+        assert.equal(error, null);
+        assert.equal(typeof address, "string");
+        singleAddress = address as string;
+        singleFamily = family as number;
+      });
+      assert.equal(singleAddress, "142.250.74.100", "IPv4 is preferred when both families exist");
+      assert.equal(singleFamily, 4);
+
+      const blockedLookup = createPinnedLookup((_hostname, _options, callback) =>
+        callback(null, [{ address: "127.0.0.1", family: 4 }])
+      );
+      let blockedCode = "";
+      blockedLookup("rebind.example.com", { all: true }, (error) => {
+        blockedCode = error?.code || "";
+      });
+      assert.equal(blockedCode, "BLOCKED_ADDRESS");
+    });
+
+    await runStep("Subscription failures explain what to fix", () => {
+      const t = translationDict.ru;
+      assert.match(subscriptionErrorText("ICS_HTTP_404", t) || "", /Скопируйте адрес iCal/);
+      assert.match(subscriptionErrorText("ICS_HTTP_403", t) || "", /Включите публикацию/);
+      assert.match(subscriptionErrorText("ICS_HTTP_503", t) || "", /503/);
+      assert.match(subscriptionErrorText("ICS_NOT_A_CALENDAR", t) || "", /файл \.ics/);
+      assert.match(subscriptionErrorText("ICS_TOO_LARGE", t) || "", /5 МБ/);
+      assert.match(subscriptionErrorText("ECONNRESET", t) || "", /связаться/);
+      assert.match(subscriptionErrorText("ETIMEDOUT", t) || "", /связаться/);
+      assert.match(subscriptionErrorText("BLOCKED_ADDRESS", t) || "", /Скопируйте адрес/);
+      assert.equal(subscriptionErrorText("SYNC_FAILED", t), null);
+      assert.equal(subscriptionErrorText(null, t), null);
     });
 
     await runStep("Personal calendar keeps private events private and overlays state per user", async () => {

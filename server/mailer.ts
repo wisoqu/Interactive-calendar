@@ -222,14 +222,14 @@ export async function sendBirthdayEmail(
     await transporter.sendMail({
       from,
       to: safeHeader(toEmail),
-      subject: safeHeader(`🎂 День рождения: ${birthdayName}`),
-      text: `Здравствуйте, ${recipientName}!\n\nСегодня день рождения у ${birthdayName}${classroomName ? ` — группа «${classroomName}»` : ""}. Не забудьте поздравить!\n\nInteractive Calendar`,
+      subject: safeHeader(`🎂 Скоро день рождения: ${birthdayName}`),
+      text: `Здравствуйте, ${recipientName}!\n\nЧерез неделю день рождения у ${birthdayName}${classroomName ? ` — группа «${classroomName}»` : ""}. Самое время подготовить поздравление!\n\nInteractive Calendar`,
       html: `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; padding: 24px; background-color: #f4f4f5; color: #18181b;">
           <div style="max-width: 480px; margin: 0 auto; background: #ffffff; border: 2px solid #18181b; padding: 28px;">
-            <h2 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 800;">🎂 День рождения</h2>
+            <h2 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 800;">🎂 Скоро день рождения</h2>
             <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5;">Здравствуйте, <strong>${safeRecipient}</strong>!</p>
-            <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5;">Сегодня день рождения у <strong>${safeBirthday}</strong>${safeClassroom ? ` — группа <strong>«${safeClassroom}»</strong>` : ""}. Не забудьте поздравить!</p>
+            <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5;">Через неделю день рождения у <strong>${safeBirthday}</strong>${safeClassroom ? ` — группа <strong>«${safeClassroom}»</strong>` : ""}. Самое время подготовить поздравление!</p>
             <p style="margin: 16px 0 0 0; font-size: 12px; color: #71717a;">Interactive Calendar</p>
           </div>
         </div>
