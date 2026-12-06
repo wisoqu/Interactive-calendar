@@ -31,6 +31,7 @@ import {
   storeImageDataUrl,
 } from "../images.ts";
 import { notifyClassMessage } from "../notifications.ts";
+import { filterProfanity } from "../profanity.ts";
 import {
   EVENT_TYPE_COLORS,
   EVENT_TYPES,
@@ -568,6 +569,7 @@ export function createClassroomRouter({
           "max_members",
           "chat_enabled",
           "members_can_create_events",
+          "profanity_filter_enabled",
         ])
       )
         return;
@@ -579,6 +581,7 @@ export function createClassroomRouter({
         max_members,
         chat_enabled,
         members_can_create_events,
+        profanity_filter_enabled,
       } = req.body || {};
 
       let nextName = classroom.name;
@@ -615,12 +618,17 @@ export function createClassroomRouter({
         members_can_create_events,
         classroom.members_can_create_events
       );
+      const updatedProfanityFilter = parseBooleanFlag(
+        profanity_filter_enabled,
+        classroom.profanity_filter_enabled
+      );
       const nowIso = new Date().toISOString();
 
       db.prepare(
         `UPDATE classrooms
          SET name = ?, description = ?, is_closed = ?, max_members = ?,
-             chat_enabled = ?, members_can_create_events = ?, updated_at = ?
+             chat_enabled = ?, members_can_create_events = ?,
+             profanity_filter_enabled = ?, updated_at = ?
          WHERE id = ?`
       ).run(
         nextName,
@@ -629,6 +637,7 @@ export function createClassroomRouter({
         updatedCap,
         updatedChat,
         updatedMemberEvents,
+        updatedProfanityFilter,
         nowIso,
         classroom.id
       );
@@ -641,10 +650,37 @@ export function createClassroomRouter({
         max_members: updatedCap,
         chat_enabled: updatedChat,
         members_can_create_events: updatedMemberEvents,
+        profanity_filter_enabled: updatedProfanityFilter,
         updated_at: nowIso,
       };
 
       res.json(formatClassroomResponse(freshClassroom, "owner"));
+    }
+  );
+
+  // Rotate the invite code. The old code stops working immediately, which is
+  // the point: an accidentally published link can be revoked without deleting
+  // the group or removing existing members.
+  router.post(
+    "/:classroom_id/invite-code/regenerate",
+    authenticateUser,
+    loadClassroomMember,
+    requireClassroomRole(["owner"], "Пересоздать код приглашения может только владелец группы."),
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const classroom = req.classroom!;
+      const nextCode = generateUniqueInviteCode(db);
+      db.prepare("UPDATE classrooms SET invite_code = ?, updated_at = ? WHERE id = ?").run(
+        nextCode,
+        new Date().toISOString(),
+        classroom.id
+      );
+      const fresh = getClassroomWithMeta(db, classroom.id);
+      if (!fresh) {
+        res.status(404).json({ code: "CLASSROOM_NOT_FOUND", detail: "Группа не найдена." });
+        return;
+      }
+      res.json(formatClassroomResponse(fresh, "owner"));
     }
   );
 
@@ -657,6 +693,17 @@ export function createClassroomRouter({
     (rawReq, res) => {
       const req = rawReq as AppRequest;
       const classroomId = req.classroom!.id;
+      const uploadedFiles = new Set<string>();
+      const uploadRows = db
+        .prepare(
+          `SELECT image_path AS file_path FROM messages WHERE classroom_id = ? AND image_path IS NOT NULL
+           UNION ALL
+           SELECT file_path FROM class_schedule_images WHERE classroom_id = ? AND file_path IS NOT NULL
+           UNION ALL
+           SELECT file_path FROM class_files WHERE classroom_id = ? AND file_path IS NOT NULL`
+        )
+        .all(classroomId, classroomId, classroomId) as Array<{ file_path: string }>;
+      for (const row of uploadRows) uploadedFiles.add(row.file_path);
 
       db.transaction(() => {
         const eventIds = (
@@ -669,6 +716,10 @@ export function createClassroomRouter({
         db.prepare("DELETE FROM members WHERE classroom_id = ?").run(classroomId);
         db.prepare("DELETE FROM classrooms WHERE id = ?").run(classroomId);
       })();
+
+      // Cascade deletes drop the rows; the bytes live outside SQLite and are
+      // removed best-effort so a deleted group leaves no photos on disk.
+      for (const filePath of uploadedFiles) removeStoredImage(uploadDir, filePath);
 
       res.json({ success: true, message: "Класс и все связанные записи удалены." });
     }
@@ -687,6 +738,7 @@ export function createClassroomRouter({
                 u.avatar_version, u.last_seen_at, u.bio,
                 u.birth_date, u.birthday_visible,
                 CASE WHEN ? = m.user_id THEN 'owner' ELSE m.role END as role,
+                m.status_label,
                 m.created_at
          FROM members m
          LEFT JOIN users u ON u.id = m.user_id
@@ -704,6 +756,7 @@ export function createClassroomRouter({
         birth_date: string | null;
         birthday_visible: number | null;
         role: MemberRole;
+        status_label: string | null;
         created_at: string;
       }>;
 
@@ -878,6 +931,17 @@ export function createClassroomRouter({
           };
         }
 
+        if (Number(targetUser.allow_group_add ?? 1) === 0) {
+          return {
+            ok: false,
+            status: 403,
+            body: {
+              code: "USER_ADD_DISABLED",
+              detail: "Этот пользователь запретил добавлять себя в группы. Попросите его вступить по коду приглашения.",
+            },
+          };
+        }
+
         const banned = db
           .prepare("SELECT 1 AS found FROM classroom_bans WHERE classroom_id = ? AND user_id = ?")
           .get(classroomId, targetUser.id) as { found: number } | undefined;
@@ -941,6 +1005,7 @@ export function createClassroomRouter({
             username: targetUser.username,
             display_name: targetUser.display_name || targetUser.username,
             role,
+            status_label: null,
             created_at: nowIso,
           },
         };
@@ -959,13 +1024,22 @@ export function createClassroomRouter({
     "/:classroom_id/members/:member_id",
     authenticateUser,
     loadClassroomMember,
-    requireClassroomRole(["owner"], "Изменять роли участников может только владелец группы."),
     (rawReq, res) => {
       const req = rawReq as AppRequest;
-      if (!rejectUnknownFields(req, res, ["role"])) return;
+      if (!rejectUnknownFields(req, res, ["role", "status_label"])) return;
       const classroom = req.classroom!;
       const { member_id } = req.params;
-      const { role } = req.body || {};
+      const body = (req.body || {}) as Record<string, unknown>;
+      const roleProvided = Object.prototype.hasOwnProperty.call(body, "role");
+      const statusProvided = Object.prototype.hasOwnProperty.call(body, "status_label");
+
+      if (!roleProvided && !statusProvided) {
+        res.status(400).json({
+          code: "INVALID_INPUT",
+          detail: "Укажите роль или статус, который нужно изменить.",
+        });
+        return;
+      }
 
       const targetMember = db
         .prepare("SELECT * FROM members WHERE id = ? AND classroom_id = ?")
@@ -979,23 +1053,68 @@ export function createClassroomRouter({
         return;
       }
 
-      if (targetMember.role === "owner" || targetMember.user_id === classroom.owner_id) {
-        res.status(400).json({
-          code: "OWNER_IMMUTABLE",
-          detail: "Роль владельца группы не может быть изменена.",
-        });
-        return;
+      let nextRole = targetMember.role;
+      if (roleProvided) {
+        if (req.callerRole !== "owner") {
+          res.status(403).json({
+            code: "FORBIDDEN_OWNER_ONLY",
+            detail: "Изменять роли участников может только владелец группы.",
+          });
+          return;
+        }
+        if (targetMember.role === "owner" || targetMember.user_id === classroom.owner_id) {
+          res.status(400).json({
+            code: "OWNER_IMMUTABLE",
+            detail: "Роль владельца группы не может быть изменена.",
+          });
+          return;
+        }
+        if (body.role !== "admin" && body.role !== "member") {
+          res.status(400).json({
+            code: "INVALID_ROLE",
+            detail: "Роль должна быть 'admin' или 'member'.",
+          });
+          return;
+        }
+        nextRole = body.role;
       }
 
-      if (role !== "admin" && role !== "member") {
-        res.status(400).json({
-          code: "INVALID_ROLE",
-          detail: "Роль должна быть 'admin' или 'member'.",
-        });
-        return;
+      let nextStatus = targetMember.status_label || null;
+      if (statusProvided) {
+        const canEditStatus =
+          req.callerRole === "owner" ||
+          req.callerRole === "admin" ||
+          targetMember.user_id === req.user!.id;
+        if (!canEditStatus) {
+          res.status(403).json({
+            code: "FORBIDDEN_STATUS",
+            detail: "Статус другого участника могут менять только владелец и администраторы.",
+          });
+          return;
+        }
+        if (body.status_label === null || body.status_label === "") {
+          nextStatus = null;
+        } else if (
+          typeof body.status_label === "string" &&
+          body.status_label.trim().length <= 40 &&
+          !/[\x00-\x1F\x7F]/.test(body.status_label)
+        ) {
+          const cleaned = body.status_label.trim().replace(/\s+/g, " ");
+          nextStatus = cleaned.length > 0 ? cleaned : null;
+        } else {
+          res.status(400).json({
+            code: "INVALID_STATUS",
+            detail: "Статус должен быть не длиннее 40 символов и без служебных символов.",
+          });
+          return;
+        }
       }
 
-      db.prepare("UPDATE members SET role = ? WHERE id = ?").run(role, member_id);
+      db.prepare("UPDATE members SET role = ?, status_label = ? WHERE id = ?").run(
+        nextRole,
+        nextStatus,
+        member_id
+      );
 
       const u = db
         .prepare("SELECT username, display_name FROM users WHERE id = ?")
@@ -1006,7 +1125,8 @@ export function createClassroomRouter({
         user_id: targetMember.user_id,
         username: u ? u.username : "unknown",
         display_name: u ? u.display_name || u.username : "unknown",
-        role,
+        role: nextRole,
+        status_label: nextStatus,
         created_at: targetMember.created_at,
       });
     }
@@ -1367,7 +1487,13 @@ export function createClassroomRouter({
       }
 
       const rawBody = req.body?.body;
-      const body = typeof rawBody === "string" ? rawBody.replace(/\r\n/g, "\n").trim() : "";
+      const normalizedBody =
+        typeof rawBody === "string" ? rawBody.replace(/\r\n/g, "\n").trim() : "";
+      const filtered =
+        Number(classroom.profanity_filter_enabled ?? 1) !== 0
+          ? filterProfanity(normalizedBody)
+          : { text: normalizedBody, count: 0 };
+      const body = filtered.text;
       if (
         body.length > MAX_CHAT_MESSAGE_LENGTH ||
         /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(body)
@@ -1448,7 +1574,11 @@ export function createClassroomRouter({
         senderName: req.user!.display_name || req.user!.username,
         body: row.body || "Фото",
       });
-      res.status(201).json(formatChatMessage(row));
+      res.status(201).json({
+        ...formatChatMessage(row),
+        profanity_filtered: filtered.count > 0,
+        profanity_filtered_count: filtered.count,
+      });
     }
   );
 

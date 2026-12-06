@@ -125,6 +125,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const [classPhoto, setClassPhoto] = useState<string | null>(null);
   const [classPhotoBusy, setClassPhotoBusy] = useState(false);
   const [classError, setClassError] = useState<string | null>(null);
+  const [classWarning, setClassWarning] = useState<string | null>(null);
 
   // Direct messages
   const [conversations, setConversations] = useState<DirectConversation[]>([]);
@@ -831,6 +832,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
     setClassSending(true);
     setClassError(null);
+    setClassWarning(null);
     try {
       const message = await apiClient.sendChatMessage(classroomId, body, classPhoto);
       setClassMessages((prev) => {
@@ -838,6 +840,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         return [...prev, message];
       });
       latestClassIdRef.current = message.id;
+      if (message.profanity_filtered) {
+        setClassWarning(
+          t.chat_profanity_warning.replace(
+            "{n}",
+            String(message.profanity_filtered_count || 1)
+          )
+        );
+      }
       setClassDraft("");
       setClassPhoto(null);
       scrollToBottom();
@@ -1790,6 +1800,24 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           )}
         </div>
 
+        {classWarning && tab === "class" && (
+          <div
+            id="chat-profanity-warning"
+            className="mx-3 mb-2 flex items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-50/90 p-2.5 text-[11px] font-semibold text-amber-900 backdrop-blur-sm dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">{classWarning}</span>
+            <button
+              type="button"
+              onClick={() => setClassWarning(null)}
+              className="shrink-0 rounded-full px-1 text-amber-700 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-900/40"
+              aria-label={t.close}
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         {activeError && (
           <div className="mx-3 mb-2 flex items-start gap-2 rounded-2xl border border-red-600/30 bg-red-50/80 p-2.5 text-[11px] font-semibold text-red-800 backdrop-blur-sm dark:bg-red-950/40 dark:text-red-300">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -1859,6 +1887,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                 onChange={(event) => {
                   setClassDraft(event.target.value);
                   if (classError) setClassError(null);
+                  if (classWarning) setClassWarning(null);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey) {

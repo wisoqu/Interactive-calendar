@@ -68,6 +68,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const [bio, setBio] = useState(user.bio || "");
   const [birthDate, setBirthDate] = useState(user.birth_date || "");
   const [birthdayVisible, setBirthdayVisible] = useState(user.birthday_visible !== false);
+  const [allowGroupAdd, setAllowGroupAdd] = useState(user.allow_group_add !== false);
   const [telegramUsername, setTelegramUsername] = useState(user.telegram_username || "");
   const [telegramError, setTelegramError] = useState<string | undefined>(undefined);
   const [pendingClose, setPendingClose] = useState(false);
@@ -102,6 +103,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     bio.trim() !== (user.bio || "") ||
     birthDate !== (user.birth_date || "") ||
     birthdayVisible !== (user.birthday_visible !== false) ||
+    allowGroupAdd !== (user.allow_group_add !== false) ||
     cleanTelegram !== (user.telegram_username || "");
 
   const requestClose = () => {
@@ -130,6 +132,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     setBio(user.bio || "");
     setBirthDate(user.birth_date || "");
     setBirthdayVisible(user.birthday_visible !== false);
+    setAllowGroupAdd(user.allow_group_add !== false);
     setTelegramUsername(user.telegram_username || "");
     setTelegramError(undefined);
     setPendingClose(false);
@@ -235,6 +238,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const bioChanged = cleanBio !== (user.bio || "");
   const birthDateChanged = birthDate !== (user.birth_date || "");
   const birthdayVisibleChanged = birthdayVisible !== (user.birthday_visible !== false);
+  const allowGroupAddChanged = allowGroupAdd !== (user.allow_group_add !== false);
   const telegramChanged = cleanTelegram !== (user.telegram_username || "");
 
   const validateProfile = () => {
@@ -289,11 +293,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
         ...(bioChanged ? { bio: cleanBio || null } : {}),
         ...(birthDateChanged ? { birth_date: birthDate || null } : {}),
         ...(birthdayVisibleChanged ? { birthday_visible: birthdayVisible } : {}),
+        ...(allowGroupAddChanged ? { allow_group_add: allowGroupAdd } : {}),
         ...(telegramChanged ? { telegram_username: cleanTelegram || null } : {}),
       });
       setDisplayName(displayNameOf(updated));
       setUsername(updated.username);
       setBirthdayVisible(updated.birthday_visible !== false);
+      setAllowGroupAdd(updated.allow_group_add !== false);
       setTelegramUsername(updated.telegram_username || "");
       await refreshUser();
       await refreshClassrooms();
@@ -757,6 +763,26 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                     </span>
                     <span className="mt-0.5 block text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
                       {t.birthday_visible_help}
+                    </span>
+                  </span>
+                </label>
+                <label
+                  htmlFor="account-allow-group-add"
+                  className="mt-2 flex cursor-pointer items-start gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-3 dark:border-zinc-700/70 dark:bg-zinc-800/40"
+                >
+                  <input
+                    id="account-allow-group-add"
+                    type="checkbox"
+                    checked={allowGroupAdd}
+                    onChange={(event) => setAllowGroupAdd(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-zinc-900 dark:accent-zinc-100"
+                  />
+                  <span>
+                    <span className="block text-[11px] font-bold text-zinc-800 dark:text-zinc-200">
+                      {t.allow_group_add_label}
+                    </span>
+                    <span className="mt-0.5 block text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                      {t.allow_group_add_help}
                     </span>
                   </span>
                 </label>

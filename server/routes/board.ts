@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import express from "express";
 import type Database from "better-sqlite3";
 import {
@@ -411,6 +412,122 @@ export function createBoardRouter({ db, enableRateLimit, rateLimits }: BoardRout
       }
 
       res.json(listBoardItems(db, classroomId).map(formatBoardItem));
+    }
+  );
+
+  router.get(
+    "/:classroom_id/board/links",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const rows = db
+        .prepare(
+          `SELECT id, classroom_id, from_item_id, to_item_id, created_at
+           FROM class_board_links
+           WHERE classroom_id = ?
+           ORDER BY created_at ASC`
+        )
+        .all(req.classroom!.id) as Array<{
+        id: string;
+        classroom_id: string;
+        from_item_id: string;
+        to_item_id: string;
+        created_at: string;
+      }>;
+      res.json(rows);
+    }
+  );
+
+  router.post(
+    "/:classroom_id/board/links",
+    authenticateUser,
+    loadClassroomMember,
+    mutateLimiter,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["from_item_id", "to_item_id"])) return;
+      const classroomId = req.classroom!.id;
+      const fromItemId = req.body?.from_item_id;
+      const toItemId = req.body?.to_item_id;
+      if (
+        typeof fromItemId !== "string" ||
+        typeof toItemId !== "string" ||
+        !fromItemId ||
+        !toItemId ||
+        fromItemId === toItemId
+      ) {
+        res.status(400).json({
+          code: "INVALID_LINK",
+          detail: "Связка должна соединять две разные карточки этой группы.",
+        });
+        return;
+      }
+      const from = loadBoardItem(db, classroomId, fromItemId);
+      const to = loadBoardItem(db, classroomId, toItemId);
+      if (!from || !to) {
+        res.status(404).json({
+          code: "BOARD_ITEM_NOT_FOUND",
+          detail: "Одна из карточек не найдена в этой группе.",
+        });
+        return;
+      }
+      const existing = db
+        .prepare(
+          `SELECT id, classroom_id, from_item_id, to_item_id, created_at
+           FROM class_board_links
+           WHERE classroom_id = ? AND
+             ((from_item_id = ? AND to_item_id = ?) OR
+              (from_item_id = ? AND to_item_id = ?))`
+        )
+        .get(classroomId, fromItemId, toItemId, toItemId, fromItemId) as
+        | { id: string; classroom_id: string; from_item_id: string; to_item_id: string; created_at: string }
+        | undefined;
+      if (existing) {
+        res.json(existing);
+        return;
+      }
+      const { count } = db
+        .prepare("SELECT COUNT(*) AS count FROM class_board_links WHERE classroom_id = ?")
+        .get(classroomId) as { count: number };
+      if (count >= 500) {
+        res.status(400).json({
+          code: "TOO_MANY_LINKS",
+          detail: "В группе уже слишком много связок. Удалите лишние.",
+        });
+        return;
+      }
+      const link = {
+        id: "blk_" + crypto.randomBytes(10).toString("hex"),
+        classroom_id: classroomId,
+        from_item_id: fromItemId,
+        to_item_id: toItemId,
+        created_at: new Date().toISOString(),
+      };
+      db.prepare(
+        `INSERT INTO class_board_links
+           (id, classroom_id, from_item_id, to_item_id, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      ).run(link.id, link.classroom_id, link.from_item_id, link.to_item_id, link.created_at);
+      res.status(201).json(link);
+    }
+  );
+
+  router.delete(
+    "/:classroom_id/board/links/:link_id",
+    authenticateUser,
+    loadClassroomMember,
+    mutateLimiter,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const result = db
+        .prepare("DELETE FROM class_board_links WHERE id = ? AND classroom_id = ?")
+        .run(req.params.link_id, req.classroom!.id);
+      if (result.changes === 0) {
+        res.status(404).json({ code: "LINK_NOT_FOUND", detail: "Связка не найдена." });
+        return;
+      }
+      res.json({ success: true, message: "Связка удалена." });
     }
   );
 

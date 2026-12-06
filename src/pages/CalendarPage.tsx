@@ -532,10 +532,7 @@ export const CalendarPage: React.FC = () => {
         <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
           {t.classroom_events}
         </p>
-        <h1 className="mt-0.5 text-xl font-extrabold tracking-tight text-black">
-          {currentClassroom.name}
-        </h1>
-        <p className="mt-0.5 text-[11px] font-bold text-zinc-600">
+        <p className="mt-0.5 text-[13px] font-extrabold tracking-tight text-black">
           {printPeriodLabel} · {printViewLabel}
         </p>
       </div>
@@ -831,6 +828,33 @@ export const CalendarPage: React.FC = () => {
         />
       )}
 
+      </div>
+
+      <div
+        id="classroom-print-footer"
+        className="hidden break-inside-avoid border-t border-zinc-400 pt-2 print:block"
+      >
+        <div className="flex items-end justify-between gap-6">
+          <div className="min-w-0">
+            <p className="text-[9px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
+              {t.classroom_events}
+            </p>
+            <p className="mt-0.5 truncate text-sm font-extrabold text-black">
+              {currentClassroom.name}
+            </p>
+            <p className="text-[10px] font-semibold text-zinc-600">
+              {printPeriodLabel} · {printViewLabel}
+            </p>
+          </div>
+          <div className="shrink-0 text-[10px] font-semibold text-zinc-700">
+            <p>
+              {t.print_signature}: ______________________
+            </p>
+            <p className="mt-1.5">
+              {t.print_date}: «____» ____________ 20___
+            </p>
+          </div>
+        </div>
       </div>
 
       <CalendarFeedCard collapsible />

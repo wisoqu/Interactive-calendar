@@ -3,6 +3,8 @@ import type {
   BirthdayOccurrence,
   BoardItem,
   BoardItemKind,
+  BoardLink,
+  StoreFile,
   CalendarEvent,
   ChatMessage,
   ReactionCode,
@@ -81,6 +83,17 @@ export interface ClassroomPatchPayload {
   max_members?: number;
   chat_enabled?: boolean;
   members_can_create_events?: boolean;
+  profanity_filter_enabled?: boolean;
+}
+
+export interface StoreFilePayload {
+  kind: "link" | "file";
+  title: string;
+  description?: string | null;
+  url?: string;
+  data_url?: string;
+  file_name?: string;
+  mime_type?: string;
 }
 
 export interface BoardItemPayload {
@@ -285,6 +298,7 @@ export const apiClient = {
     birth_date?: string | null;
     birthday_visible?: boolean;
     telegram_username?: string | null;
+    allow_group_add?: boolean;
   }): Promise<User> {
     return request<User>("/auth/me", {
       method: "PATCH",
@@ -443,6 +457,23 @@ export const apiClient = {
     return request<ClassMember>(`/classrooms/${classroomId}/members/${memberId}`, {
       method: "PATCH",
       body: JSON.stringify({ role }),
+    });
+  },
+
+  async updateMemberStatus(
+    classroomId: string,
+    memberId: string,
+    statusLabel: string | null
+  ): Promise<ClassMember> {
+    return request<ClassMember>(`/classrooms/${classroomId}/members/${memberId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status_label: statusLabel }),
+    });
+  },
+
+  async regenerateInviteCode(classroomId: string): Promise<Classroom> {
+    return request<Classroom>(`/classrooms/${classroomId}/invite-code/regenerate`, {
+      method: "POST",
     });
   },
 
@@ -829,6 +860,51 @@ export const apiClient = {
     });
   },
 
+  async listBoardLinks(classroomId: string, signal?: AbortSignal): Promise<BoardLink[]> {
+    return request<BoardLink[]>(`/classrooms/${classroomId}/board/links`, {
+      method: "GET",
+      signal,
+    });
+  },
+
+  async createBoardLink(
+    classroomId: string,
+    fromItemId: string,
+    toItemId: string
+  ): Promise<BoardLink> {
+    return request<BoardLink>(`/classrooms/${classroomId}/board/links`, {
+      method: "POST",
+      body: JSON.stringify({ from_item_id: fromItemId, to_item_id: toItemId }),
+    });
+  },
+
+  async deleteBoardLink(classroomId: string, linkId: string): Promise<ApiMessageResponse> {
+    return request<ApiMessageResponse>(`/classrooms/${classroomId}/board/links/${linkId}`, {
+      method: "DELETE",
+    });
+  },
+
+  // Shared file workspace: every item expires after 30 days.
+  async listStoreFiles(classroomId: string, signal?: AbortSignal): Promise<StoreFile[]> {
+    return request<StoreFile[]>(`/classrooms/${classroomId}/files`, {
+      method: "GET",
+      signal,
+    });
+  },
+
+  async createStoreFile(classroomId: string, payload: StoreFilePayload): Promise<StoreFile> {
+    return request<StoreFile>(`/classrooms/${classroomId}/files`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteStoreFile(classroomId: string, fileId: string): Promise<ApiMessageResponse> {
+    return request<ApiMessageResponse>(`/classrooms/${classroomId}/files/${fileId}`, {
+      method: "DELETE",
+    });
+  },
+
   // Push notifications
   async pushPublicKey(): Promise<{ public_key: string }> {
     return request<{ public_key: string }>("/push/public-key", { method: "GET" });
@@ -879,6 +955,13 @@ export const apiClient = {
     return request<{ item: CalendarItem }>(`/my/items/${kind}/${encodeURIComponent(id)}`, {
       method: "GET",
       signal,
+    });
+  },
+
+  async importIcs(ics: string): Promise<{ imported: number; skipped: number; total: number }> {
+    return request<{ imported: number; skipped: number; total: number }>("/my/import/ics", {
+      method: "POST",
+      body: JSON.stringify({ ics }),
     });
   },
 

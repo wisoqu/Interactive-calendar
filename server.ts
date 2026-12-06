@@ -23,6 +23,7 @@ import { createDirectMessageRouter } from "./server/routes/directMessages.ts";
 import { createPushRouter } from "./server/routes/push.ts";
 import { createCalendarFeedRouter, createIcsRouter } from "./server/routes/calendar.ts";
 import { createBoardRouter } from "./server/routes/board.ts";
+import { createStoreFilesRouter } from "./server/routes/storeFiles.ts";
 import { createMyCalendarRouter } from "./server/routes/myCalendar.ts";
 import { createTelegramRouter } from "./server/routes/telegram.ts";
 import { startReminderScheduler } from "./server/reminders.ts";
@@ -30,6 +31,7 @@ import { startBirthdayScheduler } from "./server/birthdays.ts";
 import { startCalendarSyncScheduler } from "./server/personalCalendar.ts";
 import { startTelegramScheduler } from "./server/telegram.ts";
 import { cleanupExpiredImages } from "./server/images.ts";
+import { cleanupExpiredStoreFiles } from "./server/storeFiles.ts";
 import type { RateLimitConfig, ServerOptions } from "./server/types.ts";
 
 export { initDatabase, hashPassword, verifyPassword };
@@ -100,6 +102,7 @@ export async function createServerApp(options: ServerOptions = {}) {
   // Remove photos whose retention window has passed even if nobody opens chat.
   try {
     cleanupExpiredImages(sqliteDb, uploadDir);
+    cleanupExpiredStoreFiles(sqliteDb, uploadDir);
   } catch (err) {
     console.error("[Images] Ошибка стартовой очистки фотографий:", err);
   }
@@ -110,6 +113,7 @@ export async function createServerApp(options: ServerOptions = {}) {
     try {
       cleanupExpiredAuthRecords(sqliteDb);
       cleanupExpiredImages(sqliteDb, uploadDir);
+      cleanupExpiredStoreFiles(sqliteDb, uploadDir);
     } catch (err) {
       console.error("[SQLite] Ошибка фоновой очистки записей:", err);
     }
@@ -228,6 +232,12 @@ export async function createServerApp(options: ServerOptions = {}) {
     uploadDir,
   });
   const boardRouter = createBoardRouter({ db: sqliteDb, enableRateLimit, rateLimits });
+  const storeFilesRouter = createStoreFilesRouter({
+    db: sqliteDb,
+    enableRateLimit,
+    rateLimits,
+    uploadDir,
+  });
 
   app.use("/auth", authRouter);
   app.use("/api/auth", authRouter);
@@ -273,6 +283,8 @@ export async function createServerApp(options: ServerOptions = {}) {
   app.use("/api/classrooms", classroomRouter);
   app.use("/classrooms", boardRouter);
   app.use("/api/classrooms", boardRouter);
+  app.use("/classrooms", storeFilesRouter);
+  app.use("/api/classrooms", storeFilesRouter);
   app.use("/dm", directMessageRouter);
   app.use("/api/dm", directMessageRouter);
 

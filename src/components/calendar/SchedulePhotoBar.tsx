@@ -33,11 +33,25 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
   const locale = localeFor(lang);
   const byDate = new Map(images.map((image) => [image.date_at, image]));
   const todayKey = formatLocalDatePart(new Date());
+  // Past days are gone for good: a schedule photo cannot be attached to them
+  // and their card only adds noise. People who cannot upload see only days
+  // that already have a photo.
+  const visibleDays = days.filter((day) => {
+    const key = formatLocalDatePart(day);
+    if (key < todayKey) return false;
+    return canManage || byDate.has(key);
+  });
+
+  if (visibleDays.length === 0) return null;
 
   return (
-    <section id="schedule-photo-bar" className="space-y-2 print:hidden">
-      <div className="flex items-center justify-between gap-3 px-0.5">
-        <h2 className="text-xs font-extrabold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+    <section
+      id="schedule-photo-bar"
+      className="space-y-2.5 rounded-[24px] border border-zinc-200/80 bg-gradient-to-br from-white via-zinc-50/80 to-zinc-100/50 p-3 shadow-sm dark:border-zinc-800 dark:from-zinc-900 dark:via-zinc-900 dark:to-zinc-800/40 print:hidden"
+    >
+      <div className="flex items-center justify-between gap-3 px-1">
+        <h2 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
+          <ImagePlus className="h-3.5 w-3.5" />
           {t.schedule_title}
         </h2>
         <span className="text-[10px] font-semibold text-zinc-400 dark:text-zinc-500">
@@ -45,7 +59,7 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
         </span>
       </div>
       <div className="no-scrollbar flex snap-x gap-2 overflow-x-auto pb-1" data-swipe-ignore>
-        {days.map((day) => {
+        {visibleDays.map((day) => {
           const dateKey = formatLocalDatePart(day);
           const image = byDate.get(dateKey);
           const isPast = dateKey < todayKey;
@@ -53,15 +67,21 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
             <div
               key={dateKey}
               id={`schedule-day-${dateKey}`}
-              className={`relative w-[118px] shrink-0 snap-start overflow-hidden rounded-2xl border shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${
+              className={`relative w-[124px] shrink-0 snap-start overflow-hidden rounded-[20px] border bg-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md dark:bg-zinc-900 ${
                 dateKey === todayKey
-                  ? "border-zinc-300/80 bg-gradient-to-b from-zinc-100/80 to-white ring-2 ring-zinc-300/30 dark:border-zinc-300/30 dark:from-zinc-900/25 dark:to-zinc-900 dark:ring-zinc-300/15"
-                  : "border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900"
+                  ? "border-zinc-900/20 ring-2 ring-zinc-900/10 dark:border-zinc-100/30 dark:ring-zinc-100/10"
+                  : "border-zinc-200/90 dark:border-zinc-700"
               }`}
             >
-              <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[10px] font-extrabold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+              <div
+                className={`flex items-center justify-between gap-1 px-2.5 py-1.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                  dateKey === todayKey
+                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                    : "bg-zinc-50 text-zinc-500 dark:bg-zinc-800/70 dark:text-zinc-400"
+                }`}
+              >
                 <span>{day.toLocaleDateString(locale, { weekday: "short" })}</span>
-                <span className="tabular-nums text-zinc-900 dark:text-zinc-100">
+                <span className="tabular-nums">
                   {day.toLocaleDateString(locale, { day: "numeric", month: "short" })}
                 </span>
               </div>
@@ -70,7 +90,7 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
                   <button
                     type="button"
                     onClick={() => onView(image)}
-                    className="block h-[78px] w-full overflow-hidden bg-zinc-100 dark:bg-zinc-800"
+                    className="group block h-[84px] w-full overflow-hidden bg-zinc-100 dark:bg-zinc-800"
                     title={t.schedule_label}
                     aria-label={t.schedule_label}
                   >
@@ -78,7 +98,7 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
                       src={image.image_url}
                       alt={t.schedule_label}
                       loading="lazy"
-                      className="h-full w-full object-cover transition hover:scale-[1.02]"
+                      className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
                     />
                   </button>
                   <div className="flex items-center justify-between gap-1 px-1.5 py-1">
@@ -103,11 +123,13 @@ export const SchedulePhotoBar: React.FC<SchedulePhotoBarProps> = ({
                   type="button"
                   disabled={!canManage || isPast}
                   onClick={() => onAdd(day)}
-                  className="flex h-[78px] w-full flex-col items-center justify-center gap-1 border-t border-dashed border-zinc-200 text-zinc-400 transition hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800/60"
+                  className="flex h-[84px] w-full flex-col items-center justify-center gap-1.5 border-t border-dashed border-zinc-200 text-zinc-400 transition hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800/60"
                   title={canManage ? t.schedule_add : t.schedule_only_admins}
                 >
-                  <ImagePlus className="h-4 w-4" />
-                  <span className="text-[9px] font-bold">{t.schedule_empty}</span>
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="px-1 text-center text-[9px] font-bold leading-tight">{t.schedule_empty}</span>
                 </button>
               )}
             </div>

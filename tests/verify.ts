@@ -11,6 +11,7 @@ import { cleanupExpiredAuthRecords } from "../server/db.ts";
 import { runDueReminders } from "../server/reminders.ts";
 import { runBirthdayNotifications } from "../server/birthdays.ts";
 import { cleanupExpiredImages } from "../server/images.ts";
+import { filterProfanity } from "../server/profanity.ts";
 import type { RateLimitConfig } from "../server/types.ts";
 import { isAllowedPushEndpoint } from "../server/push.ts";
 import {
@@ -459,6 +460,14 @@ async function runAllTests() {
   });
 
   try {
+    await runStep("Profanity filter removes swear roots and keeps clean text intact", () => {
+      const dirty = filterProfanity("Ну ты и хуйня, блядь, совсем стыдно");
+      assert.equal(dirty.count, 2);
+      assert.match(dirty.text, /\*\*\*/);
+      assert.doesNotMatch(dirty.text, /хуйн|бляд/i);
+      assert.equal(filterProfanity("Нормальное сообщение без мата").count, 0);
+    });
+
     await runStep("Avatar crop math covers zoom, pan limits and output scaling", () => {
       const viewport = { width: 320, height: 320 };
       const layout = getCropLayout(800, 400, viewport, 1);
@@ -875,7 +884,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 609);
+      assert.equal(referenceKeys.length, 676);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -1349,6 +1358,9 @@ async function runAllTests() {
     let adminMembershipId = "";
     let memberMembershipId = "";
     let ownerMembershipId = "";
+    let ownerNoteId = "";
+    let memberDateId = "";
+    let adminEventId = "";
 
     await runStep("Classroom creation, non-member isolation & invite joining", async () => {
       const createRes = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
@@ -2560,7 +2572,7 @@ async function runAllTests() {
       assert.equal(ownerNote.data.y, 50);
       assert.equal(ownerNote.data.z, 7);
       assert.equal(ownerNote.data.creator_username, "OwnerTeacher");
-      const ownerNoteId = ownerNote.data.id;
+      ownerNoteId = ownerNote.data.id;
 
       const memberDate = await apiRequest(srv.baseUrl, "POST", boardPath, {
         jar: memberJar,
@@ -2576,7 +2588,7 @@ async function runAllTests() {
       assert.equal(memberDate.data.creator_id, memberUserId);
       assert.ok(memberDate.data.x >= 0 && memberDate.data.y >= 0);
       assert.ok(memberDate.data.z >= 1);
-      const memberDateId = memberDate.data.id;
+      memberDateId = memberDate.data.id;
 
       const adminEvent = await apiRequest(srv.baseUrl, "POST", boardPath, {
         jar: adminJar,
@@ -2590,7 +2602,7 @@ async function runAllTests() {
       assert.equal(adminEvent.status, 201);
       assert.equal(adminEvent.data.color, "blue", "event kind gets its own default color");
       assert.equal(adminEvent.data.pinned, false);
-      const adminEventId = adminEvent.data.id;
+      adminEventId = adminEvent.data.id;
 
       const memberNote = await apiRequest(srv.baseUrl, "POST", boardPath, {
         jar: memberJar,
@@ -2873,6 +2885,449 @@ async function runAllTests() {
         ).status,
         200
       );
+    });
+
+    await runStep("Custom statuses, invite rotation, opt-out from group adds and chat filter", async () => {
+      const memberList = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classroomId}/members`,
+        { jar: memberJar }
+      );
+      assert.equal(memberList.status, 200);
+      const selfRow = memberList.data.find((row: any) => row.user_id === memberUserId);
+      const ownerRow = memberList.data.find((row: any) => row.user_id === ownerId);
+      assert.ok(selfRow && ownerRow);
+
+      // A participant may label themselves; the owner can label anyone.
+      const selfStatus = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}/members/${selfRow.id}`,
+        { jar: memberJar, body: { status_label: "староста" } }
+      );
+      assert.equal(selfStatus.status, 200);
+      assert.equal(selfStatus.data.status_label, "староста");
+      assert.equal(selfStatus.data.role, "member", "a custom status never grants admin rights");
+
+      const foreignStatus = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}/members/${ownerRow.id}`,
+        { jar: memberJar, body: { status_label: "самозванец" } }
+      );
+      assert.equal(foreignStatus.status, 403);
+      assert.equal(foreignStatus.data.code, "FORBIDDEN_STATUS");
+
+      const ownerStatus = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}/members/${selfRow.id}`,
+        { jar: ownerJar, body: { status_label: "помощник старосты" } }
+      );
+      assert.equal(ownerStatus.status, 200);
+      assert.equal(ownerStatus.data.status_label, "помощник старосты");
+
+      const longStatus = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}/members/${selfRow.id}`,
+        { jar: memberJar, body: { status_label: "x".repeat(41) } }
+      );
+      assert.equal(longStatus.status, 400);
+      assert.equal(longStatus.data.code, "INVALID_STATUS");
+
+      // A member cannot promote themselves through the same endpoint.
+      const selfPromote = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}/members/${selfRow.id}`,
+        { jar: memberJar, body: { role: "admin" } }
+      );
+      assert.equal(selfPromote.status, 403);
+      assert.equal(selfPromote.data.code, "FORBIDDEN_OWNER_ONLY");
+
+      // Regenerating the code revokes the old one immediately.
+      const beforeRotate = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classroomId}`,
+        { jar: ownerJar }
+      );
+      const oldCode = beforeRotate.data.invite_code;
+      const forbiddenRotate = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/invite-code/regenerate`,
+        { jar: memberJar }
+      );
+      assert.equal(forbiddenRotate.status, 403);
+      const rotated = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/invite-code/regenerate`,
+        { jar: ownerJar }
+      );
+      assert.equal(rotated.status, 200);
+      assert.notEqual(rotated.data.invite_code, oldCode);
+      assert.equal(rotated.data.invite_code.length, 6);
+      assert.equal(
+        srv.db.prepare("SELECT id FROM classrooms WHERE invite_code = ?").get(oldCode),
+        undefined,
+        "the old invite code is gone from the database"
+      );
+
+      // The profile switch stops a forced add, while joining by code is still
+      // the person's own decision.
+      const optOutJar = new CookieJar();
+      const optOut = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: optOutJar,
+        body: { username: "opt_out_user", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(optOut.status, 201);
+      const disabled = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar: optOutJar,
+        body: { allow_group_add: false },
+      });
+      assert.equal(disabled.status, 200);
+      assert.equal(disabled.data.allow_group_add, false);
+      const blockedAdd = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/members`,
+        { jar: ownerJar, body: { username: "opt_out_user", role: "member" } }
+      );
+      assert.equal(blockedAdd.status, 403);
+      assert.equal(blockedAdd.data.code, "USER_ADD_DISABLED");
+
+      const enabled = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar: optOutJar,
+        body: { allow_group_add: true },
+      });
+      assert.equal(enabled.data.allow_group_add, true);
+      const allowedAdd = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/members`,
+        { jar: ownerJar, body: { username: "opt_out_user", role: "member" } }
+      );
+      assert.equal(allowedAdd.status, 201);
+      const removeGuest = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/classrooms/${classroomId}/members/${allowedAdd.data.id}`,
+        { jar: ownerJar }
+      );
+      assert.equal(removeGuest.status, 200);
+
+      // The filter is on by default, removes the words before storage and
+      // reports a warning to the author.
+      const filtered = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/chat/messages`,
+        { jar: memberJar, body: { body: "Привет, хуйня и блядь" } }
+      );
+      assert.equal(filtered.status, 201);
+      assert.equal(filtered.data.body, "Привет, *** и ***");
+      assert.equal(filtered.data.profanity_filtered, true);
+      assert.equal(filtered.data.profanity_filtered_count, 2);
+      const storedBody = srv.db
+        .prepare("SELECT body FROM messages WHERE id = ?")
+        .get(filtered.data.id) as { body: string };
+      assert.equal(storedBody.body.includes("хуй"), false, "the raw word is never stored");
+
+      const off = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classroomId}`,
+        { jar: ownerJar, body: { profanity_filter_enabled: false } }
+      );
+      assert.equal(off.status, 200);
+      assert.equal(off.data.profanity_filter_enabled, false);
+      const unfiltered = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/chat/messages`,
+        { jar: memberJar, body: { body: "Привет, хуйня" } }
+      );
+      assert.equal(unfiltered.status, 201);
+      assert.equal(unfiltered.data.body, "Привет, хуйня");
+      assert.equal(Boolean(unfiltered.data.profanity_filtered), false);
+      await apiRequest(srv.baseUrl, "PATCH", `/api/classrooms/${classroomId}`, {
+        jar: ownerJar,
+        body: { profanity_filter_enabled: true },
+      });
+    });
+
+    await runStep("Board links connect two cards and disappear with either card", async () => {
+      const linksPath = `/api/classrooms/${classroomId}/board/links`;
+      const nonmemberJar = new CookieJar();
+      await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: nonmemberJar,
+        body: { username: "links_outsider", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal((await apiRequest(srv.baseUrl, "GET", linksPath)).status, 401);
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", linksPath, { jar: nonmemberJar })).status,
+        403
+      );
+      const linkFrom = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/board`,
+        { jar: ownerJar, body: { title: "Начало связки" } }
+      );
+      const linkTo = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/board`,
+        { jar: ownerJar, body: { title: "Конец связки" } }
+      );
+      const linkMiddle = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${classroomId}/board`,
+        { jar: ownerJar, body: { title: "Удаляемая связка" } }
+      );
+      const created = await apiRequest(srv.baseUrl, "POST", linksPath, {
+        jar: ownerJar,
+        body: { from_item_id: linkFrom.data.id, to_item_id: linkTo.data.id },
+      });
+      assert.equal(created.status, 201);
+      assert.equal(created.data.from_item_id, linkFrom.data.id);
+      assert.equal(created.data.to_item_id, linkTo.data.id);
+
+      // The same pair in reverse is the same connection, not a duplicate.
+      const reversed = await apiRequest(srv.baseUrl, "POST", linksPath, {
+        jar: memberJar,
+        body: { from_item_id: linkTo.data.id, to_item_id: linkFrom.data.id },
+      });
+      assert.equal(reversed.status, 200);
+      assert.equal(reversed.data.id, created.data.id);
+
+      const selfLink = await apiRequest(srv.baseUrl, "POST", linksPath, {
+        jar: ownerJar,
+        body: { from_item_id: linkFrom.data.id, to_item_id: linkFrom.data.id },
+      });
+      assert.equal(selfLink.status, 400);
+      assert.equal(selfLink.data.code, "INVALID_LINK");
+
+      const missingLink = await apiRequest(srv.baseUrl, "POST", linksPath, {
+        jar: ownerJar,
+        body: { from_item_id: linkFrom.data.id, to_item_id: "bi_missing" },
+      });
+      assert.equal(missingLink.status, 404);
+
+      const listedLinks = await apiRequest(srv.baseUrl, "GET", linksPath, { jar: memberJar });
+      assert.equal(listedLinks.status, 200);
+      assert.equal(listedLinks.data.length, 1);
+      assert.equal(listedLinks.data[0].id, created.data.id);
+
+      const removed = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `${linksPath}/${created.data.id}`,
+        { jar: memberJar }
+      );
+      assert.equal(removed.status, 200);
+      assert.equal(
+        (await apiRequest(srv.baseUrl, "GET", linksPath, { jar: ownerJar })).data.length,
+        0
+      );
+
+      const second = await apiRequest(srv.baseUrl, "POST", linksPath, {
+        jar: ownerJar,
+        body: { from_item_id: linkFrom.data.id, to_item_id: linkMiddle.data.id },
+      });
+      assert.equal(second.status, 201);
+      srv.db
+        .prepare("DELETE FROM class_board_items WHERE id = ? AND classroom_id = ?")
+        .run(linkMiddle.data.id, classroomId);
+      assert.equal(
+        (
+          await apiRequest(srv.baseUrl, "GET", linksPath, { jar: ownerJar })
+        ).data.some((link: any) => link.id === second.data.id),
+        false,
+        "deleting a card cascades to its connections"
+      );
+      for (const id of [linkFrom.data.id, linkTo.data.id]) {
+        await apiRequest(srv.baseUrl, "DELETE", `/api/classrooms/${classroomId}/board/${id}`, {
+          jar: ownerJar,
+        });
+      }
+    });
+
+    await runStep("File workspace accepts links/photos, enforces 30-day expiry and permissions", async () => {
+      const filesPath = `/api/classrooms/${classroomId}/files`;
+      const fileOutsiderJar = new CookieJar();
+      await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: fileOutsiderJar,
+        body: { username: "files_outsider", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal((await apiRequest(srv.baseUrl, "GET", filesPath)).status, 401);
+
+      const link = await apiRequest(srv.baseUrl, "POST", filesPath, {
+        jar: memberJar,
+        body: {
+          kind: "link",
+          title: "Полезная таблица",
+          description: "С формулами",
+          url: "https://example.com/table",
+        },
+      });
+      assert.equal(link.status, 201);
+      assert.equal(link.data.kind, "link");
+      assert.equal(link.data.uploader_id, memberUserId);
+      assert.equal(link.data.content_url, null);
+      const retentionDays =
+        (new Date(link.data.expires_at).getTime() - Date.now()) / 86_400_000;
+      assert.ok(retentionDays > 29.9 && retentionDays <= 30.01, "the maximum lifetime is one month");
+
+      const badUrl = await apiRequest(srv.baseUrl, "POST", filesPath, {
+        jar: memberJar,
+        body: { kind: "link", title: "Плохая ссылка", url: "javascript:alert(1)" },
+      });
+      assert.equal(badUrl.status, 400);
+      assert.equal(badUrl.data.code, "INVALID_URL");
+
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR42u3OIQEAAAgDsKd5/0B0gRiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABD4OceasImh4AAAAASUVORK5CYII=";
+      const photo = await apiRequest(srv.baseUrl, "POST", filesPath, {
+        jar: memberJar,
+        body: {
+          kind: "file",
+          title: "Фото доски",
+          description: "Что написали на уроке",
+          file_name: "board.png",
+          data_url: `data:image/png;base64,${pngBase64}`,
+        },
+      });
+      assert.equal(photo.status, 201);
+      assert.equal(photo.data.kind, "image");
+      assert.equal(photo.data.mime_type, "image/png");
+      assert.ok(photo.data.size_bytes > 0);
+      assert.match(photo.data.content_url, /\/content\?inline=1$/);
+
+      const content = await apiRequest(srv.baseUrl, "GET", photo.data.content_url, {
+        jar: memberJar,
+      });
+      assert.equal(content.status, 200);
+      assert.match(content.res.headers.get("content-type") || "", /image\/png/);
+      assert.match(content.res.headers.get("content-disposition") || "", /^inline/);
+
+      const noMemberContent = await apiRequest(srv.baseUrl, "GET", photo.data.content_url, {
+        jar: fileOutsiderJar,
+      });
+      assert.equal(noMemberContent.status, 403);
+
+      const deleteForeign = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `${filesPath}/${photo.data.id}`,
+        { jar: adminJar }
+      );
+      assert.equal(deleteForeign.status, 200, "admins may clean the shared workspace");
+
+      // Time travel one photo past its expiry: the list hides it at once and
+      // the cleanup job removes the bytes and the row.
+      const expiring = await apiRequest(srv.baseUrl, "POST", filesPath, {
+        jar: memberJar,
+        body: {
+          kind: "file",
+          title: "Старое фото",
+          file_name: "old.png",
+          data_url: `data:image/png;base64,${pngBase64}`,
+        },
+      });
+      assert.equal(expiring.status, 201);
+      const storedFile = srv.db
+        .prepare("SELECT file_path FROM class_files WHERE id = ?")
+        .get(expiring.data.id) as { file_path: string };
+      const storedPath = path.join(tmpDir, "uploads", storedFile.file_path);
+      assert.equal(fs.existsSync(storedPath), true);
+      srv.db
+        .prepare("UPDATE class_files SET expires_at = ? WHERE id = ?")
+        .run(new Date(Date.now() - 1000).toISOString(), expiring.data.id);
+      const afterExpiry = await apiRequest(srv.baseUrl, "GET", filesPath, { jar: memberJar });
+      assert.equal(
+        afterExpiry.data.some((file: any) => file.id === expiring.data.id),
+        false,
+        "an expired file disappears from the list immediately"
+      );
+      // The list request runs the same cleanup, so the bytes and the row are
+      // already gone by the time it returns.
+      assert.equal(fs.existsSync(storedPath), false);
+      assert.equal(
+        srv.db.prepare("SELECT id FROM class_files WHERE id = ?").get(expiring.data.id),
+        undefined
+      );
+
+      const unknown = await apiRequest(srv.baseUrl, "POST", filesPath, {
+        jar: memberJar,
+        body: { kind: "link", title: "Лишнее", url: "https://example.com", file_path: "/etc/passwd" },
+      });
+      assert.equal(unknown.status, 400);
+      assert.equal(unknown.data.code, "UNKNOWN_FIELD");
+    });
+
+    await runStep("ICS import creates personal events, skips duplicates and rejects bad input", async () => {
+      const icsJar = new CookieJar();
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: icsJar,
+        body: { username: "ics_importer", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(registered.status, 201);
+      const ics = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "BEGIN:VEVENT",
+        "UID:ics-test-1",
+        "DTSTART:20261214T090000Z",
+        "DTEND:20261214T094500Z",
+        "SUMMARY:Алгебра",
+        "DESCRIPTION:Контрольная",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n");
+      const imported = await apiRequest(srv.baseUrl, "POST", "/api/my/import/ics", {
+        jar: icsJar,
+        body: { ics },
+      });
+      assert.equal(imported.status, 201);
+      assert.equal(imported.data.imported, 1);
+      assert.equal(imported.data.skipped, 0);
+      const duplicate = await apiRequest(srv.baseUrl, "POST", "/api/my/import/ics", {
+        jar: icsJar,
+        body: { ics },
+      });
+      assert.equal(duplicate.status, 201);
+      assert.equal(duplicate.data.imported, 0);
+      assert.equal(duplicate.data.skipped, 1);
+      const personal = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        "/api/my/events?from=2026-12-13T00:00:00.000Z&to=2026-12-15T00:00:00.000Z",
+        { jar: icsJar }
+      );
+      assert.equal(personal.status, 200);
+      assert.ok(
+        personal.data.items.some(
+          (item: any) => item.kind === "personal" && item.title === "Алгебра"
+        )
+      );
+      const empty = await apiRequest(srv.baseUrl, "POST", "/api/my/import/ics", {
+        jar: icsJar,
+        body: { ics: "BEGIN:VCALENDAR\r\nEND:VCALENDAR" },
+      });
+      assert.equal(empty.status, 400);
+      assert.equal(empty.data.code, "ICS_NO_EVENTS");
+      const unknown = await apiRequest(srv.baseUrl, "POST", "/api/my/import/ics", {
+        jar: icsJar,
+        body: { ics, color: "rose" },
+      });
+      assert.equal(unknown.status, 400);
+      assert.equal(unknown.data.code, "UNKNOWN_FIELD");
     });
 
     console.log("\n6. Password Reset Security (No Enumeration, OTP Lockout & Session Revocation)");
@@ -5954,7 +6409,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 17);
+        assert.equal(version, 18);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -6027,7 +6482,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          17
+          18
         );
       } finally {
         await oldSrvAgain.close();
