@@ -161,7 +161,8 @@ export function isLargeJsonUploadPath(requestPath: string): boolean {
     return false;
   }
   const normalized = decoded.replace(/\\/g, "/").toLowerCase();
-  return /^\/(?:api\/)?classrooms\/[^/]+\/(?:chat\/messages|schedule)\/?$/.test(normalized);
+  if (/^\/api\/my\/import\/ics\/?$/.test(normalized)) return true;
+  return /^\/(?:api\/)?classrooms\/[^/]+\/(?:chat\/messages|schedule|files)\/?$/.test(normalized);
 }
 
 function clientIp(req: Request): string {
@@ -795,6 +796,7 @@ export function createAuthenticateUser(
       birth_date: user.birth_date || null,
       birthday_visible: Number(user.birthday_visible ?? 1) === 1,
       telegram_username: user.telegram_username || null,
+      allow_group_add: Number(user.allow_group_add ?? 1) === 1,
       onboarding_completed: Boolean(user.onboarding_completed_at),
     };
     if (accountLimiter) {

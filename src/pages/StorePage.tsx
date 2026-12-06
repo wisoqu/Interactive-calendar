@@ -8,6 +8,8 @@ import {
   ChevronsUp,
   LayoutGrid,
   List as ListIcon,
+  FolderOpen,
+  Link2,
   Lock,
   MoreHorizontal,
   Pencil,
@@ -17,15 +19,17 @@ import {
   StickyNote,
   Trash2,
 } from "lucide-react";
-import type { BoardItem, BoardItemKind } from "../types.ts";
+import type { BoardItem, BoardItemKind, BoardLink } from "../types.ts";
 import { ApiError, apiClient, type BoardItemPayload } from "../api/client.ts";
 import { useAuth } from "../store/AuthContext.tsx";
 import { useThemeLanguage } from "../store/ThemeLanguageContext.tsx";
 import { NoticeModal, type NoticeModalState } from "../components/NoticeModal.tsx";
 import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal.tsx";
 import { BoardItemEditor } from "../components/board/BoardItemEditor.tsx";
+import { FileWorkspace } from "../components/store/FileWorkspace.tsx";
 import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import {
+  BOARD_CARD_WIDTH,
   BOARD_FILTERS,
   BOARD_KIND_OPTIONS,
   clampBoardPosition,
@@ -39,7 +43,7 @@ import {
 import { eventColorOption } from "../utils/eventColors.ts";
 import type { Translations } from "../i18n/types.ts";
 
-type StoreView = "list" | "board";
+type StoreView = "list" | "board" | "files";
 
 interface CardMenuProps {
   item: BoardItem;
@@ -266,11 +270,16 @@ export const StorePage: React.FC = () => {
   const [filter, setFilter] = useState<BoardFilter>("all");
   const [view, setView] = useState<StoreView>(() => {
     try {
-      return window.localStorage.getItem("board-view") === "board" ? "board" : "list";
+      const saved = window.localStorage.getItem("board-view");
+      return saved === "board" || saved === "files" ? saved : "list";
     } catch {
       return "list";
     }
   });
+  const [links, setLinks] = useState<BoardLink[]>([]);
+  const [fileCount, setFileCount] = useState(0);
+  const [cardHeights, setCardHeights] = useState<Record<string, number>>({});
+  const [linkDrag, setLinkDrag] = useState<{ fromId: string; x: number; y: number } | null>(null);
   const [editor, setEditor] = useState<{ item: BoardItem | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -281,6 +290,7 @@ export const StorePage: React.FC = () => {
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const itemsRef = useRef<BoardItem[]>([]);
+  const linkDragRef = useRef<{ fromId: string } | null>(null);
   const dragRef = useRef<{
     id: string;
     startX: number;
@@ -331,11 +341,25 @@ export const StorePage: React.FC = () => {
     [classroomId, lang, refreshClassrooms, t.board_error_load, t.error_generic]
   );
 
+  const loadLinks = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!classroomId) return;
+      try {
+        const list = await apiClient.listBoardLinks(classroomId, signal);
+        if (!signal?.aborted) setLinks(list);
+      } catch {
+        // A board without links is still a fully usable board.
+      }
+    },
+    [classroomId]
+  );
+
   useEffect(() => {
     const controller = new AbortController();
     void loadItems(controller.signal);
+    void loadLinks(controller.signal);
     return () => controller.abort();
-  }, [loadItems]);
+  }, [loadItems, loadLinks]);
 
   useEffect(() => {
     if (!menuId) return;
@@ -432,6 +456,9 @@ export const StorePage: React.FC = () => {
         try {
           await apiClient.deleteBoardItem(classroomId, item.id);
           setItems((prev) => prev.filter((entry) => entry.id !== item.id));
+          setLinks((prev) =>
+            prev.filter((link) => link.from_item_id !== item.id && link.to_item_id !== item.id)
+          );
           setEditor((current) => (current?.item?.id === item.id ? null : current));
           setFlash(t.board_deleted);
         } catch (err) {
@@ -505,6 +532,140 @@ export const StorePage: React.FC = () => {
     };
   }, [canEdit, loadItems, t.board_error_save, t.error_generic, lang]);
 
+  // Link lines attach to the bottom-centre handle of each card. Measuring the
+  // real card height keeps the line attached even when a note has more text.
+  useEffect(() => {
+    if (view !== "board") return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const measure = () => {
+      const next: Record<string, number> = {};
+      canvas.querySelectorAll<HTMLElement>("[data-board-item]").forEach((element) => {
+        const id = element.dataset.boardItem;
+        if (id) next[id] = element.offsetHeight;
+      });
+      setCardHeights(next);
+    };
+    measure();
+    const timer = window.setTimeout(measure, 120);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(measure);
+      canvas.querySelectorAll<HTMLElement>("[data-board-item]").forEach((element) => {
+        observer?.observe(element);
+      });
+    }
+    return () => {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+    };
+  }, [view, items, links, filter]);
+
+  const createLink = async (fromId: string, toId: string) => {
+    if (!classroomId || fromId === toId) return;
+    if (
+      links.some(
+        (link) =>
+          (link.from_item_id === fromId && link.to_item_id === toId) ||
+          (link.from_item_id === toId && link.to_item_id === fromId)
+      )
+    ) {
+      setFlash(t.board_link_exists);
+      return;
+    }
+    try {
+      const created = await apiClient.createBoardLink(classroomId, fromId, toId);
+      setLinks((previous) =>
+        previous.some((link) => link.id === created.id) ? previous : [...previous, created]
+      );
+      setFlash(t.board_link_saved);
+    } catch (err) {
+      setNotice({
+        variant: "error",
+        title: t.board_error_save,
+        message: getLocalizedApiError(err, lang, t.error_generic),
+      });
+    }
+  };
+
+  // A dedicated pointer session for the link handle. It does not share state
+  // with card dragging, so a finger can pull the dot without moving the card.
+  useEffect(() => {
+    const handleMove = (event: PointerEvent) => {
+      const session = linkDragRef.current;
+      const canvas = canvasRef.current;
+      if (!session || !canvas) return;
+      event.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      setLinkDrag({
+        fromId: session.fromId,
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+      });
+    };
+    const finish = (event: PointerEvent) => {
+      const session = linkDragRef.current;
+      if (!session) return;
+      linkDragRef.current = null;
+      setLinkDrag(null);
+      const target = document
+        .elementFromPoint(event.clientX, event.clientY)
+        ?.closest<HTMLElement>("[data-board-item]");
+      const toId = target?.dataset.boardItem;
+      if (toId && toId !== session.fromId) {
+        void createLink(session.fromId, toId);
+      }
+    };
+    const cancel = () => {
+      linkDragRef.current = null;
+      setLinkDrag(null);
+    };
+    window.addEventListener("pointermove", handleMove, { passive: false });
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+    };
+  }); // createLink intentionally reads the latest links/translations each turn
+
+  const requestDeleteLink = (link: BoardLink) => {
+    setConfirmState({
+      title: t.board_link_remove,
+      message: t.board_link_remove_confirm,
+      confirmLabel: t.board_link_remove,
+      onConfirm: async () => {
+        if (!classroomId) return;
+        try {
+          await apiClient.deleteBoardLink(classroomId, link.id);
+          setLinks((previous) => previous.filter((entry) => entry.id !== link.id));
+        } catch (err) {
+          setNotice({
+            variant: "error",
+            title: t.board_error_save,
+            message: getLocalizedApiError(err, lang, t.error_generic),
+          });
+        }
+      },
+    });
+  };
+
+  const handleLinkPointerDown = (event: React.PointerEvent, item: BoardItem) => {
+    if (event.button !== 0) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = canvas.getBoundingClientRect();
+    linkDragRef.current = { fromId: item.id };
+    setLinkDrag({
+      fromId: item.id,
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+    });
+  };
+
   const handlePointerDown = (event: React.PointerEvent, item: BoardItem) => {
     if (event.button !== 0 || !canEdit(item)) return;
     const target = event.target as HTMLElement;
@@ -557,7 +718,7 @@ export const StorePage: React.FC = () => {
                   {t.board_title}
                 </h1>
                 <span className="rounded-full bg-white/80 px-2.5 py-1 text-[10px] font-extrabold text-zinc-500 ring-1 ring-zinc-200 dark:bg-zinc-800/80 dark:text-zinc-400 dark:ring-zinc-700">
-                  {t.board_total.replace("{n}", String(items.length))}
+                  {t.board_total.replace("{n}", String(view === "files" ? fileCount : items.length))}
                 </span>
               </div>
               <p className="mt-1 max-w-xl text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
@@ -596,7 +757,22 @@ export const StorePage: React.FC = () => {
                 <LayoutGrid className="h-3.5 w-3.5" />
                 {t.board_view_board}
               </button>
+              <button
+                id="store-view-files"
+                type="button"
+                onClick={() => setView("files")}
+                aria-pressed={view === "files"}
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+                  view === "files"
+                    ? "bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900"
+                    : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                }`}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                {t.board_view_files}
+              </button>
             </div>
+            {view !== "files" && (
             <button
               id="store-add-btn"
               type="button"
@@ -606,6 +782,7 @@ export const StorePage: React.FC = () => {
               <Plus className="h-4 w-4" />
               {t.board_add}
             </button>
+            )}
           </div>
         </div>
       </section>
@@ -619,6 +796,7 @@ export const StorePage: React.FC = () => {
         </div>
       )}
 
+      {view !== "files" && (
       <div className="flex flex-wrap items-center gap-1.5" id="store-filters">
         {BOARD_FILTERS.map((entry) => {
           const active = filter === entry.value;
@@ -644,8 +822,16 @@ export const StorePage: React.FC = () => {
           </span>
         )}
       </div>
+      )}
 
-      {loading ? (
+      {view === "files" ? (
+        <FileWorkspace
+          classroomId={classroomId}
+          role={role}
+          t={t}
+          onCountChange={setFileCount}
+        />
+      ) : loading ? (
         <div id="store-loading" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[0, 1, 2, 3, 4, 5].map((index) => (
             <div
@@ -730,6 +916,65 @@ export const StorePage: React.FC = () => {
               backgroundSize: "22px 22px",
             }}
           >
+            <svg
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              aria-hidden="true"
+            >
+              {links.map((link) => {
+                const from = visible.find((item) => item.id === link.from_item_id);
+                const to = visible.find((item) => item.id === link.to_item_id);
+                if (!from || !to) return null;
+                const x1 = from.x + BOARD_CARD_WIDTH / 2;
+                const y1 = from.y + (cardHeights[from.id] || 188);
+                const x2 = to.x + BOARD_CARD_WIDTH / 2;
+                const y2 = to.y + (cardHeights[to.id] || 188);
+                const curve = Math.max(28, Math.abs(y2 - y1) * 0.35);
+                const d = `M ${x1} ${y1} C ${x1} ${y1 + curve}, ${x2} ${y2 + curve}, ${x2} ${y2}`;
+                return (
+                  <g key={link.id}>
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={16}
+                      className="pointer-events-auto cursor-pointer"
+                      onClick={() => requestDeleteLink(link)}
+                    >
+                      <title>{t.board_link_remove}</title>
+                    </path>
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      strokeDasharray="6 5"
+                      strokeLinecap="round"
+                      className="pointer-events-none text-zinc-400 dark:text-zinc-500"
+                    />
+                  </g>
+                );
+              })}
+              {linkDrag &&
+                (() => {
+                  const from = visible.find((item) => item.id === linkDrag.fromId);
+                  if (!from) return null;
+                  const x1 = from.x + BOARD_CARD_WIDTH / 2;
+                  const y1 = from.y + (cardHeights[from.id] || 188);
+                  const curve = Math.max(24, Math.abs(linkDrag.y - y1) * 0.3);
+                  return (
+                    <path
+                      d={`M ${x1} ${y1} C ${x1} ${y1 + curve}, ${linkDrag.x} ${linkDrag.y + curve}, ${linkDrag.x} ${linkDrag.y}`}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2.5}
+                      strokeDasharray="4 4"
+                      strokeLinecap="round"
+                      className="text-zinc-900 dark:text-zinc-100"
+                    />
+                  );
+                })()}
+            </svg>
+
             {visible.map((item) => {
               const color = eventColorOption(item.color);
               const dragging = draggingId === item.id;
@@ -778,6 +1023,17 @@ export const StorePage: React.FC = () => {
                     compact
                     {...menuHandlers(item)}
                   />
+                  <button
+                    type="button"
+                    data-board-link-handle={item.id}
+                    aria-label={t.board_link_handle}
+                    title={t.board_link_handle}
+                    onPointerDown={(event) => handleLinkPointerDown(event, item)}
+                    onClick={(event) => event.stopPropagation()}
+                    className="absolute -bottom-2.5 left-1/2 z-10 flex h-6 w-6 -translate-x-1/2 touch-none items-center justify-center rounded-full border-2 border-white bg-zinc-700 shadow-md transition hover:scale-110 hover:bg-zinc-900 dark:border-zinc-900 dark:bg-zinc-300 dark:hover:bg-zinc-100"
+                  >
+                    <Link2 className="h-3 w-3 text-white dark:text-zinc-900" />
+                  </button>
                 </article>
               );
             })}

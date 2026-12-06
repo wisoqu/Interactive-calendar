@@ -15,6 +15,7 @@ import {
   Key,
   Lock,
   MessageSquare,
+  RefreshCw,
   Save,
   Settings,
   ShieldAlert,
@@ -93,6 +94,7 @@ export const SettingsPage: React.FC = () => {
   const [maxMembersInput, setMaxMembersInput] = useState<string>("0");
   const [chatEnabled, setChatEnabled] = useState(true);
   const [membersCanCreateEvents, setMembersCanCreateEvents] = useState(false);
+  const [profanityFilterEnabled, setProfanityFilterEnabled] = useState(true);
   const [notice, setNotice] = useState<NoticeModalState | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -108,6 +110,7 @@ export const SettingsPage: React.FC = () => {
       setMaxMembersInput(String(currentClassroom.max_members ?? 0));
       setChatEnabled(currentClassroom.chat_enabled !== false);
       setMembersCanCreateEvents(Boolean(currentClassroom.members_can_create_events));
+      setProfanityFilterEnabled(currentClassroom.profanity_filter_enabled !== false);
     }
   }, [
     currentClassroom?.id,
@@ -117,6 +120,7 @@ export const SettingsPage: React.FC = () => {
     currentClassroom?.max_members,
     currentClassroom?.chat_enabled,
     currentClassroom?.members_can_create_events,
+    currentClassroom?.profanity_filter_enabled,
   ]);
 
   useEffect(() => {
@@ -165,7 +169,8 @@ export const SettingsPage: React.FC = () => {
     isClosed !== Boolean(currentClassroom.is_closed) ||
     parsedMaxMembers !== (currentClassroom.max_members ?? 0) ||
     chatEnabled !== (currentClassroom.chat_enabled !== false) ||
-    membersCanCreateEvents !== Boolean(currentClassroom.members_can_create_events);
+    membersCanCreateEvents !== Boolean(currentClassroom.members_can_create_events) ||
+    profanityFilterEnabled !== (currentClassroom.profanity_filter_enabled !== false);
 
   const handleCopyCode = async () => {
     const ok = await copyTextWithFallback(currentClassroom.invite_code);
@@ -200,6 +205,7 @@ export const SettingsPage: React.FC = () => {
       setMaxMembersInput(String(updated.max_members ?? 0));
       setChatEnabled(updated.chat_enabled !== false);
       setMembersCanCreateEvents(Boolean(updated.members_can_create_events));
+      setProfanityFilterEnabled(updated.profanity_filter_enabled !== false);
       selectClassroom(updated);
       await refreshClassrooms();
       setMessage(successMessage);
@@ -240,6 +246,7 @@ export const SettingsPage: React.FC = () => {
     setMaxMembersInput(String(currentClassroom.max_members ?? 0));
     setChatEnabled(currentClassroom.chat_enabled !== false);
     setMembersCanCreateEvents(Boolean(currentClassroom.members_can_create_events));
+    setProfanityFilterEnabled(currentClassroom.profanity_filter_enabled !== false);
     setMessage(null);
   };
 
@@ -263,6 +270,7 @@ export const SettingsPage: React.FC = () => {
         max_members: parsedMaxMembers,
         chat_enabled: chatEnabled,
         members_can_create_events: membersCanCreateEvents,
+        profanity_filter_enabled: profanityFilterEnabled,
       },
       t.settings_saved
     );
@@ -554,6 +562,20 @@ export const SettingsPage: React.FC = () => {
                 help={t.settings_chat_help}
                 icon={<MessageSquare className="h-4 w-4" />}
               />
+              <SettingsToggle
+                id="toggle-profanity-filter"
+                checked={profanityFilterEnabled}
+                disabled={loading}
+                onChange={(checked) => {
+                  setProfanityFilterEnabled(checked);
+                  void applyPatch({ profanity_filter_enabled: checked }, t.saved, () =>
+                    setProfanityFilterEnabled(!checked)
+                  );
+                }}
+                label={t.profanity_filter_label}
+                help={t.profanity_filter_help}
+                icon={<ShieldAlert className="h-4 w-4" />}
+              />
             </div>
           </section>
 
@@ -644,6 +666,39 @@ export const SettingsPage: React.FC = () => {
                 <Copy className="h-3.5 w-3.5" />
               )}
               <span>{copied ? t.copied : t.copy_code}</span>
+            </button>
+            <button
+              id="regenerate-invite-code-btn"
+              type="button"
+              disabled={loading}
+              onClick={() =>
+                setConfirmState({
+                  title: t.regenerate_invite_title,
+                  message: t.regenerate_invite_confirm,
+                  confirmLabel: t.regenerate_invite_action,
+                  onConfirm: async () => {
+                    setLoading(true);
+                    try {
+                      const updated = await apiClient.regenerateInviteCode(currentClassroom.id);
+                      selectClassroom(updated);
+                      await refreshClassrooms();
+                      setMessage(t.invite_code_regenerated);
+                    } catch (err) {
+                      setNotice({
+                        variant: "error",
+                        title: t.save_settings_failed,
+                        message: getLocalizedApiError(err, lang, t.error_generic),
+                      });
+                    } finally {
+                      setLoading(false);
+                    }
+                  },
+                })
+              }
+              className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-full border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-800 transition-colors hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{t.regenerate_invite_action}</span>
             </button>
             <p className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
               {t.entering_code_desc}

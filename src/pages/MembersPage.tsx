@@ -191,6 +191,36 @@ export const MembersPage: React.FC = () => {
     }
   };
 
+  const handleStatusChange = async (member: ClassMember, rawValue: string) => {
+    if (!currentClassroom) return;
+    const nextValue = rawValue.trim().replace(/\s+/g, " ");
+    const currentValue = (member.status_label || "").trim();
+    if (nextValue === currentValue) return;
+    setNotice(null);
+    setMessage(null);
+    setSubmitting(true);
+    try {
+      const updated = await apiClient.updateMemberStatus(
+        currentClassroom.id,
+        member.id,
+        nextValue || null
+      );
+      setMembers((previous) =>
+        previous.map((entry) => (entry.id === updated.id ? { ...entry, ...updated } : entry))
+      );
+      setMessage(t.status_updated);
+    } catch (err) {
+      await fetchMembers();
+      setNotice({
+        variant: "error",
+        title: t.error_generic,
+        message: getLocalizedApiError(err, lang, t.error_generic),
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleRoleChange = async (memberId: string, newRole: "admin" | "member") => {
     if (!currentClassroom) return;
     setNotice(null);
@@ -363,6 +393,32 @@ export const MembersPage: React.FC = () => {
                           dateStyle: "medium",
                         }).format(new Date(m.created_at))}
                       </p>
+                      {(canManage || isTargetSelf) ? (
+                        <label className="mt-1.5 flex items-center gap-1.5">
+                          <span className="sr-only">{t.custom_status_label}</span>
+                          <input
+                            key={`${m.id}-${m.status_label || ""}`}
+                            id={`member-status-input-${m.id}`}
+                            type="text"
+                            maxLength={40}
+                            defaultValue={m.status_label || ""}
+                            disabled={submitting}
+                            placeholder={t.custom_status_placeholder}
+                            onBlur={(event) => void handleStatusChange(m, event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                event.currentTarget.blur();
+                              }
+                            }}
+                            className="min-h-9 w-full max-w-[260px] rounded-full border border-dashed border-zinc-300 bg-white px-2.5 text-[11px] font-semibold text-zinc-700 outline-none placeholder:text-zinc-400 focus:border-zinc-500 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200"
+                          />
+                        </label>
+                      ) : m.status_label ? (
+                        <span className="mt-1 inline-flex max-w-full truncate rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700 ring-1 ring-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:ring-violet-900">
+                          {m.status_label}
+                        </span>
+                      ) : null}
                       {m.birthday && (
                         <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
                           <Cake className="h-3 w-3" aria-hidden="true" />

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CalendarDays,
+  CalendarPlus,
   CalendarRange,
   ChevronLeft,
   ChevronRight,
@@ -49,6 +50,7 @@ import { ConfirmModal, type ConfirmModalState } from "../components/ConfirmModal
 import { CalendarFeedCard } from "../components/calendar/CalendarFeedCard.tsx";
 import { TelegramDigestCard } from "../components/calendar/TelegramDigestCard.tsx";
 import { ScheduleImportDialog } from "../components/calendar/ScheduleImportDialog.tsx";
+import { IcsImportDialog } from "../components/calendar/IcsImportDialog.tsx";
 import type { ScheduleCsvRow } from "../utils/scheduleCsv.ts";
 
 interface MyCalendarPageProps {
@@ -102,6 +104,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
   const [confirmState, setConfirmState] = useState<ConfirmModalState | null>(null);
   const [sourcesError, setSourcesError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [icsOpen, setIcsOpen] = useState(false);
   const [sourceBusy, setSourceBusy] = useState<string | null>(null);
   const [pendingFocus, setPendingFocus] = useState<string | null>(
     () => focusEventId || readEventFromHash()
@@ -398,6 +401,12 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
   const todayKey = localDayKey(new Date());
   const isToday = view === "day" && localDayKey(anchor) === todayKey;
 
+  const handleImportIcs = async (ics: string) => {
+    const response = await apiClient.importIcs(ics);
+    await load();
+    return response;
+  };
+
   const handleImportSchedule = async (rows: ScheduleCsvRow[]): Promise<number> => {
     let created = 0;
     for (const row of rows) {
@@ -426,8 +435,8 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
         <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
           {t.my_calendar}
         </p>
-        <h1 className="mt-0.5 text-xl font-extrabold capitalize tracking-tight text-black">{title}</h1>
-        <p className="mt-0.5 text-[11px] font-bold text-zinc-600">
+        <p className="mt-0.5 text-[13px] font-extrabold capitalize tracking-tight text-black">{title}</p>
+        <p className="mt-0.5 text-[10px] font-bold text-zinc-600">
           {view === "day" ? t.day : t.week}
         </p>
       </div>
@@ -455,6 +464,17 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
           >
             <Download className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">{t.calendar_download}</span>
+          </button>
+          <button
+            id="ics-import-open"
+            type="button"
+            onClick={() => setIcsOpen(true)}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
+            title={t.ics_import_title}
+            aria-label={t.ics_import_title}
+          >
+            <CalendarPlus className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">{t.ics_import_short}</span>
           </button>
           <button
             type="button"
@@ -743,6 +763,27 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
         />
       )}
 
+      <div
+        id="my-calendar-print-footer"
+        className="hidden break-inside-avoid border-t border-zinc-400 pt-2 print:block"
+      >
+        <div className="flex items-end justify-between gap-6">
+          <div className="min-w-0">
+            <p className="text-[9px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
+              {t.my_calendar}
+            </p>
+            <p className="mt-0.5 truncate text-sm font-extrabold text-black">{title}</p>
+            <p className="text-[10px] font-semibold text-zinc-600">
+              {view === "day" ? t.day : t.week}
+            </p>
+          </div>
+          <div className="shrink-0 text-[10px] font-semibold text-zinc-700">
+            <p>{t.print_signature}: ______________________</p>
+            <p className="mt-1.5">{t.print_date}: «____» ____________ 20___</p>
+          </div>
+        </div>
+      </div>
+
       {view === "day" && dayItems.length === 0 && (
         <div className="flex flex-wrap gap-2 print:hidden">
           <button
@@ -809,6 +850,12 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onImport={handleImportSchedule}
+      />
+
+      <IcsImportDialog
+        open={icsOpen}
+        onClose={() => setIcsOpen(false)}
+        onImport={handleImportIcs}
       />
 
       <PersonalEventEditor

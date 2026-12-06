@@ -19,7 +19,7 @@ import {
   type CalendarItemType,
   type CalendarSourceRecord,
 } from "../personalCalendar.ts";
-import { validateCalendarSourceUrl } from "../ics.ts";
+import { parseIcsCalendar, validateCalendarSourceUrl } from "../ics.ts";
 
 interface MyCalendarRouterDeps {
   db: Database.Database;
@@ -271,6 +271,93 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
       to: new Date(new Date(value.ends_at!).getTime() + 86_400_000).toISOString(),
     }).find((entry) => entry.kind === "personal" && entry.id === id);
     res.status(201).json(item ?? { id });
+  });
+
+  /**
+   * Imports an ICS file (for example one exported from Google Calendar). The
+   * same event can be imported twice: a duplicate is matched by title and time
+   * and skipped instead of doubling the day.
+   */
+  router.post("/import/ics", authenticateUser, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    if (!rejectUnknownFields(req, res, ["ics"])) return;
+    const raw = req.body?.ics;
+    if (typeof raw !== "string" || !raw.trim()) {
+      res.status(400).json({ code: "ICS_EMPTY", detail: "Вставьте содержимое ICS или выберите файл." });
+      return;
+    }
+    if (raw.length > 2_000_000) {
+      res.status(400).json({ code: "ICS_TOO_LARGE", detail: "Файл ICS слишком большой." });
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = parseIcsCalendar(raw);
+    } catch {
+      res.status(400).json({
+        code: "ICS_INVALID",
+        detail: "Не удалось прочитать файл. Убедитесь, что это календарь в формате ICS.",
+      });
+      return;
+    }
+    if (parsed.events.length === 0) {
+      res.status(400).json({
+        code: "ICS_NO_EVENTS",
+        detail: "В этом календаре нет событий для импорта.",
+      });
+      return;
+    }
+    if (parsed.events.length > 1000) {
+      res.status(400).json({
+        code: "ICS_TOO_MANY_EVENTS",
+        detail: "За один раз можно импортировать не больше 1000 событий.",
+      });
+      return;
+    }
+
+    const existing = db
+      .prepare(
+        "SELECT title, starts_at, ends_at FROM personal_events WHERE user_id = ?"
+      )
+      .all(req.user!.id) as Array<{ title: string; starts_at: string; ends_at: string }>;
+    const seen = new Set(existing.map((row) => `${row.title}|${row.starts_at}|${row.ends_at}`));
+    const insert = db.prepare(
+      `INSERT INTO personal_events
+         (id, user_id, title, description, location, starts_at, ends_at, all_day, color,
+          reminder_minutes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'blue', NULL, ?, ?)`
+    );
+    let imported = 0;
+    let skipped = 0;
+    const now = new Date().toISOString();
+    db.transaction(() => {
+      for (const event of parsed.events) {
+        const title = (event.summary || "Событие").trim().slice(0, MAX_TITLE) || "Событие";
+        const startsAt = event.start.toISOString();
+        const endsAt = event.end.toISOString();
+        const key = `${title}|${startsAt}|${endsAt}`;
+        if (seen.has(key) || new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
+          skipped += 1;
+          continue;
+        }
+        seen.add(key);
+        insert.run(
+          `pe_${crypto.randomBytes(8).toString("hex")}`,
+          req.user!.id,
+          title,
+          event.description ? event.description.slice(0, MAX_DESCRIPTION) : null,
+          event.location ? event.location.slice(0, MAX_LOCATION) : null,
+          startsAt,
+          endsAt,
+          event.allDay ? 1 : 0,
+          now,
+          now
+        );
+        imported += 1;
+      }
+    })();
+    res.status(201).json({ imported, skipped, total: parsed.events.length });
   });
 
   router.patch("/events/:event_id", authenticateUser, (rawReq, res) => {

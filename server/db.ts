@@ -182,6 +182,7 @@ export function ensureOwnerMembership(
       user_id: classroom.owner_id,
       classroom_id: classroom.id,
       role: "owner",
+      status_label: null,
       created_at: nowIso,
     };
   }
@@ -225,6 +226,7 @@ export function formatClassroomResponse(
     max_members: Math.max(0, Number(row.max_members || 0)),
     chat_enabled: Number(row.chat_enabled) !== 0,
     members_can_create_events: Number(row.members_can_create_events) === 1,
+    profanity_filter_enabled: Number(row.profanity_filter_enabled ?? 1) !== 0,
     member_count: Math.max(1, Number(row.member_count || 1)),
     created_at: row.created_at,
   };

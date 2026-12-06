@@ -14,6 +14,7 @@ export interface UserRecord {
   birth_date: string | null;
   birthday_visible: number;
   telegram_username: string | null;
+  allow_group_add: number;
   onboarding_completed_at: string | null;
   created_at: string;
 }
@@ -28,6 +29,7 @@ export interface ClassroomRecord {
   max_members: number;
   chat_enabled: number;
   members_can_create_events: number;
+  profanity_filter_enabled: number;
   created_at: string;
   updated_at: string;
 }
@@ -43,6 +45,7 @@ export interface MemberRecord {
   user_id: string;
   classroom_id: string;
   role: MemberRole;
+  status_label: string | null;
   created_at: string;
 }
 
@@ -95,6 +98,7 @@ export interface AuthenticatedUser {
   birth_date?: string | null;
   birthday_visible?: boolean;
   telegram_username?: string | null;
+  allow_group_add?: boolean;
   onboarding_completed?: boolean;
 }
 

@@ -181,7 +181,7 @@ body,
     margin: 0 !important;
     /* Keep content away from the printer's non-printable edge, but let the
        page itself stay margin-less so no browser header/footer is drawn. */
-    padding: 8mm 10mm !important;
+    padding: 6mm 8mm !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -231,10 +231,23 @@ body,
   #classroom-print-header,
   #my-calendar-print-header {
     display: block !important;
-    margin: 0 0 4mm !important;
-    padding: 0 0 2mm !important;
+    margin: 0 0 2.5mm !important;
+    padding: 0 0 1.5mm !important;
     break-after: avoid;
     page-break-after: avoid;
+  }
+
+  /* The group/class name and the approval line live at the bottom of the one
+     printed sheet, like a signature block on a paper schedule. */
+  #classroom-print-footer,
+  #my-calendar-print-footer {
+    display: block !important;
+    margin: 3mm 0 0 !important;
+    padding: 1.5mm 0 0 !important;
+    break-inside: avoid;
+    break-before: avoid;
+    page-break-inside: avoid;
+    page-break-before: avoid;
   }
 
   /* The wrappers around month/week grids are wide enough for a phone scroll. */
@@ -279,14 +292,35 @@ body,
   /* The vertical grid is pixel-positioned in JS; on paper one hour is smaller
      but the event titles keep their own font size. */
   [data-testid="day-timeline"] {
-    --hour-height: 28px !important;
-    --event-min-height: 16px !important;
+    --hour-height: 30px !important;
+    --event-min-height: 22px !important;
   }
 
   [data-testid="week-timeline"],
   #week-grid {
-    --hour-height: 28px !important;
-    --event-min-height: 16px !important;
+    --hour-height: 36px !important;
+    --event-min-height: 24px !important;
+  }
+
+  /* A 45-minute lesson is only 24px tall on paper. Tighten the chip so both
+     the title and its time range stay readable instead of being clipped. */
+  #week-grid button[title],
+  [data-testid="day-timeline"] button[title] {
+    padding: 1px 4px !important;
+    font-size: 10px !important;
+    line-height: 1.05 !important;
+  }
+
+  #week-grid button[title] span,
+  [data-testid="day-timeline"] button[title] span {
+    margin-top: 0 !important;
+    font-size: 8px !important;
+    line-height: 1.05 !important;
+  }
+
+  #week-grid button[title] span:nth-child(n + 3),
+  [data-testid="day-timeline"] button[title] span:nth-child(n + 3) {
+    display: none !important;
   }
 
   /* A month event chip can be 72px tall on screen because the grid scrolls.
@@ -321,7 +355,7 @@ body,
      the body padding on a 210mm-high landscape sheet. */
   @media (max-height: 260mm) {
     #month-grid [class*="min-h-[112px]"] {
-      min-height: 96px !important;
+      min-height: 88px !important;
       padding: 4px !important;
     }
 

@@ -8,6 +8,7 @@ export interface User {
   birth_date?: string | null;
   birthday_visible?: boolean;
   telegram_username?: string | null;
+  allow_group_add?: boolean;
   onboarding_completed?: boolean;
 }
 
@@ -45,6 +46,7 @@ export interface Classroom {
   member_count?: number;
   chat_enabled?: boolean;
   members_can_create_events?: boolean;
+  profanity_filter_enabled?: boolean;
   created_at: string;
 }
 
@@ -69,6 +71,34 @@ export interface BoardItem {
   updated_at: string;
 }
 
+export interface BoardLink {
+  id: string;
+  classroom_id: string;
+  from_item_id: string;
+  to_item_id: string;
+  created_at: string;
+}
+
+export type StoreFileKind = "link" | "image" | "document";
+
+export interface StoreFile {
+  id: string;
+  classroom_id: string;
+  uploader_id: string;
+  uploader_username: string;
+  uploader_display_name: string;
+  kind: StoreFileKind;
+  title: string;
+  description?: string | null;
+  url?: string | null;
+  file_name?: string | null;
+  mime_type?: string | null;
+  size_bytes: number;
+  content_url?: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
 export interface ClassMember {
   id: string;
   user_id: string;
@@ -78,6 +108,7 @@ export interface ClassMember {
   bio?: string | null;
   birthday?: string | null;
   role: ClassMemberRole;
+  status_label?: string | null;
   last_seen_at?: string | null;
   created_at: string;
 }
@@ -126,6 +157,8 @@ export interface ChatMessage {
   image_height?: number | null;
   image_expires_at?: string | null;
   image_expired?: boolean;
+  profanity_filtered?: boolean;
+  profanity_filtered_count?: number;
   reactions?: ReactionSummary[];
   read_by?: ReadReceipt[];
 }

@@ -385,15 +385,20 @@ async function main() {
     assert.doesNotMatch(css, /size:\s*A4 portrait/, "no portrait rule remains");
     assert.match(
       css,
-      /body\s*\{[\s\S]*?padding:\s*8mm 10mm !important/,
+      /body\s*\{[\s\S]*?padding:\s*6mm 8mm !important/,
       "body padding restores a printable margin after the page margin is zeroed"
+    );
+    assert.match(
+      css,
+      /#classroom-print-footer,\s*#my-calendar-print-footer\s*\{[\s\S]*?display:\s*block !important/,
+      "the class name and signature block print at the bottom"
     );
     assert.match(
       css,
       /#classroom-print-header,\s*#my-calendar-print-header\s*\{[\s\S]*?display:\s*block !important/,
       "the two calendar pages own their paper heading"
     );
-    assert.match(css, /#month-grid \[class\*="min-h-\[112px\]"\][\s\S]*?min-height:\s*96px !important/);
+    assert.match(css, /#month-grid \[class\*="min-h-\[112px\]"\][\s\S]*?min-height:\s*88px !important/);
     assert.match(css, /@media \(max-height: 260mm\)/, "the month grid tightens on a short sheet");
     assert.match(
       css,
@@ -414,7 +419,11 @@ async function main() {
     assert.match(calendar, /viewMode === "list"[\s\S]{0,180}t\.upcoming, all: t\.all_events, past: t\.past/, "list print heading follows its filter, not a week range");
     assert.match(calendar, /filter=\{listFilter\}/, "the printed list heading and visible filter share one state");
     assert.match(calendar, /id="print-calendar-btn"/);
+    assert.match(calendar, /id="classroom-print-footer"/);
+    assert.match(calendar, /\{t\.print_signature\}: ______________________/);
     const personal = read("src/pages/MyCalendarPage.tsx");
+    assert.match(personal, /id="my-calendar-print-footer"/);
+    assert.match(personal, /\{t\.print_date\}:/);
     assert.match(personal, /id="print-my-calendar-btn"/, "personal calendar can print from a phone");
     assert.match(
       personal,
@@ -1356,8 +1365,117 @@ async function main() {
     localStorage.removeItem("preferred_theme");
   });
 
-  assert.equal(passed, 23);
-  console.log("\nALL 23 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  await step("Schedule photo strip drops past days and unmanageable empty days", async () => {
+    const { formatLocalDatePart } = await import("../src/utils/calendarDate.ts");
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const yesterday = new Date(today.getTime() - 86_400_000);
+    const tomorrow = new Date(today.getTime() + 86_400_000);
+    const image: ClassScheduleImage = {
+      id: "sch_today",
+      classroom_id: "c1",
+      date_at: formatLocalDatePart(today),
+      uploader_id: "u1",
+      uploader_username: "teacher",
+      uploader_display_name: "Teacher",
+      image_url: "/api/classrooms/c1/schedule/sch_today/image",
+      expires_at: new Date(today.getTime() + 86_400_000).toISOString(),
+      created_at: today.toISOString(),
+    };
+
+    const reader = await render(
+      <SchedulePhotoBar
+        days={[yesterday, today, tomorrow]}
+        images={[image]}
+        canManage={false}
+        lang="en"
+        t={en}
+        onAdd={() => undefined}
+        onView={() => undefined}
+        onDelete={() => undefined}
+      />
+    );
+    assert.ok(container.querySelector(`#schedule-day-${formatLocalDatePart(today)}`));
+    assert.equal(
+      container.querySelector(`#schedule-day-${formatLocalDatePart(yesterday)}`),
+      null,
+      "a past day is never printed as an empty tab"
+    );
+    assert.equal(
+      container.querySelector(`#schedule-day-${formatLocalDatePart(tomorrow)}`),
+      null,
+      "a member cannot attach a photo, so an empty future day is hidden"
+    );
+    await reader.unmount();
+
+    const manager = await render(
+      <SchedulePhotoBar
+        days={[yesterday, today]}
+        images={[]}
+        canManage
+        lang="en"
+        t={en}
+        onAdd={() => undefined}
+        onView={() => undefined}
+        onDelete={() => undefined}
+      />
+    );
+    assert.ok(container.querySelector(`#schedule-day-${formatLocalDatePart(today)}`));
+    assert.equal(container.querySelector(`#schedule-day-${formatLocalDatePart(yesterday)}`), null);
+    await manager.unmount();
+
+    const empty = await render(
+      <SchedulePhotoBar
+        days={[yesterday]}
+        images={[]}
+        canManage
+        lang="en"
+        t={en}
+        onAdd={() => undefined}
+        onView={() => undefined}
+        onDelete={() => undefined}
+      />
+    );
+    assert.equal(container.querySelector("#schedule-photo-bar"), null, "an all-past strip is removed");
+    await empty.unmount();
+  });
+
+  await step("Google Calendar import dialog explains ICS download, paste and drop", async () => {
+    const { IcsImportDialog, GOOGLE_CALENDAR_EXPORT_URL } = await import(
+      "../src/components/calendar/IcsImportDialog.tsx"
+    );
+    const view = await render(
+      <IcsImportDialog open onClose={() => undefined} onImport={async () => ({ imported: 1, skipped: 0, total: 1 })} />
+    );
+    const link = container.querySelector("#ics-google-export-link") as HTMLAnchorElement;
+    assert.equal(link.getAttribute("href"), GOOGLE_CALENDAR_EXPORT_URL);
+    assert.equal(link.getAttribute("target"), "_blank");
+    assert.ok(container.querySelector("#ics-paste-field"), "the ICS text can be pasted");
+    assert.ok(container.querySelector('[data-testid="ics-drop-zone"]'), "the file can be dropped");
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    assert.match(input.getAttribute("accept") || "", /\.ics/);
+    const paste = container.querySelector("#ics-paste-field") as HTMLTextAreaElement;
+    assert.match(paste.getAttribute("placeholder") || "", /BEGIN:VCALENDAR/);
+    await view.unmount();
+  });
+
+  await step("Board links expose a touch handle and a drawn connection layer", () => {
+    const store = fs.readFileSync(path.join(process.cwd(), "src/pages/StorePage.tsx"), "utf8");
+    assert.match(store, /data-board-link-handle/);
+    assert.match(store, /onPointerDown=\{\(event\) => handleLinkPointerDown\(event, item\)\}/);
+    assert.match(store, /<svg[\s\S]*?classBoardLinks|<svg[\s\S]*?links\.map/);
+    assert.match(store, /touch-none/, "the handle works with a finger");
+    const files = fs.readFileSync(
+      path.join(process.cwd(), "src/components/store/FileWorkspace.tsx"),
+      "utf8"
+    );
+    assert.match(files, /data-testid="store-drop-zone"/);
+    assert.match(files, /expires_in/);
+    assert.match(files, /text\/uri-list/, "dragging a link from a browser creates no File");
+  });
+
+  assert.equal(passed, 26);
+  console.log("\nALL 26 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

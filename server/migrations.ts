@@ -762,6 +762,79 @@ const migrations: Migration[] = [
       `);
     },
   },
+
+  {
+    version: 18,
+    name: "custom_roles_store_files_and_board_links",
+    up: (db) => {
+      // 1) Members may carry a free-form status ("староста", "помощник", ...)
+      //    in addition to the technical owner/admin/member role. The CHECK
+      //    constraint on `role` stays untouched: permissions never depend on
+      //    the label.
+      addColumnIfMissing(db, "members", "status_label", "TEXT");
+
+      // 2) A member can refuse to be added to groups by other people. Joining
+      //    by an invite code remains a deliberate action of that member.
+      addColumnIfMissing(db, "users", "allow_group_add", "INTEGER NOT NULL DEFAULT 1");
+
+      // 3) The group-wide profanity filter is on by default and can be turned
+      //    off by the owner from the group settings.
+      addColumnIfMissing(
+        db,
+        "classrooms",
+        "profanity_filter_enabled",
+        "INTEGER NOT NULL DEFAULT 1"
+      );
+
+      // 4) A file workspace lives next to the note board. Links and uploaded
+      //    files expire after at most 30 days; the cleanup job deletes both the
+      //    database row and the bytes on disk.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS class_files (
+          id TEXT PRIMARY KEY,
+          classroom_id TEXT NOT NULL,
+          uploader_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('link','image','document')),
+          title TEXT NOT NULL,
+          description TEXT,
+          url TEXT,
+          file_path TEXT,
+          file_name TEXT,
+          mime_type TEXT,
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+          FOREIGN KEY (uploader_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_class_files_classroom
+          ON class_files(classroom_id, expires_at, created_at);
+        CREATE INDEX IF NOT EXISTS idx_class_files_expiry
+          ON class_files(expires_at);
+
+        CREATE TABLE IF NOT EXISTS class_board_links (
+          id TEXT PRIMARY KEY,
+          classroom_id TEXT NOT NULL,
+          from_item_id TEXT NOT NULL,
+          to_item_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          UNIQUE (classroom_id, from_item_id, to_item_id),
+          CHECK (from_item_id <> to_item_id),
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+          FOREIGN KEY (from_item_id) REFERENCES class_board_items(id) ON DELETE CASCADE,
+          FOREIGN KEY (to_item_id) REFERENCES class_board_items(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_board_links_classroom
+          ON class_board_links(classroom_id);
+        CREATE INDEX IF NOT EXISTS idx_board_links_from
+          ON class_board_links(from_item_id);
+        CREATE INDEX IF NOT EXISTS idx_board_links_to
+          ON class_board_links(to_item_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

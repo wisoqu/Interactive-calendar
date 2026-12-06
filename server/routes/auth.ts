@@ -77,6 +77,7 @@ function formatUser(user: UserRecord) {
     birth_date: user.birth_date || null,
     birthday_visible: Number(user.birthday_visible ?? 1) === 1,
     telegram_username: user.telegram_username || null,
+    allow_group_add: Number(user.allow_group_add ?? 1) === 1,
     onboarding_completed: Boolean(user.onboarding_completed_at),
   };
 }
@@ -425,6 +426,7 @@ export function createAuthRouter({
         birth_date: null,
         birthday_visible: true,
         telegram_username: telegramUsername,
+        allow_group_add: true,
         onboarding_completed: false,
       });
     } catch (err) {
@@ -528,6 +530,7 @@ export function createAuthRouter({
       birth_date: req.user!.birth_date || null,
       birthday_visible: req.user!.birthday_visible !== false,
       telegram_username: req.user!.telegram_username || null,
+      allow_group_add: req.user!.allow_group_add !== false,
       onboarding_completed: Boolean(req.user!.onboarding_completed),
     });
   });
@@ -702,6 +705,7 @@ export function createAuthRouter({
           "birth_date",
           "birthday_visible",
           "telegram_username",
+          "allow_group_add",
         ])
       )
         return;
@@ -716,6 +720,7 @@ export function createAuthRouter({
         "birthday_visible"
       );
       const telegramProvided = Object.prototype.hasOwnProperty.call(body, "telegram_username");
+      const allowGroupAddProvided = Object.prototype.hasOwnProperty.call(body, "allow_group_add");
 
       if (
         !usernameProvided &&
@@ -723,7 +728,8 @@ export function createAuthRouter({
         !bioProvided &&
         !birthProvided &&
         !birthdayVisibilityProvided &&
-        !telegramProvided
+        !telegramProvided &&
+        !allowGroupAddProvided
       ) {
         res.status(400).json({
           code: "NO_CHANGES",
@@ -835,13 +841,26 @@ export function createAuthRouter({
         nextTelegram = normalized;
       }
 
+      let nextAllowGroupAdd = Number(current.allow_group_add ?? 1) === 1;
+      if (allowGroupAddProvided) {
+        if (typeof body.allow_group_add !== "boolean") {
+          res.status(400).json({
+            code: "INVALID_ALLOW_GROUP_ADD",
+            detail: "Разрешение добавлять вас в группы должно быть логическим значением.",
+          });
+          return;
+        }
+        nextAllowGroupAdd = body.allow_group_add;
+      }
+
       const profileChanged =
         usernameChanged ||
         nextDisplayName !== (current.display_name || current.username) ||
         nextBio !== (current.bio || null) ||
         nextBirthDate !== (current.birth_date || null) ||
         nextBirthdayVisible !== (Number(current.birthday_visible ?? 1) === 1) ||
-        nextTelegram !== (current.telegram_username || null);
+        nextTelegram !== (current.telegram_username || null) ||
+        nextAllowGroupAdd !== (Number(current.allow_group_add ?? 1) === 1);
 
       if (!profileChanged) {
         res.status(400).json({
@@ -878,7 +897,7 @@ export function createAuthRouter({
 
       try {
         db.prepare(
-          "UPDATE users SET username = ?, display_name = ?, bio = ?, birth_date = ?, birthday_visible = ?, telegram_username = ? WHERE id = ?"
+          "UPDATE users SET username = ?, display_name = ?, bio = ?, birth_date = ?, birthday_visible = ?, telegram_username = ?, allow_group_add = ? WHERE id = ?"
         ).run(
           nextUsername,
           nextDisplayName,
@@ -886,6 +905,7 @@ export function createAuthRouter({
           nextBirthDate,
           nextBirthdayVisible ? 1 : 0,
           nextTelegram,
+          nextAllowGroupAdd ? 1 : 0,
           current.id
         );
       } catch (err: any) {
@@ -1233,7 +1253,14 @@ export function createAuthRouter({
               OR classroom_id IN (SELECT id FROM classrooms WHERE owner_id = ?)`
         )
         .all(current.id, current.id) as Array<{ file_path: string }>;
-      for (const row of [...messageRows, ...scheduleRows]) {
+      const storeFileRows = db
+        .prepare(
+          `SELECT file_path FROM class_files
+           WHERE file_path IS NOT NULL
+             AND (uploader_id = ? OR classroom_id IN (SELECT id FROM classrooms WHERE owner_id = ?))`
+        )
+        .all(current.id, current.id) as Array<{ file_path: string }>;
+      for (const row of [...messageRows, ...scheduleRows, ...storeFileRows]) {
         if (row.file_path) uploadedFiles.add(row.file_path);
       }
 
