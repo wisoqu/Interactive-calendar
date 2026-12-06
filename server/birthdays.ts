@@ -5,6 +5,7 @@ import { sendPushToUsers } from "./push.ts";
 
 const DEFAULT_TIME_ZONE = "Europe/Tallinn";
 const DEFAULT_NOTIFY_HOUR = 9;
+const REMINDER_DAYS_BEFORE = 7;
 
 export interface BirthdayNotificationOptions {
   timeZone?: string;
@@ -62,10 +63,27 @@ function notificationHour(options: BirthdayNotificationOptions): number {
 }
 
 /**
- * One scheduler pass. It runs after the configured local morning hour, so a
- * birthday notification arrives in the morning rather than at 00:00 server
- * time. The delivery ledger is keyed by birthday person, recipient and
- * year, which makes restarts and repeated ticks idempotent.
+ * Calendar-day arithmetic for the reminder, independent of the server's local
+ * time zone. Using the local Y/M/D parts keeps a "week before" reminder on the
+ * same calendar date the group sees, including a year boundary.
+ */
+function addLocalDays(local: LocalDayParts, days: number): LocalDayParts {
+  const shifted = new Date(
+    Date.UTC(local.year, Number(local.month) - 1, Number(local.day) + days)
+  );
+  return {
+    year: shifted.getUTCFullYear(),
+    month: String(shifted.getUTCMonth() + 1).padStart(2, "0"),
+    day: String(shifted.getUTCDate()).padStart(2, "0"),
+    hour: local.hour,
+  };
+}
+
+/**
+ * One scheduler pass. It runs after the configured local morning hour and
+ * notifies peers a week before the birthday, so there is time to prepare a
+ * greeting. The delivery ledger is keyed by birthday person, recipient and
+ * the birthday's year, which makes restarts and repeated ticks idempotent.
  */
 export async function runBirthdayNotifications(
   db: Database.Database,
@@ -80,11 +98,19 @@ export async function runBirthdayNotifications(
   const local = localDayParts(date, timeZone);
   if (local.hour < notifyHour) return { birthdays: 0, recipients: 0, push: 0, email: 0 };
 
-  const monthDay = `${local.month}-${local.day}`;
+  const target = addLocalDays(local, REMINDER_DAYS_BEFORE);
+  const monthDay = `${target.month}-${target.day}`;
   // Feb 29 birthdays are observed on Feb 28 in non-leap years, matching the
   // calendar projection and the ICS feed.
   const monthDays = [monthDay];
-  if (monthDay === "02-28" && !isLeapYear(local.year)) monthDays.push("02-29");
+  if (monthDay === "02-28" && !isLeapYear(target.year)) monthDays.push("02-29");
+  const targetDate = new Date(
+    Date.UTC(target.year, Number(target.month) - 1, Number(target.day))
+  );
+  const shortDate = new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "long",
+  }).format(targetDate);
   const monthDayPlaceholders = monthDays.map(() => "?").join(", ");
   const people = db
     .prepare(
@@ -137,13 +163,13 @@ export async function runBirthdayNotifications(
 
     const pendingPush = recipients.filter(
       (recipient) =>
-        !alreadyDelivered.get(person.id, recipient.recipient_id, local.year, "push")
+        !alreadyDelivered.get(person.id, recipient.recipient_id, target.year, "push")
     );
     const pendingEmail = isSmtpConfigured()
       ? recipients.filter(
           (recipient) =>
             recipient.email &&
-            !alreadyDelivered.get(person.id, recipient.recipient_id, local.year, "email")
+            !alreadyDelivered.get(person.id, recipient.recipient_id, target.year, "email")
         )
       : [];
     const pendingIds = new Set([
@@ -161,10 +187,10 @@ export async function runBirthdayNotifications(
         pendingPush.map((recipient) => recipient.recipient_id),
         {
           title: `🎂 ${person.display_name}`,
-          body: "День рождения",
+          body: `День рождения через неделю — ${shortDate}`,
           kind: "birthday",
           birthday_user_id: person.id,
-          tag: `birthday-${person.id}-${local.year}`,
+          tag: `birthday-${person.id}-${target.year}`,
           url: classroomId
             ? `#/classroom/${encodeURIComponent(classroomId)}/calendar`
             : "#/home",
@@ -180,7 +206,7 @@ export async function runBirthdayNotifications(
           insertDelivery.run(
             person.id,
             recipient.recipient_id,
-            local.year,
+            target.year,
             "push",
             deliveredAt
           );
@@ -198,7 +224,7 @@ export async function runBirthdayNotifications(
         recipient.classroom_name
       );
       if (!ok) continue;
-      insertDelivery.run(person.id, recipient.recipient_id, local.year, "email", deliveredAt);
+      insertDelivery.run(person.id, recipient.recipient_id, target.year, "email", deliveredAt);
       emailSent += 1;
     }
   }

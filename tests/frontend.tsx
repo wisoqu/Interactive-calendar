@@ -238,6 +238,51 @@ async function main() {
     await view.unmount();
   });
 
+  await step("Month birthdays are compact badges that open a names popup", async () => {
+    const day = new Date(2026, 2, 2);
+    const birthday: import("../src/types.ts").BirthdayOccurrence = {
+      user_id: "birthday-user",
+      display_name: "Анна",
+      username: "anna",
+      date_at: "2026-03-02",
+      month_day: "03-02",
+    };
+    const view = await render(
+      <MonthGridView
+        currentDate={day}
+        events={[]}
+        birthdays={[birthday]}
+        canManage={false}
+        lang="en"
+        t={en}
+        onCreateForDate={() => undefined}
+        onSelectEvent={() => undefined}
+      />
+    );
+    const badge = container.querySelector(
+      '[data-birthday-badge="2026-03-02"]'
+    ) as HTMLButtonElement;
+    assert.ok(badge, "the date number gets a small birthday badge");
+    assert.match(badge.textContent || "", /1/, "the badge shows how many birthdays");
+    assert.doesNotMatch(
+      container.querySelector("#month-grid")?.textContent || "",
+      /Анна/,
+      "names no longer take a full chip inside the month cell"
+    );
+    await act(async () => {
+      badge.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    const popover = container.querySelector("#birthday-popover");
+    assert.ok(popover, "tapping the badge opens a compact popup");
+    assert.match(popover?.textContent || "", /Анна/);
+    assert.match(popover?.textContent || "", /Birthday/);
+    await act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    assert.equal(container.querySelector("#birthday-popover"), null);
+    await view.unmount();
+  });
+
   await step("Phone month grid fits seven columns and opens a day sheet", async () => {
     const originalMatchMedia = window.matchMedia;
     const query = "(max-width: 767px)";
@@ -976,7 +1021,11 @@ async function main() {
     assert.match(calendar, /SchedulePhotoDialog/);
     assert.match(calendar, /open-schedule-photo-btn/);
     assert.match(calendar, /BirthdayStrip/);
-    assert.match(calendar, /<BirthdayStrip birthdays=\{birthdays\}/, "birthday strip is rendered");
+    assert.match(
+      calendar,
+      /viewMode === "list" && <BirthdayStrip birthdays=\{birthdays\}/,
+      "the big birthday strip is reserved for the plain list"
+    );
     const authContext = fs.readFileSync(path.join(root, "src/store/AuthContext.tsx"), "utf8");
     assert.match(authContext, /birthday_visible: data\.birthday_visible/);
     assert.match(authContext, /telegram_username: data\.telegram_username/);
@@ -1507,6 +1556,10 @@ async function main() {
     assert.match(files, /store-paste-input/, "permission-denied browsers get a manual field");
     assert.match(files, /<FilePhysicsSpace/, "the cube playground replaces the plain list");
     assert.match(files, /id="store-layout-list"/, "the list stays available for large storage");
+    assert.ok(
+      files.indexOf('id="store-layout-cubes"') < files.indexOf('{layout === "cubes" ? ('),
+      "the cube/list switch sits outside the cube branch, so it survives list mode"
+    );
   });
 
   await step("Physics cubes keep a fixed contour and expose open/delete actions", async () => {
@@ -1627,15 +1680,21 @@ async function main() {
     assert.ok(phoneLayout.count < 60, "the rest stays in list mode");
     const spawn = cubeSpawnPosition(1, 820, 136);
     assert.ok(spawn.x >= 68 && spawn.x <= 752, "the first row starts inside the side walls");
-    assert.ok(spawn.y < 0, "cubes fall in from above the stage");
+    assert.ok(spawn.y >= 68, "cubes spawn below the ceiling instead of outside the stage");
+    const physics = fs.readFileSync(
+      path.join(process.cwd(), "src/components/store/FilePhysicsSpace.tsx"),
+      "utf8"
+    );
+    assert.match(physics, /label: "ceiling"/, "thrown cubes hit a ceiling instead of flying away");
+    assert.match(physics, /body\.position\.y < half/, "a safety clamp catches tunnelling through the ceiling");
     const throwVelocity = throwCubeVelocity(5000, -5000, 0.01);
     assert.equal(throwVelocity.vx, 2400);
     assert.equal(throwVelocity.vy, -2400);
     assert.deepEqual(throwCubeVelocity(0, 0, 0), { vx: 0, vy: 0 });
   });
 
-  assert.equal(passed, 29);
-  console.log("\nALL 29 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  assert.equal(passed, 30);
+  console.log("\nALL 30 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

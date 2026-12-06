@@ -637,50 +637,60 @@ export const FileWorkspace: React.FC<FileWorkspaceProps> = ({
         </div>
       ) : (
         <>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[20px] border border-zinc-200 bg-white/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900/50">
+            <p className="min-w-[200px] flex-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+              {layout === "cubes" ? t.store_cubes_hint : t.store_paste_hint}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {layout === "cubes" && (
+                <button
+                  type="button"
+                  id="store-shake-btn"
+                  onClick={() => setShakeSignal((value) => value + 1)}
+                  className="inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 motion-reduce:hidden dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {t.store_shake}
+                </button>
+              )}
+              <div
+                role="group"
+                aria-label={t.store_view_cubes}
+                className="flex rounded-full border border-zinc-200 bg-zinc-100/70 p-0.5 dark:border-zinc-700 dark:bg-zinc-800/70"
+              >
+                <button
+                  type="button"
+                  id="store-layout-cubes"
+                  aria-pressed={layout === "cubes"}
+                  onClick={() => setLayout("cubes")}
+                  className={`inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition ${
+                    layout === "cubes"
+                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
+                      : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  }`}
+                >
+                  <Boxes className="h-3.5 w-3.5" />
+                  {t.store_view_cubes}
+                </button>
+                <button
+                  type="button"
+                  id="store-layout-list"
+                  aria-pressed={layout === "list"}
+                  onClick={() => setLayout("list")}
+                  className={`inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition ${
+                    layout === "list"
+                      ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-zinc-50"
+                      : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  }`}
+                >
+                  <ListIcon className="h-3.5 w-3.5" />
+                  {t.list}
+                </button>
+              </div>
+            </div>
+          </div>
           {layout === "cubes" ? (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[20px] border border-zinc-200 bg-white/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900/50">
-                <p className="min-w-[200px] flex-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                  {t.store_cubes_hint}
-                </p>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    id="store-shake-btn"
-                    onClick={() => setShakeSignal((value) => value + 1)}
-                    className="inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 motion-reduce:hidden dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    {t.store_shake}
-                  </button>
-                  <div
-                    role="group"
-                    aria-label={t.store_view_cubes}
-                    className="flex rounded-full border border-zinc-200 bg-zinc-100/70 p-0.5 dark:border-zinc-700 dark:bg-zinc-800/70"
-                  >
-                    <button
-                      type="button"
-                      id="store-layout-cubes"
-                      aria-pressed={layout === "cubes"}
-                      onClick={() => setLayout("cubes")}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-zinc-900 transition dark:text-zinc-50"
-                    >
-                      <Boxes className="h-3.5 w-3.5" />
-                      {t.store_view_cubes}
-                    </button>
-                    <button
-                      type="button"
-                      id="store-layout-list"
-                      aria-pressed={false}
-                      onClick={() => setLayout("list")}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold text-zinc-500 transition hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                    >
-                      <ListIcon className="h-3.5 w-3.5" />
-                      {t.list}
-                    </button>
-                  </div>
-                </div>
-              </div>
               <React.Suspense
                 fallback={
                   <div className="h-[430px] animate-pulse rounded-[28px] border border-zinc-200 bg-white/60 sm:h-[540px] dark:border-zinc-800 dark:bg-zinc-900/60" />

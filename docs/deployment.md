@@ -69,7 +69,7 @@ SMTP_SECURE=false
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | empty | Web Push signing keys. If empty, generated once into `app_settings`. Set explicitly so restoring the DB does not invalidate subscriptions |
 | `VAPID_SUBJECT` | `mailto:noreply@localhost` | Contact sent to push services (`mailto:` or `https:`) |
 | `BIRTHDAY_TIMEZONE` | `Europe/Tallinn` | Time zone for annual birthday notifications; invalid values fall back to the default |
-| `BIRTHDAY_NOTIFY_HOUR` | `9` | Local hour (0–23) after which the birthday scheduler sends at most one push and one email per recipient per year; email also requires SMTP |
+| `BIRTHDAY_NOTIFY_HOUR` | `9` | Local hour (0–23) after which the birthday scheduler sends one week before the birthday at most one push and one email per recipient per year; email also requires SMTP |
 | `RATE_LIMIT_REGISTER_MAX` | `50` | Registrations per IP per hour |
 | `RATE_LIMIT_RESET_REQUEST_MAX` | `5` | Reset requests per email per 15 min (plus 100/IP/15 min) |
 | `RATE_LIMIT_RESET_CONFIRM_MAX` | `15` | Reset confirmations per email per 15 min |
@@ -220,7 +220,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 72 integration/unit checks + 29 DOM checks, включая CORS/same-origin и brute-force бюджеты
+npm test              # 72 integration/unit checks + 30 DOM checks, включая CORS/same-origin и brute-force бюджеты
 npm run test:install  # 94 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```

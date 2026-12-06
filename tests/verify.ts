@@ -5133,7 +5133,7 @@ async function runAllTests() {
       assert.ok(pngBase64.length > 50);
     });
 
-    await runStep("Birthday notifications reach group peers once per year", async () => {
+    await runStep("Birthday reminders reach group peers one week before, once per year", async () => {
       const birthdayJar = new CookieJar();
       const peerJar = new CookieJar();
       const birthdayUser = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
@@ -5147,8 +5147,11 @@ async function runAllTests() {
       });
 
       const now = new Date();
-      const month = String(now.getUTCMonth() + 1).padStart(2, "0");
-      const day = String(now.getUTCDate()).padStart(2, "0");
+      const target = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 7)
+      );
+      const month = String(target.getUTCMonth() + 1).padStart(2, "0");
+      const day = String(target.getUTCDate()).padStart(2, "0");
       const setBirthday = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
         jar: birthdayJar,
         body: { birth_date: `2000-${month}-${day}` },
@@ -5166,6 +5169,16 @@ async function runAllTests() {
         body: { invite_code: group.data.invite_code },
       });
       assert.equal(joined.status, 200);
+
+      // Before the local morning hour the scheduler must stay silent, even on
+      // the day exactly one week before the birthday.
+      const earlyPass = await runBirthdayNotifications(
+        srv.db,
+        new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 3)),
+        { timeZone: "UTC", notifyHour: 9 }
+      );
+      assert.equal(earlyPass.birthdays, 0);
+      assert.equal(earlyPass.recipients, 0);
 
       const firstPass = await runBirthdayNotifications(srv.db, now, {
         timeZone: "UTC",
@@ -5202,24 +5215,22 @@ async function runAllTests() {
         1
       );
 
-      // Before the local morning hour the scheduler must stay silent.
-      const earlyPass = await runBirthdayNotifications(
-        srv.db,
-        new Date(Date.UTC(now.getUTCFullYear() + 1, now.getUTCMonth(), now.getUTCDate(), 3)),
-        { timeZone: "UTC", notifyHour: 9 }
-      );
-      assert.equal(earlyPass.birthdays, 0);
-      assert.equal(earlyPass.recipients, 0);
-
-      // A Feb 29 birthday is observed on Feb 28 in a non-leap year.
+      // A Feb 29 birthday is observed on Feb 28 in a non-leap year; its
+      // reminder therefore goes out on Feb 21.
       const leapBirthday = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
         jar: birthdayJar,
         body: { birth_date: "2000-02-29" },
       });
       assert.equal(leapBirthday.status, 200);
+      const tooEarlyForLeap = await runBirthdayNotifications(
+        srv.db,
+        new Date(Date.UTC(2027, 1, 20, 12)),
+        { timeZone: "UTC", notifyHour: 0 }
+      );
+      assert.equal(tooEarlyForLeap.birthdays, 0);
       const fallbackPass = await runBirthdayNotifications(
         srv.db,
-        new Date(Date.UTC(2027, 1, 28, 12)),
+        new Date(Date.UTC(2027, 1, 21, 12)),
         { timeZone: "UTC", notifyHour: 0 }
       );
       assert.equal(fallbackPass.birthdays, 1);
