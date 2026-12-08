@@ -10,7 +10,7 @@
 | Языки интерфейса | **7**: русский, английский, корейский, японский, китайский, французский, арабский (+ RTL) |
 | Ключей локализации | 689 на каждый язык; письма и API-ошибки — RU/EN |
 | Таблицы БД | 26 предметных + `schema_migrations` |
-| Автотесты | 74 прикладных + 30 DOM-проверок фронтенда (`npm test`) + 94 проверки установщика (`npm run test:install`) |
+| Автотесты | 74 прикладных + 30 DOM-проверок фронтенда (`npm test`) + 111 проверок установщика (`npm run test:install`) |
 | Runtime | Node.js 22+, production-образ на Node 24 LTS, Docker, SQLite WAL |
 | Обновление сервера | `bash /opt/interactive-calendar/update.sh` |
 
@@ -69,7 +69,7 @@ sudo bash /opt/interactive-calendar/update.sh
 
 # Локальная полная проверка перед коммитом
 npm ci
-npm run check          # lint + 67 тестов + 94 проверки установщика + production build
+npm run check          # lint + 74 теста + 111 проверок установщика + production build
 ```
 
 ## Принципы этой документации

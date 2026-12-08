@@ -50,4 +50,4 @@ curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS \
   -H 'Origin: https://evil.example' http://127.0.0.1:3000/api/auth/me             # 403
 ```
 
-Полный набор: `npm run check` — TypeScript, **74** прикладных и **30** DOM-проверок фронтенда, **94** проверки установщика и production-сборка.
+Полный набор: `npm run check` — TypeScript, **74** прикладных и **30** DOM-проверок фронтенда, **111** проверок установщика и production-сборка.
