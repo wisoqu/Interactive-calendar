@@ -169,25 +169,104 @@ function clientIp(req: Request): string {
   return req.ip || req.socket.remoteAddress || "unknown";
 }
 
-/** Canonical `scheme://host[:port]` for the request, including a trusted proxy's scheme. */
-function requestOrigin(req: Request): string | null {
-  const host = req.get("host");
-  if (!host) return null;
+interface ParsedOrigin {
+  origin: string;
+  host: string;
+  protocol: "http:" | "https:";
+}
+
+function firstHeaderValue(value: string | string[] | null | undefined): string | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== "string") return null;
+  const first = raw.split(",")[0]?.trim();
+  return first || null;
+}
+
+/** Parses a Host / X-Forwarded-Host value without accepting paths or credentials. */
+function normalizedHost(value: string | string[] | null | undefined): string | null {
+  const raw = firstHeaderValue(value);
+  if (!raw) return null;
   try {
-    return new URL(`${isSecureRequest(req) ? "https:" : "http:"}//${host}`).origin.toLowerCase();
+    const parsed = new URL(`http://${raw}`);
+    if (
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/" ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null;
+    }
+    return parsed.host.toLowerCase();
   } catch {
     return null;
   }
 }
 
-function normalizedOrigin(value: string): string | null {
+function parseOrigin(value: string): ParsedOrigin | null {
   try {
     const parsed = new URL(value);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    return parsed.origin.toLowerCase();
+    return {
+      origin: parsed.origin.toLowerCase(),
+      host: parsed.host.toLowerCase(),
+      protocol: parsed.protocol,
+    };
   } catch {
     return null;
   }
+}
+
+/**
+ * Canonical origin for this request. A trusted proxy may expose the original
+ * public host in X-Forwarded-Host when it rewrites Host for the upstream, while
+ * the scheme comes from X-Forwarded-Proto (via isSecureRequest).
+ */
+function requestOrigin(req: Request): ParsedOrigin | null {
+  let host = normalizedHost(req.get("host"));
+  if (req.app?.get?.("trust proxy")) {
+    host = normalizedHost(req.headers["x-forwarded-host"]) ?? host;
+  }
+  if (!host) return null;
+  const protocol = isSecureRequest(req) ? "https:" : "http:";
+  return parseOrigin(`${protocol}//${host}`);
+}
+
+/**
+ * Reverse proxies commonly terminate TLS and forward plain HTTP to the app, so
+ * the request looks like `http://calendar.example` while the browser correctly
+ * sends `Origin: https://calendar.example`. Both are the same public host; only
+ * the hop between the proxy and Node is unencrypted. Accept that one-way
+ * (HTTPS Origin on an HTTP upstream) upgrade, but never the reverse: an HTTP
+ * page on the same host must not be able to call an HTTPS API.
+ *
+ * For proxies that rewrite Host as well, ALLOWED_ORIGINS is an explicit,
+ * comma-separated allowlist of exact public origins (no wildcards).
+ */
+function configuredOrigins(): Set<string> {
+  const raw = process.env.ALLOWED_ORIGINS?.trim();
+  if (!raw) return new Set();
+  const allowed = new Set<string>();
+  for (const value of raw.split(",")) {
+    const parsed = parseOrigin(value.trim());
+    if (parsed) allowed.add(parsed.origin);
+  }
+  return allowed;
+}
+
+function isAllowedOrigin(req: Request, value: string): boolean {
+  const actual = parseOrigin(value.trim());
+  if (!actual) return false;
+  if (configuredOrigins().has(actual.origin)) return true;
+
+  const expected = requestOrigin(req);
+  if (!expected) return false;
+  if (actual.origin === expected.origin) return true;
+  return (
+    actual.host === expected.host &&
+    actual.protocol === "https:" &&
+    expected.protocol === "http:"
+  );
 }
 
 /**
@@ -197,7 +276,9 @@ function normalizedOrigin(value: string): string | null {
  *
  * This also replaces the old CSRF-only check: `Origin` is validated on every
  * API request (including GET/OPTIONS), while `Referer` remains a fallback for
- * state-changing requests from older browsers.
+ * state-changing requests from older browsers. Scheme upgrades through a
+ * TLS-terminating proxy are accepted; host mismatches still require an explicit
+ * ALLOWED_ORIGINS entry.
  */
 export const originPolicyMiddleware: RequestHandler = (req, res, next) => {
   if (!isApiPath(req.path)) {
@@ -206,11 +287,10 @@ export const originPolicyMiddleware: RequestHandler = (req, res, next) => {
   }
 
   res.append("Vary", "Origin");
-  const expected = requestOrigin(req);
   const originHeader = req.headers.origin;
 
   if (typeof originHeader === "string" && originHeader.trim()) {
-    if (!expected || normalizedOrigin(originHeader) !== expected) {
+    if (!isAllowedOrigin(req, originHeader)) {
       res.status(403).json({
         code: "CORS_REJECTED",
         detail: "Запросы к API разрешены только с этого же источника.",
@@ -234,7 +314,7 @@ export const originPolicyMiddleware: RequestHandler = (req, res, next) => {
       !originHeader &&
       typeof refererHeader === "string" &&
       refererHeader.trim() &&
-      (!expected || normalizedOrigin(refererHeader) !== expected)
+      !isAllowedOrigin(req, refererHeader)
     ) {
       res.status(403).json({
         code: "CSRF_REJECTED",

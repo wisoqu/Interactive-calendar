@@ -445,10 +445,12 @@ async function runAllTests() {
   const savedEnv = {
     NODE_ENV: process.env.NODE_ENV,
     TRUST_PROXY: process.env.TRUST_PROXY,
+    ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS,
     SMTP_HOST: process.env.SMTP_HOST,
     SMTP_USER: process.env.SMTP_USER,
     SMTP_PASS: process.env.SMTP_PASS,
   };
+  delete process.env.ALLOWED_ORIGINS;
   delete process.env.SMTP_HOST;
   delete process.env.SMTP_USER;
   delete process.env.SMTP_PASS;
@@ -3771,11 +3773,52 @@ async function runAllTests() {
           headers: { Origin: httpsOrigin, "X-Forwarded-Proto": "https" },
         });
         assert.equal(securePreflight.status, 204);
-        const schemeMismatch = await apiRequest(proxySrv.baseUrl, "OPTIONS", "/api/auth/me", {
+        // TLS may terminate on a front proxy while Node receives plain HTTP.
+        // An HTTPS Origin for the same Host must be accepted, otherwise every
+        // API call behind such a proxy fails with CORS_REJECTED.
+        const tlsTerminated = await apiRequest(proxySrv.baseUrl, "OPTIONS", "/api/auth/me", {
           headers: { Origin: httpsOrigin },
         });
-        assert.equal(schemeMismatch.status, 403);
-        assert.equal(schemeMismatch.data.code, "CORS_REJECTED");
+        assert.equal(tlsTerminated.status, 204);
+
+        // The allowance is one-way: an HTTP Origin must not reach an API that
+        // the proxy reports as HTTPS (no downgrade bypass).
+        const downgrade = await apiRequest(proxySrv.baseUrl, "OPTIONS", "/api/auth/me", {
+          headers: { Origin: proxySrv.baseUrl, "X-Forwarded-Proto": "https" },
+        });
+        assert.equal(downgrade.status, 403);
+        assert.equal(downgrade.data.code, "CORS_REJECTED");
+
+        // When the proxy rewrites Host for the upstream, X-Forwarded-Host
+        // restores the public host used by the browser's Origin.
+        const forwardedHost = await apiRequest(proxySrv.baseUrl, "OPTIONS", "/api/auth/me", {
+          headers: {
+            Origin: "https://calendar.example",
+            "X-Forwarded-Host": "calendar.example",
+            "X-Forwarded-Proto": "https",
+          },
+        });
+        assert.equal(forwardedHost.status, 204);
+
+        // The same rule must cover real mutations, not only OPTIONS preflights.
+        const tlsTerminatedLogin = await apiRequest(proxySrv.baseUrl, "POST", "/api/auth/login", {
+          headers: { Origin: httpsOrigin },
+          body: { username: "proxy_user", password: "CorrectHorseBattery42!" },
+        });
+        assert.equal(tlsTerminatedLogin.status, 200);
+
+        // Exact allowlist entries cover deployments where a shared proxy
+        // rewrites Host and the public origin cannot be inferred.
+        process.env.ALLOWED_ORIGINS = "https://calendar.example, https://sub.calendar.example/";
+        const allowlisted = await apiRequest(proxySrv.baseUrl, "OPTIONS", "/api/auth/me", {
+          headers: { Origin: "https://sub.calendar.example" },
+        });
+        assert.equal(allowlisted.status, 204);
+        const notAllowlisted = await apiRequest(proxySrv.baseUrl, "OPTIONS", "/api/auth/me", {
+          headers: { Origin: "https://evil-attacker.example" },
+        });
+        assert.equal(notAllowlisted.status, 403);
+        delete process.env.ALLOWED_ORIGINS;
       } finally {
         await proxySrv.close();
       }
@@ -3799,6 +3842,43 @@ async function runAllTests() {
           headers: { "X-Forwarded-Proto": "https" },
         });
         assert.equal(spoofedHealth.res.headers.get("strict-transport-security"), null);
+
+        // Direct HTTP with an upstream TLS terminator and TRUST_PROXY=0: the
+        // public page is HTTPS, Node sees HTTP. Same-host upgrade must pass
+        // even though X-Forwarded-Proto is deliberately ignored for cookies.
+        const directTlsTerminated = await apiRequest(
+          directSrv.baseUrl,
+          "OPTIONS",
+          "/api/auth/me",
+          { headers: { Origin: directSrv.baseUrl.replace("http:", "https:") } }
+        );
+        assert.equal(directTlsTerminated.status, 204);
+
+        // But a cross-host Origin is still rejected.
+        const directCrossHost = await apiRequest(
+          directSrv.baseUrl,
+          "OPTIONS",
+          "/api/auth/me",
+          { headers: { Origin: "https://evil-attacker.example" } }
+        );
+        assert.equal(directCrossHost.status, 403);
+
+        // An X-Forwarded-Host value must not override Host when proxy trust is
+        // off; otherwise a direct client could spoof the expected origin.
+        const spoofedForwardedHost = await apiRequest(
+          directSrv.baseUrl,
+          "OPTIONS",
+          "/api/auth/me",
+          {
+            headers: {
+              Origin: "https://calendar.example",
+              "X-Forwarded-Host": "calendar.example",
+              "X-Forwarded-Proto": "https",
+            },
+          }
+        );
+        assert.equal(spoofedForwardedHost.status, 403);
+        assert.equal(spoofedForwardedHost.data.code, "CORS_REJECTED");
       } finally {
         await directSrv.close();
         if (savedTrustProxy === undefined) delete process.env.TRUST_PROXY;
@@ -7557,6 +7637,8 @@ async function runAllTests() {
     if (savedEnv.SMTP_HOST !== undefined) process.env.SMTP_HOST = savedEnv.SMTP_HOST;
     if (savedEnv.SMTP_USER !== undefined) process.env.SMTP_USER = savedEnv.SMTP_USER;
     if (savedEnv.SMTP_PASS !== undefined) process.env.SMTP_PASS = savedEnv.SMTP_PASS;
+    if (savedEnv.ALLOWED_ORIGINS !== undefined) process.env.ALLOWED_ORIGINS = savedEnv.ALLOWED_ORIGINS;
+    else delete process.env.ALLOWED_ORIGINS;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
