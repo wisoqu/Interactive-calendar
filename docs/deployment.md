@@ -54,6 +54,7 @@ SMTP_SECURE=false
 | `BIND_HOST` | `0.0.0.0` | Host interface for the `PUBLIC_PORT` Docker mapping (Compose interpolation only) |
 | `LISTEN_HOST` | `0.0.0.0` | Interface inside the Node process. Keep `0.0.0.0` in Docker |
 | `TRUST_PROXY` | `0` | `1` trusts `X-Forwarded-*` from one proxy hop (Nginx). Keep `0` for direct `IP:PUBLIC_PORT` |
+| `ALLOWED_ORIGINS` | empty | Exact comma-separated public origins when a shared proxy terminates TLS and rewrites `Host`; no wildcards |
 | `SQLITE_DB_PATH` | `./data/calendar_db.sqlite` | Absolute path recommended in Docker (`/app/data/...`) |
 | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` | empty | Enable password-reset emails; all three are required |
 | `SMTP_PORT` | `587` | `465` implies `SMTP_SECURE=true` |
@@ -272,3 +273,4 @@ Docker image in CI (`.github/workflows/ci.yml`): builds the production image, ru
 | CPU ~100% with `apt-check`, `apt.systemd.daily` or `unattended-upgrade` on top | Host package maintenance, not the app: `ps -eo pid,pcpu,pmem,etime,args --sort=-pcpu | head -20`, `systemctl status apt-daily.service apt-daily-upgrade.service unattended-upgrades`. Do not kill `apt`/`dpkg`; wait or reboot. `update.sh` does not invoke apt |
 | Password reset emails missing | SMTP credentials (app password), `[SMTP ERROR]` in logs, spam folder |
 | `Secure` cookie missing | HTTPS profile must have `TRUST_PROXY=1` and Nginx must send `X-Forwarded-Proto: https` |
+| `403 CORS_REJECTED` behind a shared TLS proxy | TLS terminated upstream: set `TRUST_PROXY=1` and forward `X-Forwarded-Host` + `X-Forwarded-Proto`, or add the public origin to `ALLOWED_ORIGINS`; the app accepts an HTTPS Origin on an HTTP upstream only for the same Host |
