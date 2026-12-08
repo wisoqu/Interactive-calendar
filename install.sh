@@ -9,6 +9,9 @@
 #   bash install.sh --yes --dir /opt/interactive-calendar \
 #     --domain calendar.example.ru --email admin@example.ru
 #
+# Прямой HTTP на порту 80, без Nginx (контейнер остаётся на 3000):
+#   bash install.sh --yes --no-ssl --port 80
+#
 # Требуется bash 4+ (ассоциативные изменения строк, массивы). Даём понятную ошибку
 # вместо синтаксической, если скрипт случайно запустили через sh.
 if [ -z "${BASH_VERSION:-}" ]; then
@@ -43,6 +46,10 @@ REPO_URL="${REPO_URL:-https://github.com/wisoqu/Interactive-calendar.git}"
 INSTALL_REF="${INSTALL_REF:-main}"
 DEFAULT_INSTALL_DIR="${INSTALL_DIR:-/opt/interactive-calendar}"
 APP_PORT="${APP_PORT:-3000}"
+PUBLIC_PORT="${PUBLIC_PORT:-}"
+APP_PORT_FLAG=0
+PUBLIC_PORT_FLAG=0
+[ -n "$PUBLIC_PORT" ] && PUBLIC_PORT_FLAG=1
 HEALTH_WAIT_SECONDS="${HEALTH_WAIT_SECONDS:-90}"
 
 INSTALL_DIR="${INSTALL_DIR:-}"
@@ -78,9 +85,10 @@ usage() {
       --dir ПУТЬ            Каталог установки (по умолчанию /opt/interactive-calendar)
       --domain ДОМЕН        Домен для Nginx + Let's Encrypt (например, calendar.school42.ru)
       --email АДРЕС         Email для Let's Encrypt (например, admin@school42.ru; можно пропустить)
-      --port ПОРТ           Порт приложения на сервере (по умолчанию 3000)
+      --port ПОРТ           Порт, на котором сайт доступен снаружи (по умолчанию 3000)
+      --app-port ПОРТ       Внутренний порт контейнера (по умолчанию 3000)
       --ref ВЕТКА           Ветка или тег репозитория (по умолчанию main)
-      --no-ssl              Не настраивать домен, Nginx и HTTPS
+      --no-ssl              Не настраивать домен, Nginx и HTTPS (прямой HTTP)
       --no-swap             Не предлагать создание файла подкачки
       --smtp-host ХОСТ      SMTP-сервер для писем восстановления пароля
       --smtp-port ПОРТ      Порт SMTP (по умолчанию 587, либо 465 для SSL)
@@ -93,6 +101,7 @@ usage() {
 Примеры:
   bash install.sh
   bash install.sh --yes --domain calendar.school42.ru --email admin@school42.ru
+  bash install.sh --yes --no-ssl --port 80
 USAGE
 }
 
@@ -109,7 +118,8 @@ while [ $# -gt 0 ]; do
     --dir) need_arg "$@"; INSTALL_DIR="$2"; shift 2 ;;
     --domain) need_arg "$@"; DOMAIN_NAME="$2"; shift 2 ;;
     --email) need_arg "$@"; CERT_EMAIL="$2"; shift 2 ;;
-    --port) need_arg "$@"; APP_PORT="$2"; shift 2 ;;
+    --port) need_arg "$@"; PUBLIC_PORT="$2"; PUBLIC_PORT_FLAG=1; shift 2 ;;
+    --app-port) need_arg "$@"; APP_PORT="$2"; APP_PORT_FLAG=1; shift 2 ;;
     --ref) need_arg "$@"; INSTALL_REF="$2"; shift 2 ;;
     --no-ssl) SKIP_SSL=1; shift ;;
     --no-swap) CONFIGURE_SWAP=0; shift ;;
@@ -123,6 +133,10 @@ while [ $# -gt 0 ]; do
     *) log_err "Неизвестный параметр: $1"; echo; usage; exit 2 ;;
   esac
 done
+
+if [ -z "$PUBLIC_PORT" ]; then
+  PUBLIC_PORT="$APP_PORT"
+fi
 
 # ------------------------------------------------------------------------------
 # Журнал установки + понятное сообщение при ошибке
@@ -266,6 +280,32 @@ is_valid_email() {
   [[ "$1" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]
 }
 
+# Port 80 is the default HTTP port and is conventionally omitted in URLs.
+format_http_url() {
+  local host="$1"
+  local port="$2"
+  if [ "$port" = "80" ]; then
+    printf 'http://%s' "$host"
+  else
+    printf 'http://%s:%s' "$host" "$port"
+  fi
+}
+
+# Direct HTTP mode publishes the app on BIND_HOST=0.0.0.0:PUBLIC_PORT.
+# Nginx/HTTPS mode publishes on loopback and must not be opened to the internet.
+open_direct_http_port() {
+  local port="$1"
+  if command -v ufw >/dev/null 2>&1 && "${SUDO[@]}" ufw status 2>/dev/null | grep -q "Status: active"; then
+    "${SUDO[@]}" ufw allow "${port}/tcp" >/dev/null 2>&1 || true
+    log_ok "В UFW открыт порт ${port}/tcp."
+  fi
+  if command -v firewall-cmd >/dev/null 2>&1 && "${SUDO[@]}" firewall-cmd --state >/dev/null 2>&1; then
+    "${SUDO[@]}" firewall-cmd --permanent --add-port="${port}/tcp" >/dev/null 2>&1 || true
+    "${SUDO[@]}" firewall-cmd --reload >/dev/null 2>&1 || true
+    log_ok "В firewalld открыт порт ${port}/tcp."
+  fi
+}
+
 # apt может быть заблокирован unattended-upgrades сразу после загрузки VPS.
 # DPkg::Lock::Timeout заставляет сам apt ждать освобождения блокировки, а не
 # падать через секунду; повторные попытки страхуют от таймаутов и сетевых сбоев.
@@ -399,6 +439,22 @@ if [ "$(id -u)" -ne 0 ]; then
   fi
 fi
 
+update_nginx_proxy_port() {
+  local conf="$1"
+  local port="$2"
+  [ -f "$conf" ] || return 0
+  if grep -q "proxy_pass http://127.0.0.1:${port};" "$conf"; then
+    return 0
+  fi
+  # Existing installations keep their vhost, but a changed PUBLIC_PORT must
+  # also update the upstream, otherwise Nginx would keep proxying to the old
+  # container port.
+  "${SUDO[@]}" sed -i -E \
+    "s#proxy_pass http://127\\.0\\.0\\.1:[0-9]+;#proxy_pass http://127.0.0.1:${port};#" \
+    "$conf"
+  log_ok "Nginx направлен на новый порт ${port}."
+}
+
 # Certbot creates the 443 server block separately from the HTTP vhost written
 # below, so `server_tokens off;` inside one server block would not hide the
 # version on the HTTPS side. This drop-in lives in the http context and is
@@ -415,10 +471,39 @@ server_tokens off;
 EOF
 }
 
-if ! [[ "$APP_PORT" =~ ^[0-9]+$ ]] || [ "$APP_PORT" -lt 1 ] || [ "$APP_PORT" -gt 65535 ]; then
-  log_err "Ошибка: некорректный порт приложения «${APP_PORT}» (ожидается 1–65535)."
-  exit 2
-fi
+is_valid_port() {
+  [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+require_valid_port() {
+  local label="$1"
+  local value="$2"
+  if ! is_valid_port "$value"; then
+    log_err "Ошибка: некорректный ${label} «${value}» (ожидается 1–65535)."
+    exit 2
+  fi
+}
+
+require_internal_port() {
+  require_valid_port "порт контейнера" "$APP_PORT"
+  if [ "$APP_PORT" -lt 1024 ]; then
+    log_err "Ошибка: внутренний порт контейнера не может быть ниже 1024 (${APP_PORT})."
+    log_err "Оставьте PORT=3000 и публикуйте сайт на 80 через --port 80."
+    exit 2
+  fi
+}
+
+require_internal_port
+require_valid_port "порт сайта" "$PUBLIC_PORT"
+ensure_public_port_is_not_nginx() {
+  if [ "$SKIP_SSL" != "1" ] && [ -n "$DOMAIN_NAME" ] && { [ "$PUBLIC_PORT" = "80" ] || [ "$PUBLIC_PORT" = "443" ]; }; then
+    log_err "Ошибка: для HTTPS порты 80/443 занимает Nginx."
+    log_err "Оставьте --port 3000 (или другой свободный порт) и используйте домен;"
+    log_err "прямой HTTP на порту 80 настраивается так: --no-ssl --port 80."
+    exit 2
+  fi
+}
+ensure_public_port_is_not_nginx
 
 if [ -n "$DOMAIN_NAME" ]; then
   DOMAIN_NAME="$(normalize_domain "$DOMAIN_NAME")"
@@ -587,8 +672,17 @@ ENV_FILE="$INSTALL_DIR/.env"
 
 if [ -f "$ENV_FILE" ]; then
   EXISTING_PORT="$(read_env_value "$ENV_FILE" PORT)"
-  if [[ "$EXISTING_PORT" =~ ^[0-9]+$ ]] && [ "$EXISTING_PORT" -ge 1 ] && [ "$EXISTING_PORT" -le 65535 ]; then
+  if [ "$APP_PORT_FLAG" != "1" ] && is_valid_port "$EXISTING_PORT"; then
     APP_PORT="$EXISTING_PORT"
+  fi
+  EXISTING_PUBLIC_PORT="$(read_env_value "$ENV_FILE" PUBLIC_PORT)"
+  if [ "$PUBLIC_PORT_FLAG" != "1" ]; then
+    if is_valid_port "$EXISTING_PUBLIC_PORT"; then
+      PUBLIC_PORT="$EXISTING_PUBLIC_PORT"
+    elif [ "$APP_PORT_FLAG" != "1" ]; then
+      # Old .env files only had PORT; keep the previous public address.
+      PUBLIC_PORT="$APP_PORT"
+    fi
   fi
   SMTP_USER_SAVED="$(read_env_value "$ENV_FILE" SMTP_USER)"
 fi
@@ -611,6 +705,26 @@ fi
 if [ "$CONFIGURE_ENV" = "N" ]; then
   echo "  Сохранена текущая конфигурация .env."
 fi
+
+# Порт сайта — это порт на хосте, который открывает пользователь. Внутри
+# контейнера Node всегда слушает APP_PORT (по умолчанию 3000), поэтому даже
+# публикация на 80 не требует запускать приложение от root.
+if [ "$CONFIGURE_ENV" = "Y" ] && [ "$PUBLIC_PORT_FLAG" != "1" ] && [ "$ASSUME_YES" != "1" ]; then
+  echo "  --- Порт сайта ---"
+  echo "  Снаружи сайт будет доступен на этом порту; контейнер слушает ${APP_PORT}."
+  while true; do
+    port_input=""
+    prompt_input "  Порт сайта [Enter = ${PUBLIC_PORT}]: " port_input "$PUBLIC_PORT"
+    if is_valid_port "$port_input"; then
+      PUBLIC_PORT="$port_input"
+      break
+    fi
+    log_err "  Введите корректный номер порта (от 1 до 65535)."
+  done
+fi
+require_internal_port
+require_valid_port "порт сайта" "$PUBLIC_PORT"
+ensure_public_port_is_not_nginx
 
 SMTP_HOST_VALUE=""
 SMTP_PORT_VALUE="587"
@@ -710,6 +824,7 @@ if [ "$CONFIGURE_ENV" = "Y" ]; then
   {
     echo "NODE_ENV=production"
     echo "PORT=${APP_PORT}"
+    echo "PUBLIC_PORT=${PUBLIC_PORT}"
     echo "BIND_HOST=0.0.0.0"
     echo "LISTEN_HOST=0.0.0.0"
     echo "TRUST_PROXY=0"
@@ -727,18 +842,43 @@ else
   # Существующий .env: сохраняем порт, SMTP и настройки прокси нетронутыми,
   # добавляя только отсутствующие ключи (важно при обновлении уже настроенного сервера).
   ensure_env_key "$ENV_FILE" "NODE_ENV" "production"
+  if [ "$APP_PORT_FLAG" = "1" ]; then
+    set_env_key "$ENV_FILE" "PORT" "$APP_PORT"
+  fi
+  if [ "$PUBLIC_PORT_FLAG" = "1" ]; then
+    set_env_key "$ENV_FILE" "PUBLIC_PORT" "$PUBLIC_PORT"
+  fi
+  ensure_env_key "$ENV_FILE" "PORT" "$APP_PORT"
+  ensure_env_key "$ENV_FILE" "PUBLIC_PORT" "$PUBLIC_PORT"
   ensure_env_key "$ENV_FILE" "BIND_HOST" "0.0.0.0"
   ensure_env_key "$ENV_FILE" "LISTEN_HOST" "0.0.0.0"
   ensure_env_key "$ENV_FILE" "TRUST_PROXY" "0"
   ensure_env_key "$ENV_FILE" "SQLITE_DB_PATH" "/app/data/calendar_db.sqlite"
+  if [ "$SKIP_SSL" = "1" ]; then
+    # Switching an existing installation from Nginx/HTTPS to direct HTTP:
+    # the app must be published on all interfaces and must not trust proxy
+    # headers. Nginx, if still running, remains the operator's responsibility.
+    set_env_key "$ENV_FILE" "BIND_HOST" "0.0.0.0"
+    set_env_key "$ENV_FILE" "TRUST_PROXY" "0"
+    if [ -e "${NGINX_SITES_ENABLED_DIR}/interactive-calendar" ] && [ "$PUBLIC_PORT" = "80" ]; then
+      log_warn "Найден включённый Nginx-сайт. Порт 80 уже занят Nginx."
+      log_warn "Остановите/удалите его или выберите другой --port."
+    fi
+  fi
   log_ok "Существующий .env сохранён (перезапись не выполняется)."
 fi
 
 # Перечитываем порт (на случай, если .env уже существовал)
 ENV_PORT="$(read_env_value "$ENV_FILE" PORT)"
-if [[ "$ENV_PORT" =~ ^[0-9]+$ ]] && [ "$ENV_PORT" -ge 1 ] && [ "$ENV_PORT" -le 65535 ]; then
+if is_valid_port "$ENV_PORT"; then
   APP_PORT="$ENV_PORT"
 fi
+ENV_PUBLIC_PORT="$(read_env_value "$ENV_FILE" PUBLIC_PORT)"
+if is_valid_port "$ENV_PUBLIC_PORT"; then
+  PUBLIC_PORT="$ENV_PUBLIC_PORT"
+fi
+require_internal_port
+require_valid_port "порт сайта" "$PUBLIC_PORT"
 echo ""
 
 # ------------------------------------------------------------------------------
@@ -752,7 +892,7 @@ wait_for_health() {
   local i=0
   printf "  Ожидание готовности /api/health/db"
   while [ "$i" -lt "$seconds" ]; do
-    if curl -fsS --max-time 3 "http://127.0.0.1:${APP_PORT}/api/health/db" >/dev/null 2>&1; then
+    if curl -fsS --max-time 3 "http://127.0.0.1:${PUBLIC_PORT}/api/health/db" >/dev/null 2>&1; then
       echo ""
       return 0
     fi
@@ -765,7 +905,7 @@ wait_for_health() {
 }
 
 if wait_for_health "$HEALTH_WAIT_SECONDS"; then
-  log_ok "Сервер и база данных SQLite успешно запущены на порту ${APP_PORT}."
+  log_ok "Сервер и база данных SQLite успешно запущены на порту ${PUBLIC_PORT}."
 else
   log_err "Приложение не ответило на /api/health/db за ${HEALTH_WAIT_SECONDS} секунд."
   echo "  Последние строки логов контейнера:"
@@ -803,6 +943,9 @@ elif [ "$EXISTING_CERT" = "1" ]; then
   HTTPS_ALREADY=1
   log_ok "HTTPS уже настроен для https://${DOMAIN_NAME} — сохраняем конфигурацию."
   echo "  Чтобы сменить домен: bash ${INSTALL_DIR}/install.sh --domain новый.домен"
+elif [ "$PUBLIC_PORT" = "80" ]; then
+  log_warn "Порт 80 уже выбран для прямого HTTP; домен и HTTPS пропущены."
+  log_warn "Для Nginx/HTTPS перезапустите установщик с --port 3000 (или другим свободным портом)."
 elif [ -n "$EXISTING_DOMAIN" ]; then
   echo "  Ранее для ${EXISTING_DOMAIN} уже настраивался Nginx, но сертификат не выпущен."
   if [ "$ASSUME_YES" = "1" ] || ask_yes_no "  Повторить выпуск сертификата Let's Encrypt? [Y/n]: " "Y"; then
@@ -811,7 +954,7 @@ elif [ -n "$EXISTING_DOMAIN" ]; then
     FINAL_URL="http://${EXISTING_DOMAIN}"
   fi
 else
-  echo "  Календарь уже запущен по адресу http://<IP-сервера>:${APP_PORT}."
+  echo "  Календарь уже запущен по адресу $(format_http_url "<IP-сервера>" "$PUBLIC_PORT")."
   echo "  Можно подключить домен: Nginx на 80/443 и бесплатный сертификат Let's Encrypt."
   echo "  Нужны A-запись домена на этот сервер и открытые порты 80 и 443."
   if [ "$ASSUME_YES" = "1" ]; then
@@ -885,6 +1028,8 @@ if [ -n "$DOMAIN_NAME" ] && [ "$SKIP_SSL" != "1" ] && [ "$HTTPS_ALREADY" != "1" 
   fi
 fi
 
+ensure_public_port_is_not_nginx
+
 if [ -n "$DOMAIN_NAME" ] && [ "$SKIP_SSL" != "1" ] && [ "$HTTPS_ALREADY" != "1" ]; then
   echo "  Устанавливаю Nginx и Certbot..."
   echo "  Если apt занят обновлениями (unattended-upgrades), подождём до ${APT_LOCK_TIMEOUT} секунд."
@@ -929,7 +1074,7 @@ ${NGINX_IPV6_LISTEN}
     send_timeout 30s;
 
     location / {
-        proxy_pass http://127.0.0.1:${APP_PORT};
+        proxy_pass http://127.0.0.1:${PUBLIC_PORT};
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection 'upgrade';
@@ -1023,6 +1168,7 @@ if [ "$HTTPS_ALREADY" = "1" ]; then
   # An existing installation keeps its vhost, but the http-scope security
   # snippet still needs to be added (older releases did not create it).
   write_nginx_security_conf
+  update_nginx_proxy_port "$NGINX_CONF" "$PUBLIC_PORT"
   if "${SUDO[@]}" nginx -t >/dev/null 2>&1; then
     if command -v systemctl >/dev/null 2>&1; then
       "${SUDO[@]}" systemctl reload nginx >/dev/null 2>&1 || true
@@ -1043,16 +1189,22 @@ if [ "$HTTPS_ALREADY" = "1" ]; then
   fi
 fi
 
+if [ "$(read_env_value "$ENV_FILE" BIND_HOST)" = "0.0.0.0" ]; then
+  open_direct_http_port "$PUBLIC_PORT"
+fi
+
 if [ -z "$FINAL_URL" ]; then
-  if [ -n "$EXISTING_DOMAIN" ]; then
+  SERVER_IP="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")"
+  if [ "$SKIP_SSL" = "1" ]; then
+    FINAL_URL="$(format_http_url "$SERVER_IP" "$PUBLIC_PORT")"
+  elif [ -n "$EXISTING_DOMAIN" ]; then
     if [ "$EXISTING_CERT" = "1" ]; then
       FINAL_URL="https://${EXISTING_DOMAIN}"
     else
       FINAL_URL="http://${EXISTING_DOMAIN}"
     fi
   else
-    SERVER_IP="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")"
-    FINAL_URL="http://${SERVER_IP}:${APP_PORT}"
+    FINAL_URL="$(format_http_url "$SERVER_IP" "$PUBLIC_PORT")"
     if [ "$(read_env_value "$ENV_FILE" BIND_HOST)" = "127.0.0.1" ]; then
       log_warn "Порт приложения привязан к 127.0.0.1, но конфиг Nginx не найден."
       log_warn "Запустите установщик (он спросит домен), чтобы настроить внешний доступ."

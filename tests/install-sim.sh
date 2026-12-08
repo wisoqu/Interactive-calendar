@@ -208,6 +208,7 @@ check "data directory created" test -d "$APP/data"
 check ".env is mode 600" test "$(stat -c '%a' "$ENV_FILE")" = "600"
 check ".env sets NODE_ENV=production" grep -qx "NODE_ENV=production" "$ENV_FILE"
 check ".env sets PORT=3000" grep -qx "PORT=3000" "$ENV_FILE"
+check ".env sets PUBLIC_PORT=3000" grep -qx "PUBLIC_PORT=3000" "$ENV_FILE"
 check ".env publishes via loopback after HTTPS" grep -qx "BIND_HOST=127.0.0.1" "$ENV_FILE"
 check ".env trusts Nginx proxy" grep -qx "TRUST_PROXY=1" "$ENV_FILE"
 check ".env keeps container listen address 0.0.0.0" grep -qx "LISTEN_HOST=0.0.0.0" "$ENV_FILE"
@@ -241,6 +242,43 @@ check "no additional nginx invocation in IP mode" test "$(wc -l < "$WORK/nginx.l
 check "no additional certbot invocation in IP mode" test "$(wc -l < "$WORK/certbot.log" 2>/dev/null || echo 0)" = "$CERTBOT_CALLS_BEFORE"
 check "final URL uses server IP and port" grep -q "http://203.0.113.10:3000" "$WORK/s2.out"
 
+# --- Scenario 2b: direct HTTP on port 80 with a custom public port ----------
+echo "2b. Direct HTTP on port 80 and custom public port"
+if ! run_installer s-http80 --yes --no-swap --dir "$WORK/app-http80" \
+  --port 80; then
+  report_installer_failure s-http80
+fi
+ENV_HTTP80="$WORK/app-http80/.env"
+check "HTTP 80: container stays on 3000" grep -qx "PORT=3000" "$ENV_HTTP80"
+check "HTTP 80: site is published on 80" grep -qx "PUBLIC_PORT=80" "$ENV_HTTP80"
+check "HTTP 80: publishes on all interfaces" grep -qx "BIND_HOST=0.0.0.0" "$ENV_HTTP80"
+check "HTTP 80: final URL omits the default port" \
+  grep -q "http://203.0.113.10" "$WORK/s-http80.out"
+check "HTTP 80: final URL is not :3000" \
+  bash -c '! grep -q "http://203.0.113.10:3000" "$1"' _ "$WORK/s-http80.out"
+
+if ! run_installer s-http8080 --yes --no-swap --no-ssl --dir "$WORK/app-http8080" \
+  --port 8080 --app-port 4000; then
+  report_installer_failure s-http8080
+fi
+ENV_HTTP8080="$WORK/app-http8080/.env"
+check "custom ports: internal port is 4000" grep -qx "PORT=4000" "$ENV_HTTP8080"
+check "custom ports: public port is 8080" grep -qx "PUBLIC_PORT=8080" "$ENV_HTTP8080"
+check "custom ports: final URL uses 8080" \
+  grep -q "http://203.0.113.10:8080" "$WORK/s-http8080.out"
+
+# A rerun with --port must not be ignored because .env already exists.
+if ! run_installer s-http80-change --yes --no-swap --no-ssl \
+  --dir "$WORK/app-http80" --port 8081; then
+  report_installer_failure s-http80-change
+fi
+check "port change: existing .env keeps internal PORT=3000" \
+  grep -qx "PORT=3000" "$ENV_HTTP80"
+check "port change: PUBLIC_PORT is updated to 8081" \
+  grep -qx "PUBLIC_PORT=8081" "$ENV_HTTP80"
+check "port change: final URL uses the new port" \
+  grep -q "http://203.0.113.10:8081" "$WORK/s-http80-change.out"
+
 # --- Scenario 3: re-run (update) keeps the HTTPS profile -------------------
 echo "3. Re-run on an already configured HTTPS installation"
 mkdir -p "$WORK/le-s1/calendar.test"
@@ -259,12 +297,24 @@ check "update path used the existing git repository" grep -q "Обновляем
 check "security drop-in applied to an existing HTTPS install" \
   grep -qx "server_tokens off;" "$WORK/nginx-s1/conf.d/interactive-calendar-security.conf"
 
+# --- Scenario 3b: change the published port on an existing HTTPS install ----
+echo "3b. Change PUBLIC_PORT on an existing HTTPS installation"
+if ! SIM_DIRS_NAME=s1 run_installer s3b --yes --no-swap --dir "$APP" --port 8080; then
+  report_installer_failure s3b
+fi
+check "port change: .env keeps internal PORT=3000" grep -qx "PORT=3000" "$ENV_FILE"
+check "port change: .env publishes on 8080" grep -qx "PUBLIC_PORT=8080" "$ENV_FILE"
+check "port change: Nginx proxy follows the new port" \
+  grep -q "proxy_pass http://127.0.0.1:8080;" "$NGINX_CONF"
+check "port change: HTTPS URL remains the public address" \
+  grep -q "https://calendar.test" "$WORK/s3b.out"
+
 # --- Scenario 4: interactive dialog through a real pty -----------------------
 echo "4. Interactive Q&A dialog (pty)"
 if command -v script >/dev/null 2>&1; then
   DIALOG_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s4.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s4/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s4/enabled' NGINX_CONF_D_DIR='$WORK/nginx-s4/conf.d' LETSENCRYPT_LIVE_DIR='$WORK/le-s4' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap"
-  # install dir, SMTP yes, host/port/user/pass/from, domain yes, domain, email
-  printf '%s\n' "$WORK/app4" "y" "smtp.gmail.com" "587" "school@example.org" "app-password" "" \
+  # install dir, public port, SMTP yes, host/port/user/pass/from, domain yes, domain, email
+  printf '%s\n' "$WORK/app4" "3000" "y" "smtp.gmail.com" "587" "school@example.org" "app-password" "" \
     "y" "calendar.test" "admin@calendar.test" \
     | script -qec "$DIALOG_CMD" /dev/null > "$WORK/s4.pty" 2>&1 \
     || report_installer_failure s4
@@ -300,8 +350,8 @@ if command -v script >/dev/null 2>&1; then
   IP_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s7.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s7/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s7/enabled' NGINX_CONF_D_DIR='$WORK/nginx-s7/conf.d' LETSENCRYPT_LIVE_DIR='$WORK/le-s7' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap"
   NGINX_CALLS_BEFORE="$(wc -l < "$WORK/nginx.log" 2>/dev/null || echo 0)"
   CERTBOT_CALLS_BEFORE="$(wc -l < "$WORK/certbot.log" 2>/dev/null || echo 0)"
-  # install dir, SMTP no, domain no
-  printf '%s\n' "$WORK/app7" "n" "n" | script -qec "$IP_CMD" /dev/null > "$WORK/s7.pty" 2>&1 || report_installer_failure s7
+  # install dir, public port, SMTP no, domain no
+  printf '%s\n' "$WORK/app7" "3000" "n" "n" | script -qec "$IP_CMD" /dev/null > "$WORK/s7.pty" 2>&1 || report_installer_failure s7
   ENV7="$WORK/app7/.env"
   check "IP mode: publishes on all interfaces" grep -qx "BIND_HOST=0.0.0.0" "$ENV7"
   check "IP mode: does not trust forwarded headers" grep -qx "TRUST_PROXY=0" "$ENV7"
@@ -435,6 +485,8 @@ check "dpkg repair: apt install retried after the repair" \
 
 check "compose drops new privileges inside the app container" \
   grep -q "no-new-privileges:true" "$REPO_ROOT/docker-compose.yml"
+check "compose maps PUBLIC_PORT to the internal PORT" \
+  grep -q 'PUBLIC_PORT.*:.*PORT' "$REPO_ROOT/docker-compose.yml"
 check "update.sh uses a private mktemp health file" \
   grep -q 'mktemp "${TMPDIR:-/tmp}/ic-update-health.XXXXXX"' "$REPO_ROOT/update.sh"
 check "printed commands contain no copy-paste-unsafe placeholders" \

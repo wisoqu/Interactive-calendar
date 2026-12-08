@@ -13,9 +13,12 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      # BIND_HOST=127.0.0.1 when the app is published through Nginx/HTTPS
-      # so port 3000 cannot be reached directly from the internet.
-      - "${BIND_HOST:-0.0.0.0}:${PORT:-3000}:${PORT:-3000}"
+      # PUBLIC_PORT is the host-facing port; PORT is the port Node listens on
+      # inside the container. Keeping them separate lets the site be published
+      # on 80 while the non-root container keeps listening on 3000.
+      # BIND_HOST=127.0.0.1 when the app is published through Nginx/HTTPS,
+      # so the internal port cannot be reached directly from the internet.
+      - "${BIND_HOST:-0.0.0.0}:${PUBLIC_PORT:-3000}:${PORT:-3000}"
     env_file:
       - .env
     environment:

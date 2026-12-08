@@ -51,8 +51,12 @@ else
   fail "Docker Compose не найден."
 fi
 
-APP_PORT="$(sed -n 's/^PORT=\([0-9][0-9]*\)$/\1/p' .env | tail -n 1)"
-APP_PORT="${APP_PORT:-3000}"
+PUBLIC_PORT="$(sed -n 's/^PUBLIC_PORT=\([0-9][0-9]*\)$/\1/p' .env | tail -n 1)"
+if [ -z "$PUBLIC_PORT" ]; then
+  # Compatibility with .env files created before PUBLIC_PORT existed.
+  PUBLIC_PORT="$(sed -n 's/^PORT=\([0-9][0-9]*\)$/\1/p' .env | tail -n 1)"
+fi
+PUBLIC_PORT="${PUBLIC_PORT:-3000}"
 
 # A previous installation may still be finishing Ubuntu's daily apt job. That
 # job is not started by the application and it is not safe to kill dpkg, but the
@@ -94,7 +98,7 @@ log "Ожидаю готовность базы данных..."
 HEALTH_TMP="$(mktemp "${TMPDIR:-/tmp}/ic-update-health.XXXXXX")"
 READY=0
 for _ in $(seq 1 120); do
-  if curl -fsS --max-time 3 "http://127.0.0.1:${APP_PORT}/api/health/db" >"$HEALTH_TMP" 2>/dev/null; then
+  if curl -fsS --max-time 3 "http://127.0.0.1:${PUBLIC_PORT}/api/health/db" >"$HEALTH_TMP" 2>/dev/null; then
     READY=1
     break
   fi

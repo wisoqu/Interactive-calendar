@@ -38,6 +38,13 @@ docker compose ps
 docker compose logs --tail=120
 ```
 
+Если сайт опубликован не на стандартном `3000` (например, `--port 80`),
+замените порт в `curl` на значение `PUBLIC_PORT` из `.env`:
+
+```bash
+curl -fsS "http://127.0.0.1:$(sed -n 's/^PUBLIC_PORT=//p' /opt/interactive-calendar/.env)/api/health/db"
+```
+
 Признаки успешного обновления:
 
 * контейнер в состоянии `healthy`;
