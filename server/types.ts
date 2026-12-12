@@ -17,6 +17,10 @@ export interface UserRecord {
   allow_group_add: number;
   onboarding_completed_at: string | null;
   created_at: string;
+  /** When the confirmed address was proven; NULL for "no email" / unconfirmed. */
+  email_verified_at: string | null;
+  /** Address requested by the person and awaiting its confirmation code. */
+  pending_email: string | null;
 }
 
 export interface ClassroomRecord {
@@ -87,6 +91,22 @@ export interface ResetCodeRecord {
   created_at: string;
 }
 
+/**
+ * A pending email confirmation. The code is what the person types; the token is
+ * the same request as a one-click link, so either path completes the change.
+ */
+export interface EmailVerificationRecord {
+  id: string;
+  user_id: string;
+  email: string;
+  code_hash: string;
+  token_hash: string;
+  attempts: number;
+  created_at: string;
+  expires_at: string;
+  used_at: string | null;
+}
+
 export interface AuthenticatedUser {
   id: string;
   username: string;
@@ -142,6 +162,9 @@ export interface RateLimitConfig {
   resetRequest: RateLimitRule;
   resetConfirm: RateLimitRule;
   resetConfirmIp: RateLimitRule;
+  emailCheck: RateLimitRule;
+  emailVerify: RateLimitRule;
+  emailVerifyIp: RateLimitRule;
   joinClassroom: RateLimitRule;
   chatMessage: RateLimitRule;
 }
@@ -153,6 +176,8 @@ export interface ServerOptions {
   enableReminderScheduler?: boolean;
   rateLimitOverrides?: Partial<RateLimitConfig>;
   onResetCodeGenerated?: (email: string, code: string) => void;
+  /** Test seam: receives the confirmation code and the one-click link. */
+  onEmailVerificationCode?: (email: string, code: string, link: string) => void;
   /** Test seam for the Telegram API; production uses global fetch. */
   telegramFetcher?: typeof fetch;
 }

@@ -97,6 +97,21 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
     windowMs: 15 * 60 * 1000,
     max: envPositiveInt("RATE_LIMIT_RESET_CONFIRM_IP_MAX", 60),
   },
+  // Confirming an address is rare, but the availability check runs while a
+  // person types. The per-account budget guards against guessing a 6-digit code;
+  // the per-IP budgets keep one host from probing hundreds of addresses.
+  emailCheck: {
+    windowMs: 15 * 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_EMAIL_CHECK_MAX", 60),
+  },
+  emailVerify: {
+    windowMs: 15 * 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_EMAIL_VERIFY_MAX", 20),
+  },
+  emailVerifyIp: {
+    windowMs: 15 * 60 * 1000,
+    max: envPositiveInt("RATE_LIMIT_EMAIL_VERIFY_IP_MAX", 60),
+  },
   joinClassroom: {
     windowMs: 15 * 60 * 1000,
     max: envPositiveInt("RATE_LIMIT_JOIN_MAX", 25),

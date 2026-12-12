@@ -835,6 +835,50 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 19,
+    name: "email_verification",
+    up: (db) => {
+      // An address is trusted only after its owner opened the link or typed the
+      // code. `users.email` therefore always holds a confirmed address, while a
+      // requested-but-unconfirmed address waits in `users.pending_email`: the
+      // previous (confirmed) address keeps working for password recovery and
+      // reminders until the new one is proven.
+      addColumnIfMissing(db, "users", "email_verified_at", "TEXT");
+      addColumnIfMissing(db, "users", "pending_email", "TEXT");
+      tryExec(
+        db,
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_pending_email_lower ON users(LOWER(pending_email)) WHERE pending_email IS NOT NULL",
+        "idx_users_pending_email_lower"
+      );
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS email_verifications (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          email TEXT NOT NULL,
+          code_hash TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at TEXT,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_email_verifications_user
+          ON email_verifications(user_id, created_at);
+      `);
+
+      // Addresses recorded before this migration were typed by the account
+      // owner and already receive password-reset codes. Marking them as pending
+      // would block recovery for every existing account until SMTP answers, so
+      // they are treated as confirmed at the moment they were created.
+      db.prepare(
+        "UPDATE users SET email_verified_at = created_at WHERE email IS NOT NULL AND email_verified_at IS NULL"
+      ).run();
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

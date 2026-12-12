@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import express from "express";
+import { publicOrigin } from "../publicOrigin.ts";
 import type Database from "better-sqlite3";
 import { birthdayDateForYear, nextCalendarDate } from "../birthdayDates.ts";
 import type { AppRequest, RateLimitConfig } from "../types.ts";
@@ -36,33 +37,6 @@ interface IcsEventRow {
 
 function tokenValue(): string {
   return crypto.randomBytes(24).toString("base64url");
-}
-
-/**
- * A copied ICS link is a bearer credential, so it must carry the public HTTPS
- * origin. Behind a TLS-terminating proxy Node sees plain HTTP; PUBLIC_ORIGIN
- * (or an ALLOWED_ORIGINS entry for the same host) restores the address the
- * person can actually paste into their calendar.
- */
-function publicOrigin(req: express.Request): string {
-  const host = req.get("host") || "";
-  const explicit = (process.env.PUBLIC_ORIGIN || "").trim();
-  const candidates = [
-    ...(explicit ? [explicit] : []),
-    ...(process.env.ALLOWED_ORIGINS || "").split(","),
-  ];
-  for (const raw of candidates) {
-    const value = raw.trim();
-    if (!value) continue;
-    try {
-      const url = new URL(value);
-      if (url.protocol !== "https:" && url.protocol !== "http:") continue;
-      if (value === explicit || url.host === host) return url.origin;
-    } catch {
-      // Ignore a malformed entry: the request origin remains the fallback.
-    }
-  }
-  return `${req.protocol}://${host}`;
 }
 
 function feedUrl(req: express.Request, token: string): string {

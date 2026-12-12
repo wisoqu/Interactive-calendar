@@ -21,6 +21,8 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
   * registration — `IP`, 50 / hour;
   * password-reset request — `IP + email`, 5 / 15 min (plus 100 / IP / 15 min);
   * password-reset confirm — `IP + email`, 15 / 15 min (plus 60 / IP / 15 min);
+  * email-availability check — `IP`, 60 / 15 min (the field asks once typing pauses);
+  * email confirmation (code entry, resend, cancel) — authenticated account, 20 / 15 min; link confirmation — `IP`, 60 / 15 min;
   * invite-code join — authenticated account, 25 / 15 min;
   * chat message and direct message — authenticated account, 30 / minute;
   * reactions — authenticated account, 120 / minute;
@@ -60,8 +62,9 @@ The REST contract is language-neutral: errors carry a stable machine-readable `c
     "telegram_username": "@ivan_petrov"
   }
   ```
-* **Validation**: `username` 3–50 chars (case-insensitive unique), `password` 10–128 chars, optional `email` (case-insensitive unique when provided), optional `telegram_username` (a leading `@` is stripped; 5–32 Latin letters, digits or `_`, starting with a letter), and `invite_code` only when `REGISTRATION_MODE=invite`. A new password is rejected with `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG` or `400 PASSWORD_TOO_WEAK` when it is a common password, a sequence/repetition, all digits, or the account's own username/email local part. Unknown fields (for example `role` or `is_admin`) are rejected with `400 UNKNOWN_FIELD`; no role is accepted by registration.
+* **Validation**: `username` 3–50 chars (case-insensitive unique), `password` 10–128 chars, optional `email` (case-insensitive unique across both saved and pending addresses), optional `telegram_username` (a leading `@` is stripped; 5–32 Latin letters, digits or `_`, starting with a letter), and `invite_code` only when `REGISTRATION_MODE=invite`. A new password is rejected with `400 PASSWORD_TOO_SHORT`, `400 PASSWORD_TOO_LONG` or `400 PASSWORD_TOO_WEAK` when it is a common password, a sequence/repetition, all digits, or the account's own username/email local part. Unknown fields (for example `role` or `is_admin`) are rejected with `400 UNKNOWN_FIELD`; no role is accepted by registration.
 * **Registration modes**: `open` (default), `invite` (wrong/missing code → `400 INVALID_INVITE_CODE`), `closed` (→ `403 REGISTRATION_CLOSED`). Existing users are unaffected.
+* **Email confirmation**: when SMTP (or the test hook) can deliver mail, a typed address is **not** trusted at registration. It is stored lower-cased in `users.pending_email` and the account receives a letter with a 6-digit code and a one-click link (`/?verify_email=<token>`, valid 24 hours, single use). Only after the code or the link is used does the address move into `users.email` and become the password-recovery address. Without a mail path there is nothing to confirm, so the address is saved directly and marked verified — it only feeds features that already require SMTP. The response returns `email` (confirmed address, absent while pending), `pending_email`, `email_verified` and `email_verification_sent`.
 * **Session on success**: registration also creates a normal HttpOnly `session_id` session. The SPA immediately shows the onboarding/profile screen and then the calendar; a separate login round-trip is not required. The response includes `bio`, `birth_date` and `onboarding_completed: false`.
 * **Response (201 Created)**:
   ```json
@@ -163,7 +166,7 @@ The UI requires the password in the profile's danger zone and a second confirmat
     "telegram_username": "ivan_petrov"
   }
   ```
-* **Behavior**: `display_name` is the visible name in groups, chats and events; it is not unique and does not affect login. It can be changed without a password. `username` is the unique login handle: changing it requires the correct `current_password`, is case-insensitively unique, and keeps sessions/memberships because they are linked by `id`. Both name values are trimmed, 3–50 characters; repeated spaces are collapsed in the display name and rejected in the username. `bio` is at most 600 characters and may be cleared with `null` or `""`; `birth_date` is a real `YYYY-MM-DD` date between 1900-01-01 and today, or `null`. `birthday_visible` is a boolean: when `true` (the default), peers in shared groups see only `MM-DD`, never the year; `false` removes the birthday from the roster and calendar. `email` is the password-recovery address shown in the profile: it is trimmed and stored lower-cased, limited to 254 characters, validated against `name@host.tld`, must be unique case-insensitively across accounts (`400 EMAIL_TAKEN`), and may be cleared with `null` or `""`. Because the same address receives reset codes, changing it requires the correct `current_password` exactly like the username. `telegram_username` is optional and may be cleared with `null` or `""`; when present it must be `@`-prefixed on input (the `@` is stripped before storage) and match 5–32 characters starting with a Latin letter, followed by letters, digits or `_` (`400 INVALID_TELEGRAM_USERNAME`). Sending no actual change returns `400 NO_CHANGES`.
+* **Behavior**: `display_name` is the visible name in groups, chats and events; it is not unique and does not affect login. It can be changed without a password. `username` is the unique login handle: changing it requires the correct `current_password`, is case-insensitively unique, and keeps sessions/memberships because they are linked by `id`. Both name values are trimmed, 3–50 characters; repeated spaces are collapsed in the display name and rejected in the username. `bio` is at most 600 characters and may be cleared with `null` or `""`; `birth_date` is a real `YYYY-MM-DD` date between 1900-01-01 and today, or `null`. `birthday_visible` is a boolean: when `true` (the default), peers in shared groups see only `MM-DD`, never the year; `false` removes the birthday from the roster and calendar. `email` is the password-recovery address shown in the profile: it is trimmed and stored lower-cased, limited to 254 characters, validated against `name@host.tld`, must be unique case-insensitively across accounts — saved and pending alike (`400 EMAIL_TAKEN`), and may be cleared with `null` or `""`. Changing it requires the correct `current_password` exactly like the username, and the new value is only **requested**: it waits in `pending_email`, a letter with a 6-digit code and a link goes to it, and the previously confirmed address keeps receiving recovery codes until the new one is confirmed. Clearing takes effect immediately. The response carries `pending_email` and `email_verification_sent`; the address itself appears in `email` only after confirmation. `telegram_username` is optional and may be cleared with `null` or `""`; when present it must be `@`-prefixed on input (the `@` is stripped before storage) and match 5–32 characters starting with a Latin letter, followed by letters, digits or `_` (`400 INVALID_TELEGRAM_USERNAME`). Sending no actual change returns `400 NO_CHANGES`.
 * **Errors**: `400 INVALID_DISPLAY_NAME`, `400 INVALID_USERNAME`, `400 USERNAME_TAKEN`, `400 INVALID_EMAIL`, `400 EMAIL_TAKEN`, `400 INVALID_CURRENT_PASSWORD`, `400 INVALID_BIO`, `400 INVALID_BIRTH_DATE`, `400 INVALID_BIRTHDAY_VISIBILITY`, `400 INVALID_TELEGRAM_USERNAME`, `400 NO_CHANGES`, `400 UNKNOWN_FIELD`.
 
 ### Complete Onboarding
@@ -201,6 +204,38 @@ Titles are 1–80 characters, `date_at` is a real `YYYY-MM-DD` between 1900 and 
   ```
 * **Behavior**: Accepts PNG/JPEG up to 300 KB decoded and max 1024×1024; the client centre-crops to 256×256. The file is stored in `data/avatars/` and served by `GET /api/auth/avatar/:user_id/:version` only to authenticated users who share a group with the owner. Every upload increments `users.avatar_version`, writes the new revision, and deletes the previous revision from disk. The revision is part of the path (not only a query string), so a proxy that ignores query strings cannot keep serving the old face. A request for an older revision returns `404`; the response is `private, immutable`, safe because each path is unique.
 
+### Email Availability
+* **Path**: `GET /api/auth/email-availability?email=ivan@school42.ru`
+* **Behavior**: Answers whether the address can still be attached to an account. Every account may hold an address either in `users.email` (confirmed) or in `users.pending_email` (waiting for its code), so both are checked case-insensitively. The address that already belongs to the caller comes back as available. A malformed value returns `400 INVALID_EMAIL`. The answer is a plain boolean, identical for every caller: registration already reveals a taken address, so this endpoint adds no new enumeration surface.
+* **Response (200 OK)**: `{ "email": "ivan@school42.ru", "available": true }`.
+
+### Confirm Email With the Link
+* **Path**: `POST /api/auth/email/verify-link`
+* **Request Payload**: `{ "token": "<64 hex characters from the letter>" }`
+* **Cookies**: none — the link works on a phone where nobody is signed in; the token is the proof.
+* **Behavior**: Single use; the request expires in 24 hours. On success the address moves from `pending_email` into `email` with `email_verified_at`, every other outstanding request of that account is closed, and password recovery starts working with it. If another account confirmed the same mailbox first, the request is closed and `EMAIL_TAKEN` is returned.
+* **Response (200 OK)**: `{ "verified": true, "email": "ivan@school42.ru" }`.
+* **Errors**: `400 INVALID_EMAIL_CODE` (unknown, already used or malformed token), `400 EMAIL_CODE_EXPIRED`, `400 EMAIL_CODE_LOCKED`, `400 EMAIL_TAKEN`.
+
+### Confirm Email With the Code
+* **Path**: `POST /api/auth/me/email/verify`
+* **Request Payload**: `{ "code": "123456" }`
+* **Cookies**: `session_id`
+* **Behavior**: Compares the code of the newest request against its SHA-256 hash and performs the same transition as the link. Eight wrong entries close the request (`429 EMAIL_CODE_LOCKED`), and a new letter is needed; `400 INVALID_EMAIL_CODE` when nothing is active.
+* **Response (200 OK)**: `{ "verified": true, "email": "ivan@school42.ru" }`.
+
+### Resend the Confirmation Letter
+* **Path**: `POST /api/auth/me/email/resend`
+* **Cookies**: `session_id`
+* **Behavior**: Issues a new code and link for `pending_email` and closes the previous ones, so an outdated letter cannot confirm an address the person has since changed. One letter per minute (`429 EMAIL_VERIFICATION_TOO_SOON` with `retry_after`); `400 NO_PENDING_EMAIL` when nothing is waiting; `503 SMTP_NOT_CONFIGURED` when the server cannot send mail.
+* **Response (200 OK)**: `{ "pending_email": "ivan@school42.ru", "email_verification_sent": true }`.
+
+### Cancel Email Confirmation
+* **Path**: `POST /api/auth/me/email/cancel`
+* **Cookies**: `session_id`
+* **Behavior**: Drops `pending_email` and closes its codes; the confirmed address is untouched. Idempotent.
+* **Response (200 OK)**: `{ "success": true }`.
+
 ### Password Reset Request
 * **Path**: `POST /api/auth/password-reset/request`
 * **Request Payload**:
@@ -210,7 +245,7 @@ Titles are 1–80 characters, `date_at` is a real `YYYY-MM-DD` between 1900 and 
     "lang": "ru"
   }
   ```
-* **Behavior**: Returns `503` (`code: "SMTP_NOT_CONFIGURED"`) in production if SMTP is not configured. Otherwise, always returns a uniform `200 OK` message regardless of whether the email exists (preventing email enumeration). `lang` selects the email template (`ru` or `en`; anything else falls back to English).
+* **Behavior**: Returns `503` (`code: "SMTP_NOT_CONFIGURED"`) in production if SMTP is not configured. Otherwise, always returns a uniform `200 OK` message regardless of whether the email exists (preventing email enumeration). Only a **confirmed** address receives a code: an address that was never verified could belong to a stranger, and a code sent there would hand them the account. `lang` selects the email template (`ru` or `en`; anything else falls back to English).
 * **Response (200 OK)**:
   ```json
   {

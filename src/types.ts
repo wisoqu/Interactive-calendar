@@ -3,6 +3,12 @@ export interface User {
   username: string;
   display_name?: string;
   email?: string;
+  /** True when `email` was confirmed by its owner (recovery codes work). */
+  email_verified?: boolean;
+  /** Address the person asked for and which is waiting for its code. */
+  pending_email?: string;
+  /** Set on responses that just sent a confirmation letter. */
+  email_verification_sent?: boolean;
   avatar_url?: string | null;
   bio?: string | null;
   birth_date?: string | null;

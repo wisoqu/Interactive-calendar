@@ -12,6 +12,7 @@ import { ChatPanel } from "./components/ChatPanel.tsx";
 import { NotificationWindow, type NotificationPayload } from "./components/NotificationWindow.tsx";
 import { LanguagePickerButton } from "./components/LanguagePicker.tsx";
 import { AccountModal } from "./components/AccountModal.tsx";
+import { EmailLinkVerifier, EmailPendingBanner } from "./components/EmailVerificationBanner.tsx";
 import { OnboardingModal } from "./components/OnboardingModal.tsx";
 import { Avatar } from "./components/Avatar.tsx";
 import { displayNameOf } from "./utils/displayName.ts";
@@ -420,6 +421,13 @@ const ClassroomDashboard: React.FC = () => {
         </div>
       </header>
 
+      {user?.pending_email && (
+        <EmailPendingBanner
+          email={user.pending_email}
+          onOpenAccount={() => setAccountOpen(true)}
+        />
+      )}
+
       {/* Primary navigation: personal calendar first, groups second.
           Kept as its own strip so the header stays compact on a 360 px phone. */}
       <div
@@ -654,8 +662,12 @@ const ClassroomDashboard: React.FC = () => {
 };
 
 const AuthGate: React.FC = () => {
-  const { user, loading } = useAuth();
+  const { user, loading, refreshUser } = useAuth();
   const { t } = useThemeLanguage();
+  // A confirmation link works whether or not this browser is signed in.
+  const handleVerified = useCallback(() => {
+    if (user) void refreshUser();
+  }, [user, refreshUser]);
 
   if (loading) {
     return (
@@ -668,7 +680,12 @@ const AuthGate: React.FC = () => {
     );
   }
 
-  return user ? <ClassroomDashboard /> : <AuthPage />;
+  return (
+    <>
+      <EmailLinkVerifier onVerified={handleVerified} />
+      {user ? <ClassroomDashboard /> : <AuthPage />}
+    </>
+  );
 };
 
 export default function App() {

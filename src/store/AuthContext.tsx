@@ -25,6 +25,8 @@ function toUser(data: User): User {
     username: data.username,
     display_name: data.display_name,
     email: data.email,
+    email_verified: data.email_verified,
+    pending_email: data.pending_email,
     avatar_url: data.avatar_url,
     bio: data.bio,
     birth_date: data.birth_date,
