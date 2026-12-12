@@ -561,9 +561,12 @@ export function createRateLimiter(
         }
       }
       while (hits.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
-        const oldestKey = hits.keys().next().value;
-        if (typeof oldestKey !== "string" || oldestKey === key) break;
-        hits.delete(oldestKey);
+        // Skip the caller's own bucket instead of stopping at it: the current
+        // key is often the oldest one, and breaking there left the map above
+        // the cap for good.
+        const victim = [...hits.keys()].find((candidate) => candidate !== key);
+        if (victim === undefined) break;
+        hits.delete(victim);
       }
     }
     next();
@@ -843,7 +846,12 @@ export function createAuthenticateUser(
       return;
     }
 
-    if (new Date(session.expires_at).getTime() < Date.now()) {
+    // A malformed timestamp must never mean "valid forever": legacy rows
+    // migrated from calendar_db.json could carry a non-ISO date, and a plain
+    // `Date < Date.now()` comparison silently accepts them because NaN < n is
+    // false. Treat an unparsable expiry as expired.
+    const expiresAtMs = Date.parse(session.expires_at);
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
       res.status(401).json({
         code: "SESSION_EXPIRED",
         detail: "Срок действия сессии истек. Войдите снова.",

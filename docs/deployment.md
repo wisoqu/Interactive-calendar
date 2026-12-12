@@ -284,7 +284,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 75 integration/unit checks + 30 DOM checks, включая CORS/same-origin и brute-force бюджеты
+npm test              # 77 integration/unit checks + 30 DOM checks, включая CORS/same-origin и brute-force бюджеты
 npm run test:install  # 135 installer checks (no network, mocked docker/nginx/certbot/curl, interactive pty incl. the Telegram wizard, backup)
 npm run check         # all of the above + production build
 ```

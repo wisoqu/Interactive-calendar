@@ -301,7 +301,10 @@ export function createAuthRouter({
 
       const { username, password, email } = req.body || {};
       const cleanUsername = typeof username === "string" ? username.trim() : "";
-      const cleanEmail = typeof email === "string" && email.trim() ? email.trim() : null;
+      // Canonical form on storage: the unique index, the reset lookup and the
+      // profile editor all compare case-insensitively, so keep one spelling.
+      const cleanEmail =
+        typeof email === "string" && email.trim() ? email.trim().toLowerCase() : null;
       const telegramUsername = normalizeTelegramUsername(
         (req.body as Record<string, unknown> | undefined)?.telegram_username
       );
@@ -834,7 +837,11 @@ export function createAuthRouter({
         }
       }
 
-      const emailChanged = emailProvided && nextEmail !== (current.email || null);
+      // Compare case-insensitively: accounts created before registration started
+      // lower-casing may still store "Foo@Bar.com", and editing only the letter
+      // case must not demand the password.
+      const currentEmail = current.email ? current.email.toLowerCase() : null;
+      const emailChanged = emailProvided && nextEmail !== currentEmail;
 
       let nextBirthDate = current.birth_date || null;
       if (birthProvided) {
@@ -891,6 +898,7 @@ export function createAuthRouter({
       const profileChanged =
         usernameChanged ||
         emailChanged ||
+        nextEmail !== (current.email || null) ||
         nextDisplayName !== (current.display_name || current.username) ||
         nextBio !== (current.bio || null) ||
         nextBirthDate !== (current.birth_date || null) ||

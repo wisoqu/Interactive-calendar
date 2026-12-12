@@ -110,60 +110,79 @@ export function replaceEventRecipients(
   for (const userId of recipientIds) insert.run(eventId, userId, now);
 }
 
+/**
+ * SQLite rejects statements with too many bound parameters (the limit used to
+ * be 999), so a long event list is loaded in chunks instead of one `IN (...)`.
+ */
+const EXTRAS_CHUNK_SIZE = 400;
+
+/**
+ * Recipients and RSVP counters for a list of events.
+ *
+ * The list is processed in chunks: an earlier version silently truncated the
+ * id list to the first 500 events, which meant that in a classroom with a
+ * year of lessons the newest events lost their participant counts and, worse,
+ * a subgroup event opened in the editor with no recipients and could not be
+ * saved at all.
+ */
 export function loadEventExtras(
   db: Database.Database,
   eventIds: string[],
   viewerId: string
 ): Map<string, EventExtras> {
   const result = new Map<string, EventExtras>();
-  const ids = Array.from(new Set(eventIds)).slice(0, 500);
+  const ids = Array.from(new Set(eventIds));
   if (ids.length === 0) return result;
-  const placeholders = ids.map(() => "?").join(", ");
 
   for (const id of ids) {
     result.set(id, { recipient_ids: [], going_count: 0, not_going_count: 0, my_rsvp: null });
   }
 
-  // Only current members are recipients. A stale row must not be returned
-  // after someone leaves: the editor would otherwise prefill that removed user
-  // and the next PATCH would fail validation.
-  const recipients = db
-    .prepare(
-      `SELECT er.event_id, er.user_id
-       FROM event_recipients er
-       JOIN events e ON e.id = er.event_id
-       JOIN members m ON m.classroom_id = e.classroom_id AND m.user_id = er.user_id
-       WHERE er.event_id IN (${placeholders})`
-    )
-    .all(...ids) as Array<{ event_id: string; user_id: string }>;
-  for (const row of recipients) {
-    result.get(row.event_id)?.recipient_ids.push(row.user_id);
-  }
+  for (let offset = 0; offset < ids.length; offset += EXTRAS_CHUNK_SIZE) {
+    const chunk = ids.slice(offset, offset + EXTRAS_CHUNK_SIZE);
+    const placeholders = chunk.map(() => "?").join(", ");
 
-  // RSVP counters describe the current audience, not people who have left the
-  // classroom. This also keeps the viewer's own RSVP absent after they leave.
-  const rsvps = db
-    .prepare(
-      `SELECT r.event_id, r.status, COUNT(*) AS count,
-              MAX(CASE WHEN r.user_id = ? THEN r.status END) AS my_status
-       FROM event_rsvps r
-       JOIN events e ON e.id = r.event_id
-       JOIN members m ON m.classroom_id = e.classroom_id AND m.user_id = r.user_id
-       WHERE r.event_id IN (${placeholders})
-       GROUP BY r.event_id, r.status`
-    )
-    .all(viewerId, ...ids) as Array<{
-    event_id: string;
-    status: "going" | "not_going";
-    count: number;
-    my_status: "going" | "not_going" | null;
-  }>;
-  for (const row of rsvps) {
-    const extras = result.get(row.event_id);
-    if (!extras) continue;
-    if (row.status === "going") extras.going_count = Number(row.count);
-    else extras.not_going_count = Number(row.count);
-    if (row.my_status) extras.my_rsvp = row.my_status;
+    // Only current members are recipients. A stale row must not be returned
+    // after someone leaves: the editor would otherwise prefill that removed user
+    // and the next PATCH would fail validation.
+    const recipients = db
+      .prepare(
+        `SELECT er.event_id, er.user_id
+         FROM event_recipients er
+         JOIN events e ON e.id = er.event_id
+         JOIN members m ON m.classroom_id = e.classroom_id AND m.user_id = er.user_id
+         WHERE er.event_id IN (${placeholders})`
+      )
+      .all(...chunk) as Array<{ event_id: string; user_id: string }>;
+    for (const row of recipients) {
+      result.get(row.event_id)?.recipient_ids.push(row.user_id);
+    }
+
+    // RSVP counters describe the current audience, not people who have left the
+    // classroom. This also keeps the viewer's own RSVP absent after they leave.
+    const rsvps = db
+      .prepare(
+        `SELECT r.event_id, r.status, COUNT(*) AS count,
+                MAX(CASE WHEN r.user_id = ? THEN r.status END) AS my_status
+         FROM event_rsvps r
+         JOIN events e ON e.id = r.event_id
+         JOIN members m ON m.classroom_id = e.classroom_id AND m.user_id = r.user_id
+         WHERE r.event_id IN (${placeholders})
+         GROUP BY r.event_id, r.status`
+      )
+      .all(viewerId, ...chunk) as Array<{
+      event_id: string;
+      status: "going" | "not_going";
+      count: number;
+      my_status: "going" | "not_going" | null;
+    }>;
+    for (const row of rsvps) {
+      const extras = result.get(row.event_id);
+      if (!extras) continue;
+      if (row.status === "going") extras.going_count = Number(row.count);
+      else extras.not_going_count = Number(row.count);
+      if (row.my_status) extras.my_rsvp = row.my_status;
+    }
   }
 
   return result;

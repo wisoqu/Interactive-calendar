@@ -449,6 +449,20 @@ async function startServer() {
 
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
+
+  // Node 15+ terminates the process on an unhandled rejection. A self-hosted
+  // school instance must not go offline because one background promise failed
+  // (a push provider hiccup, a SQLite busy error inside a fire-and-forget
+  // notification): log it and keep serving. An uncaught exception can leave
+  // the process in an unknown state, so that one still shuts down cleanly and
+  // lets the container restart policy bring it back.
+  process.on("unhandledRejection", (reason) => {
+    console.error("[Server] Необработанный отказ промиса, сервер продолжает работу:", reason);
+  });
+  process.on("uncaughtException", (error) => {
+    console.error("[Server] Необработанное исключение, перезапуск:", error);
+    shutdown("uncaughtException");
+  });
 }
 
 if (process.env.DISABLE_AUTO_LISTEN !== "1") {

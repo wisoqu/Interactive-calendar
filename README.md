@@ -4,7 +4,7 @@
 
 > **Документация:** [оглавление](docs/README.md) · [обновление сервера](docs/UPDATING.md) · [архитектура](docs/architecture.md) · [API](docs/api.md) · [модель данных](docs/domain-model.md) · [чат](docs/chat.md)
 >
-> **Текущее состояние:** схема БД **v18** · интерфейс на **7 языках** (включая RTL) · **105** автотестов (75 API + 30 DOM) и **135** проверок установщика.
+> **Текущее состояние:** схема БД **v18** · интерфейс на **7 языках** (включая RTL) · **107** автотестов (77 API + 30 DOM) и **135** проверок установщика.
 
 <details>
 <summary><b>Содержание</b></summary>
@@ -548,6 +548,7 @@ npm start
 | [`docs/chat.md`](docs/chat.md) | Polling-архитектура чата, mute/block и аудит потребления памяти |
 | [`docs/security.md`](docs/security.md) | Модель безопасности, CORS/same-origin, брутфорс, cookie и аудит статики |
 | [`docs/security-audit-2026-12-06.md`](docs/security-audit-2026-12-06.md) | Аудит кода и живой площадки 06.12.2026: находки, приоритеты и проверки |
+| [`docs/code-review.md`](docs/code-review.md) | Полное ревью кода 28 ноября 2026: исправленные дефекты, репро и оставшиеся рекомендации |
 | [`docs/decisions.md`](docs/decisions.md) | ADR: почему выбраны SQLite, cookie-сессии, RBAC, Node 24 и polling |
 | [`docs/mobile-ui-2026-11-28.md`](docs/mobile-ui-2026-11-28.md) | Нижняя навигация Android, контраст событий и мобильная полировка |
 
