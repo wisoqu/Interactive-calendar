@@ -26,6 +26,7 @@
 | Понять личный календарь, пометки и импорт `.ics` | [personal-calendar.md](personal-calendar.md) |
 | Спроектировать двустороннюю синхронизацию с Google и Яндекс Календарём | [calendar-sync.md](calendar-sync.md) |
 | Настроить Docker, `.env`, Nginx, бэкапы | [deployment.md](deployment.md) |
+| Подключить Gmail SMTP по шаблону | [smtp-gmail.md](smtp-gmail.md) |
 | Перенести приложение на другой сервер | [moving-to-another-server.md](moving-to-another-server.md) |
 | Понять чат, личные сообщения и их потребление памяти | [chat.md](chat.md) |
 | Узнать, почему принято то или иное решение | [decisions.md](decisions.md) |
