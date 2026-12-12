@@ -1,0 +1,232 @@
+# Почему сборка Docker идёт долго и где именно она стоит
+
+Документ про один конкретный симптом:
+
+```
+=> [builder 3/7] RUN apk add --no-cache python3 make gcc g++
+=> => # ( 5/28) Installing libgcc-static (15.2.0-r9)
+=> => # ( 8/28) Installing binutils (2.45.1-r1)
+```
+
+Сборка не «висит», а очень медленно скачивает пакеты. Ниже — почему это не
+ваш код, что происходит на каждом шаге и три способа ускорить.
+
+## 1. Где именно останавливается сборка
+
+Шаг `builder 3/7` находится в `Dockerfile`:
+
+| Строка | Что делает | Что качает |
+| :--- | :--- | :--- |
+| `Dockerfile:37` | `apk add --no-cache python3 make` | мелкие пакеты, секунды |
+| `Dockerfile:38` | `apk add --no-cache gcc` | `gcc`, `binutils`, `musl-dev`, `libgcc-static` и зависимости |
+| `Dockerfile:39` | `apk add --no-cache g++` | `libstdc++-dev`, `g++`, `zstd-libs` |
+| `Dockerfile:44-50` | `npm ci` | компиляция `better-sqlite3` под musl |
+| `Dockerfile:53` | `npm run build && npm prune --omit=dev` | сборка фронтенда и сервера |
+
+Важные следствия:
+
+* На шагах 37–39 **не выполняется ни одна строка кода приложения** и даже не
+  копируется исходный код (`COPY . .` идёт позже, строка 52). Ошибка в коде
+  проекта на этот шаг влиять не может.
+* Пакеты качаются с `dl-cdn.alpinelinux.org` — это сеть CDN, а не ваш сервер и
+  не репозиторий проекта.
+* Полный набор — около 28 пакетов, ~40–60 МБ по сети и ~190 МБ после
+  распаковки. При скорости 5–10 КБ/с это десятки минут, при 2 МБ/с — секунды.
+* `( 8/28) Installing ...` — это счётчик уже **установленных** пакетов. Он
+  растёт медленно, если канал узкий: `apk` качает по одному соединению.
+
+## 2. Главное правило: не прерывайте сборку
+
+BuildKit сохраняет в кэш **только полностью завершённый** слой `RUN`. Если
+нажать `Ctrl+C` на шаге `apk add`, весь скачанный прогресс теряется, и
+следующий запуск начнёт этот слой с нуля.
+
+Поэтому:
+
+* дождитесь конца текущей сборки, даже если это 20–30 минут; после успеха
+  слой попадёт в кэш и больше никогда не будет качаться;
+* **не запускайте** `docker builder prune`, `docker system prune -a`,
+  `docker image prune -a` — они уничтожат кэш и вернут вас к нулю;
+* не запускайте второй `update.sh` параллельно с первым.
+
+## 3. Способ A (основной): зеркало Alpine через `.env`
+
+Зеркало меняет только хост загрузки пакетов. Ветка (`v3.22`, `v3.23`, ...)
+остаётся той, что использует базовый образ `node:24-alpine`, поэтому подписи
+пакетов проверяются как обычно.
+
+В репозитории это уже поддержано:
+
+* `Dockerfile:16`, `Dockerfile:21` — аргумент сборки `ALPINE_MIRROR`;
+* `Dockerfile:26-29` — замена хоста в `/etc/apk/repositories`;
+* `docker-compose.yml:4-12` — аргумент передаётся из `.env`.
+
+### Шаг 1. Узнать, какое зеркало быстрее именно с вашего сервера
+
+Быстрая проверка без установки чего-либо (30 секунд):
+
+```bash
+cd /opt/interactive-calendar
+for m in https://dl-cdn.alpinelinux.org/alpine https://mirror.yandex.ru/mirrors/alpine https://mirror.leaseweb.com/alpine; do
+  echo -n "$m -> "
+  curl -s -o /dev/null -m 20 -w 'HTTP %{http_code}, %{time_total}s, %{speed_download} B/s\n' \
+    "$m/latest-stable/main/x86_64/APKINDEX.tar.gz"
+done
+```
+
+Читать так: `HTTP 200` — зеркало работает; `speed_download` — байт в секунду.
+Чем больше, тем лучше. Официальный CDN (~5–20 КБ/с) и Яндекс (обычно
+сотни КБ/с–МБ/с) различаются на порядки.
+
+После `git pull` доступен и подробный вариант с рекомендацией:
+
+```bash
+bash scripts/alpine-mirror-speed.sh
+```
+
+Скрипт сам определит ветку Alpine из образа `node:24-alpine`, замерит 5 зеркал
+и напечатает готовую строку для `.env`.
+
+### Шаг 2. Прописать зеркало в `.env`
+
+```bash
+sudo nano /opt/interactive-calendar/.env
+```
+
+Добавьте одну строку (без кавычек и пробелов вокруг `=`):
+
+```
+ALPINE_MIRROR=https://mirror.yandex.ru/mirrors/alpine
+```
+
+Годится и короткая форма без `/alpine` — `ALPINE_MIRROR=https://mirror.yandex.ru`;
+`/alpine` допишется автоматически. Trailing slash тоже не мешает.
+
+Сохранить: `Ctrl+O`, `Enter`, `Ctrl+X`. Затем:
+
+```bash
+sudo chmod 600 /opt/interactive-calendar/.env
+```
+
+### Шаг 3. Пересобрать
+
+```bash
+cd /opt/interactive-calendar
+sudo bash update.sh
+```
+
+`update.sh` сам делает `docker compose up -d --build`; `docker compose` читает
+`.env` из каталога проекта, поэтому аргумент `ALPINE_MIRROR` попадёт в сборку
+без дополнительных флагов.
+
+Проверить, что подставилось, можно так:
+
+```bash
+cd /opt/interactive-calendar
+sudo docker compose config | grep -A3 'args:'
+```
+
+В логе сборки появится строка `Alpine repositories in use:` и адрес зеркала —
+это значит, что замена сработала.
+
+Строка `#ALPINE_MIRROR=...` в `.env.example` — тот же ключ, описанный для новых
+установок. Пустое значение = официальный CDN, поведение по умолчанию не меняется.
+
+## 4. Способ B: проверить MTU сети Docker
+
+Классический симптом: на хосте `curl` отдаёт файл за доли секунды, а в
+контейнере тот же файл качается минутами и «зависает» на крупных пакетах.
+Причина — несовпадение MTU у docker-бриджа и провайдера: пакеты дробятся,
+часть теряется, TCP уходит в бесконечные повторы.
+
+Проверка (сравните два числа):
+
+```bash
+# на хосте
+time curl -s -o /dev/null https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64/APKINDEX.tar.gz
+
+# в контейнере, та же сеть, тот же файл
+sudo docker run --rm node:24-alpine sh -c \
+  'time wget -q -O /dev/null https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64/APKINDEX.tar.gz'
+```
+
+Если в контейнере в 5–10 раз медленнее — дело в MTU. Лечение:
+
+```bash
+sudo cat /etc/docker/daemon.json 2>/dev/null   # посмотреть, что уже там есть
+sudo nano /etc/docker/daemon.json
+```
+
+Приведите файл к виду (если внутри уже есть другие ключи — **добавьте** `mtu`,
+не удаляйте их; запятые обязательны):
+
+```json
+{
+  "mtu": 1400
+}
+```
+
+```bash
+sudo systemctl restart docker
+cd /opt/interactive-calendar
+sudo docker compose up -d --no-build     # сайт поднимается на старом образе
+sudo bash update.sh                      # теперь пересборка
+```
+
+`1400` — безопасное значение для PPPoE/VPN/туннелей. Если после этого ничего
+не изменилось, верните файл как был и используйте способ A.
+
+## 5. Способ C: разовая сборка через сеть хоста
+
+Не меняет систему, но и не лечит причину — помогает, когда мешает именно
+docker-бридж:
+
+```bash
+cd /opt/interactive-calendar
+sudo docker build --network=host -t interactive-calendar-app .
+sudo docker compose up -d --no-build
+```
+
+Учтите: `--network=host` не помогает, если узкое место — сам CDN
+(`dl-cdn.alpinelinux.org`). В этом случае работает только зеркало (способ A).
+
+## 6. Сколько должна занимать нормальная сборка
+
+| Шаг | Холодная сборка (нормальная сеть) | Что качается |
+| :--- | :--- | :--- |
+| `apk add` toolchain | 20–60 с | ~40–60 МБ |
+| `npm ci` (better-sqlite3) | 60–180 с | ~50 МБ npm + компиляция C++ |
+| `npm run build` | 20–40 с | ничего |
+| runner-слой | 5–10 с | `su-exec` |
+
+Повторная сборка после первого успеха идёт 10–30 секунд: все слои в кэше.
+
+## 7. Пока разбираетесь — сайт должен работать
+
+Сборка не трогает базу и `.env`, а старый образ остаётся на месте. Поднять
+работающую версию без пересборки:
+
+```bash
+cd /opt/interactive-calendar
+sudo docker compose up -d --no-build
+curl -s http://127.0.0.1/api/health/db
+```
+
+Ожидаемый ответ: `"status":"healthy"` и `"schema_version":18`.
+
+## 8. Как убедиться, что дело не в коде проекта
+
+```bash
+cd /opt/interactive-calendar
+git log --oneline -5
+git diff --stat 270ef5d..HEAD -- Dockerfile docker-compose.yml package.json package-lock.json
+```
+
+Если `Dockerfile`, `docker-compose.yml` и `package*.json` в диффе отсутствуют,
+то состав зависимостей и шаги сборки не менялись — значит, изменилась только
+сеть. Дополнительно код проверяется локально без Docker:
+
+```bash
+npm ci --ignore-scripts
+npm run check     # lint + 75 API + 30 DOM + 111 installer + build
+```

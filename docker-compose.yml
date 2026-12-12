@@ -3,6 +3,13 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Optional Alpine package mirror for slow networks (RU VPS often get a
+        # few KB/s from the default CDN and stall on gcc). Put
+        #   ALPINE_MIRROR=https://mirror.yandex.ru/mirrors/alpine
+        # in .env to switch; empty keeps the official CDN.
+        # Details: docs/build-troubleshooting.md
+        ALPINE_MIRROR: ${ALPINE_MIRROR:-}
     container_name: school_calendar_app
     restart: unless-stopped
     # Use tini as PID 1 so SIGTERM is forwarded to Node for a clean shutdown
