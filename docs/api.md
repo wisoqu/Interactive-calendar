@@ -575,9 +575,15 @@ never leave the database. If `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` or
   one transaction and stores the `chat_id`. A chat belongs to one account: re-linking replaces the old
   binding. `/stop` unlinks from inside Telegram.
 * **Digest**: deterministic text for **tomorrow** in the user's timezone; `personal` includes class,
-  private and imported items, `groups` groups class events by classroom. `/today` sends it on demand.
-  The scheduler sends at most once per local day (`last_digest_on` is written only after Telegram
-  accepts the message), with at most 200 chats per pass.
+  private and imported items, `groups` groups class events by classroom. The scheduler sends at most
+  once per local day (`last_digest_on` is written only after Telegram accepts the message), with at most
+  200 chats per pass.
+* **Commands**: `/today`, `/tomorrow`, `/day 2026-02-03` (also `03.02.2026`), `/week` (seven local days
+  from today), `/classes`, `/class <name>`, `/conflicts` and `/conflicts week` (or a date). `/today`,
+  `/tomorrow`, `/day` and `/week` use the link's `digest_mode`; `/conflicts` always covers the whole
+  personal calendar, because a private appointment can collide with a class even in `groups` mode.
+  `/classes` and `/class` only ever read classrooms where the linked account is a member; invite codes
+  and rosters are not included.
 * **Privacy**: messages contain title/time/group only — no descriptions, notes, links or other members'
   names. Unlinking deletes the `chat_id` row; account deletion cascades.
 

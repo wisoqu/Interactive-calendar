@@ -96,11 +96,12 @@ DST. The read paths (day/week grid, reminders, RSVP, ICS) stay unaware of recurr
 move or cancel one lesson. The trade-off is explicit bounds (190 days / 200 occurrences) checked before
 the transaction; the whole series is inserted in one transaction and sends one notification.
 
-`server/telegram.ts` is a separate optional edge: a secret-header webhook feeds `/start`, `/stop` and
-`/today`, and a once-a-minute scheduler sends at most one deterministic digest per local day. It reuses
-`listCalendarItems`, so the bot can never show more than the linked user sees. The webhook is mounted
-before the browser rate limiter (Telegram retries), and all other Telegram routes sit behind the normal
-account budgets. No LLM is involved; the digest is titles and times only.
+`server/telegram.ts` is a separate optional edge: a secret-header webhook feeds `/start`, `/stop`,
+`/today`, `/tomorrow`, `/day`, `/week`, `/classes`, `/class` and `/conflicts`, and a once-a-minute
+scheduler sends at most one deterministic digest per local day. It reuses `listCalendarItems`, so the
+bot can never show more than the linked user sees. The webhook is mounted before the browser rate limiter
+(Telegram retries), and all other Telegram routes sit behind the normal account budgets. No LLM is
+involved; the digest is titles and times only.
 
 ## 3. Request Security Pipeline
 
@@ -115,7 +116,7 @@ account budgets. No LLM is involved; the digest is titles and times only.
 
 ## 4. Verification & CI
 
-* `tests/verify.ts` – 74 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, membership-removal cleanup, shared-store CRUD/ordering/permissions/capacity, deleted-message cursors, password reset, WAL/cascade, independent per-route and per-account rate limits, global pre-parser flood budgets, compressed-body rejection, proxy trust, HSTS, payload limits, schema v18, birthday visibility/notifications, Telegram handle, registration hardening/modes, avatars, account settings, password-gated account deletion, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, the owner denylist, avatar revisions, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration, personal-calendar privacy/overlay state, conflict detection, weekly series expansion across DST, CSV timetable parsing, Telegram linking/digest idempotency, ICS parsing/recurrence expansion and subscription SSRF guardrails).
+* `tests/verify.ts` – 75 integration/unit checks (crypto, calendar math, auth, same-origin/CORS, RBAC, events, membership-removal cleanup, shared-store CRUD/ordering/permissions/capacity, deleted-message cursors, password reset, WAL/cascade, independent per-route and per-account rate limits, global pre-parser flood budgets, compressed-body rejection, proxy trust, HSTS, payload limits, schema v18, birthday visibility/notifications, Telegram handle, registration hardening/modes, avatars, account settings, password-gated account deletion, group chat, reactions, read receipts, presence, push hardening, direct messages, mute/block preferences, the owner denylist, avatar revisions, seven-language dictionaries, analog-clock geometry, avatar-crop geometry, old-DB migration, personal-calendar privacy/overlay state, conflict detection, weekly series expansion across DST, CSV timetable parsing, Telegram linking/digest idempotency, ICS parsing/recurrence expansion and subscription SSRF guardrails).
 * `tests/frontend.tsx` – 30 jsdom DOM/guard checks for presence labels, the six-reaction picker, read receipts, the floating notification window, proportional week/month event heights, birthdays, store ordering/filter/bounds/date helpers, store card actions and the card editor, expiring schedule photos, Google links, the translucent profile modal with unsaved changes, Ctrl+V/double-click photo attachment, the @-prefixed Telegram field, the account-deletion danger zone, the neutral calendar/denylist wiring, the personal day timeline (lanes, conflict ring, all-day strip), the hour-grid week view that scrolls sideways on a phone, the high-contrast dark event surfaces, the one-tap ICS download, the phone bottom navigation, the white-surface dark-mode regression and the event sheet (RSVP, note save, hide).
 * `tests/install-sim.sh` – 111 network-free checks of `install.sh` and `backup.sh`: a temporary local git mirror, mocked `docker`, `apt-get`, `nginx`, `certbot`, `curl` and `getent`, and an interactive Q&A run through a real pty.
 * `.github/workflows/ci.yml` – runs TypeScript, tests and installer simulation on Node 22 and 24, then builds the production Docker image and smoke-tests `/api/health/db` plus the SPA.

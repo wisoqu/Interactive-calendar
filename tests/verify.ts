@@ -23,7 +23,7 @@ import {
 } from "../server/ics.ts";
 import { syncCalendarSource } from "../server/personalCalendar.ts";
 import { expandRecurrence, parseRecurrence } from "../server/recurrence.ts";
-import { runDueTelegramDigests } from "../server/telegram.ts";
+import { parseTelegramDate, runDueTelegramDigests } from "../server/telegram.ts";
 import {
   countHidden,
   filterCalendarItems,
@@ -2302,6 +2302,25 @@ async function runAllTests() {
       assert.equal(createdFeed.status, 201);
       assert.ok(createdFeed.data.token);
       assert.equal(createdFeed.data.path, `/ics/${createdFeed.data.token}.ics`);
+
+      // A copied link must carry the public HTTPS origin even when Node sits
+      // behind a TLS-terminating proxy and sees plain HTTP.
+      const savedPublicOrigin = process.env.PUBLIC_ORIGIN;
+      process.env.PUBLIC_ORIGIN = "https://calendar.example";
+      try {
+        const httpsFeed = await apiRequest(srv.baseUrl, "POST", "/api/calendar/feed", {
+          jar: ownerJar,
+        });
+        assert.equal(httpsFeed.status, 201);
+        assert.equal(
+          httpsFeed.data.url,
+          `https://calendar.example/ics/${createdFeed.data.token}.ics`,
+          "PUBLIC_ORIGIN is used for the copied ICS address"
+        );
+      } finally {
+        if (savedPublicOrigin === undefined) delete process.env.PUBLIC_ORIGIN;
+        else process.env.PUBLIC_ORIGIN = savedPublicOrigin;
+      }
 
       const feedRes = await apiRequest(srv.baseUrl, "GET", createdFeed.data.path);
       assert.equal(feedRes.status, 200);
@@ -7195,6 +7214,13 @@ async function runAllTests() {
       });
       assert.equal(unknownField.status, 400);
 
+      const outsiderJar = new CookieJar();
+      const outsider = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: outsiderJar,
+        body: { username: `cal_out_${stamp}`, password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(outsider.status, 201);
+
       const sourceId = `src_test_${stamp}`;
       const nowIso = new Date().toISOString();
       srv.db
@@ -7235,6 +7261,37 @@ async function runAllTests() {
       const sources = await apiRequest(srv.baseUrl, "GET", "/api/my/sources", { jar });
       assert.equal(sources.status, 200);
       assert.equal(sources.data.sources[0].event_count, 3);
+
+      // IDOR guard: a subscription id is not a capability. Another signed-in
+      // account cannot read, rename, sync or delete it, and gets the same 404
+      // as for a nonexistent id.
+      const foreignSources = await apiRequest(srv.baseUrl, "GET", "/api/my/sources", {
+        jar: outsiderJar,
+      });
+      assert.equal(foreignSources.status, 200);
+      assert.equal(foreignSources.data.sources.length, 0);
+      const foreignPatch = await apiRequest(srv.baseUrl, "PATCH", `/api/my/sources/${sourceId}`, {
+        jar: outsiderJar,
+        body: { name: "Угнанная подписка" },
+      });
+      assert.equal(foreignPatch.status, 404);
+      assert.equal(foreignPatch.data.code, "SOURCE_NOT_FOUND");
+      const foreignSync = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/my/sources/${sourceId}/sync`,
+        { jar: outsiderJar }
+      );
+      assert.equal(foreignSync.status, 404);
+      assert.equal(foreignSync.data.code, "SOURCE_NOT_FOUND");
+      const foreignDelete = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/my/sources/${sourceId}`,
+        { jar: outsiderJar }
+      );
+      assert.equal(foreignDelete.status, 404);
+      assert.equal(foreignDelete.data.code, "SOURCE_NOT_FOUND");
       assert.equal(sources.data.sources[0].last_sync_status, "ok");
       assert.equal(
         (sources.data.sources as Array<Record<string, unknown>>).some((row) => "url" in row),
@@ -7244,6 +7301,14 @@ async function runAllTests() {
 
       // External items accept the same personal overlay.
       const externalId = imported[0].id;
+      const foreignState = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/my/state/external/${externalId}`,
+        { jar: outsiderJar, body: { pinned: true } }
+      );
+      assert.equal(foreignState.status, 404);
+      assert.equal(foreignState.data.code, "ITEM_NOT_FOUND");
       assert.equal(
         (
           await apiRequest(srv.baseUrl, "PATCH", `/api/my/state/external/${externalId}`, {
@@ -7499,6 +7564,34 @@ async function runAllTests() {
       assert.equal(upcoming?.id, "morning");
     });
 
+    await runStep("Telegram date parser accepts real dates and rejects impossible ones", () => {
+      const now = new Date("2026-05-12T10:00:00.000Z");
+      assert.deepEqual(parseTelegramDate("2026-02-03", "UTC", now), {
+        year: 2026,
+        month: 2,
+        day: 3,
+      });
+      assert.deepEqual(parseTelegramDate("03.02.2026", "UTC", now), {
+        year: 2026,
+        month: 2,
+        day: 3,
+      });
+      assert.deepEqual(parseTelegramDate("03.02", "UTC", now), {
+        year: 2026,
+        month: 2,
+        day: 3,
+      });
+      assert.deepEqual(parseTelegramDate("03.02.26", "UTC", now), {
+        year: 2026,
+        month: 2,
+        day: 3,
+      });
+      assert.equal(parseTelegramDate("31.02.2026", "UTC", now), null);
+      assert.equal(parseTelegramDate("2026-13-01", "UTC", now), null);
+      assert.equal(parseTelegramDate("not a date", "UTC", now), null);
+      assert.equal(parseTelegramDate("", "UTC", now), null);
+    });
+
     await runStep("Telegram links one chat and sends tomorrow's schedule once", async () => {
       const saved = {
         token: process.env.TELEGRAM_BOT_TOKEN,
@@ -7563,20 +7656,37 @@ async function runAllTests() {
         assert.equal(status.data.digest_mode, "off");
 
         const now = new Date();
-        const tomorrowStart = new Date(
-          Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 9, 0, 0)
-        );
-        const tomorrowEnd = new Date(tomorrowStart.getTime() + 45 * 60_000);
-        const personalEvent = await apiRequest(tgSrv.baseUrl, "POST", "/api/my/events", {
+        const y = now.getUTCFullYear();
+        const m = now.getUTCMonth();
+        const d = now.getUTCDate();
+        const tomorrowKey = new Date(Date.UTC(y, m, d + 1)).toISOString().slice(0, 10);
+
+        const makeEvent = (title: string, dayOffset: number, hour: number, minute = 0) => {
+          const start = new Date(Date.UTC(y, m, d + dayOffset, hour, minute, 0));
+          return { title, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 45 * 60_000).toISOString() };
+        };
+
+        const todayEvent = makeEvent("Сегодняшняя контрольная", 0, 9);
+        const todayOverlap = makeEvent("Сегодняшний кружок", 0, 9, 30);
+        const tomorrowEvent = makeEvent("Завтрашняя контрольная", 1, 9);
+        for (const body of [todayEvent, todayOverlap, tomorrowEvent]) {
+          const created = await apiRequest(tgSrv.baseUrl, "POST", "/api/my/events", { jar, body });
+          assert.equal(created.status, 201);
+        }
+
+        const classroom = await apiRequest(tgSrv.baseUrl, "POST", "/api/classrooms", {
           jar,
-          body: {
-            title: "Завтрашняя контрольная",
-            starts_at: tomorrowStart.toISOString(),
-            ends_at: tomorrowEnd.toISOString(),
-            all_day: false,
-          },
+          body: { name: "7А Тест" },
         });
-        assert.equal(personalEvent.status, 201);
+        assert.equal(classroom.status, 201);
+        const classEvent = makeEvent("Классный час", 0, 11);
+        const classEventRes = await apiRequest(
+          tgSrv.baseUrl,
+          "POST",
+          `/api/classrooms/${classroom.data.id}/events`,
+          { jar, body: classEvent }
+        );
+        assert.equal(classEventRes.status, 201);
 
         const prefs = await apiRequest(tgSrv.baseUrl, "PATCH", "/api/telegram/link", {
           jar,
@@ -7585,17 +7695,87 @@ async function runAllTests() {
         assert.equal(prefs.status, 200);
         assert.equal(prefs.data.digest_mode, "personal");
 
-        const beforeToday = calls.length;
-        await apiRequest(tgSrv.baseUrl, "POST", "/api/telegram/webhook", {
-          headers: { "x-telegram-bot-api-secret-token": "test-webhook-secret" },
-          body: { message: { chat: { id: 777 }, text: "/today" } },
+        const sendCommand = async (text: string): Promise<string> => {
+          const before = calls.length;
+          await apiRequest(tgSrv.baseUrl, "POST", "/api/telegram/webhook", {
+            headers: { "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+            body: { message: { chat: { id: 777 }, text } },
+          });
+          for (let attempt = 0; attempt < 40 && calls.length === before; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+          assert.ok(calls.length > before, `the bot replies to ${text}`);
+          return calls[calls.length - 1].body.text;
+        };
+
+        const todaySummary = await sendCommand("/today@school_test_bot");
+        assert.match(todaySummary, /Сегодняшняя контрольная/);
+        assert.match(todaySummary, /Сегодняшний кружок/);
+        assert.doesNotMatch(todaySummary, /Завтрашняя контрольная/);
+        assert.doesNotMatch(todaySummary, /CorrectHorseBattery42!/, "the digest carries no credentials");
+
+        const tomorrowSummary = await sendCommand("/tomorrow");
+        assert.match(tomorrowSummary, /Завтрашняя контрольная/);
+        assert.doesNotMatch(tomorrowSummary, /Сегодняшняя контрольная/);
+
+        const daySummary = await sendCommand(`/day ${tomorrowKey}`);
+        assert.match(daySummary, /Завтрашняя контрольная/);
+
+        const dottedDay = await sendCommand(`/day ${tomorrowKey.slice(8, 10)}.${tomorrowKey.slice(5, 7)}.${tomorrowKey.slice(0, 4)}`);
+        assert.match(dottedDay, /Завтрашняя контрольная/);
+
+        const weekSummary = await sendCommand("/week");
+        assert.match(weekSummary, /Сегодняшняя контрольная/);
+        assert.match(weekSummary, /Завтрашняя контрольная/);
+
+        const classesSummary = await sendCommand("/classes");
+        assert.match(classesSummary, /7А Тест/);
+        assert.match(classesSummary, /владелец/);
+
+        const classSummary = await sendCommand("/class 7А Тест");
+        assert.match(classSummary, /7А Тест/);
+        assert.match(classSummary, /Классный час/);
+        assert.doesNotMatch(classSummary, /invite|код приглашения/i);
+
+        const unknownClass = await sendCommand("/class Нет такого класса");
+        assert.match(unknownClass, /не найден/);
+
+        const conflicts = await sendCommand("/conflicts");
+        assert.match(conflicts, /Накладки/);
+        assert.match(conflicts, /Сегодняшняя контрольная/);
+        assert.match(conflicts, /Сегодняшний кружок/);
+        assert.match(conflicts, /15 мин/);
+        assert.doesNotMatch(conflicts, /Завтрашняя контрольная/);
+
+        const invalidDay = await sendCommand("/day 31.02.2026");
+        assert.match(invalidDay, /Не понял дату/);
+
+        // "Groups" mode hides private items from the day/week summary, but the
+        // overlap search must still see a private appointment that collides
+        // with a lesson.
+        const groupPrefs = await apiRequest(tgSrv.baseUrl, "PATCH", "/api/telegram/link", {
+          jar,
+          body: { digest_mode: "groups" },
         });
-        for (let attempt = 0; attempt < 20 && calls.length === beforeToday; attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        const digest = calls[calls.length - 1].body.text;
-        assert.match(digest, /Завтрашняя контрольная/);
-        assert.doesNotMatch(digest, /CorrectHorseBattery42!/, "the digest carries no credentials");
+        assert.equal(groupPrefs.status, 200);
+        const groupToday = await sendCommand("/today");
+        assert.match(groupToday, /Классный час/);
+        assert.doesNotMatch(groupToday, /Сегодняшняя контрольная/);
+        const groupWeek = await sendCommand("/week");
+        assert.match(groupWeek, /7А Тест/);
+        assert.doesNotMatch(groupWeek, /Сегодняшняя контрольная/);
+        const groupConflicts = await sendCommand("/conflicts");
+        assert.match(groupConflicts, /Сегодняшняя контрольная/);
+        assert.match(groupConflicts, /Сегодняшний кружок/);
+        assert.equal(
+          (
+            await apiRequest(tgSrv.baseUrl, "PATCH", "/api/telegram/link", {
+              jar,
+              body: { digest_mode: "personal" },
+            })
+          ).status,
+          200
+        );
 
         const firstPass = await runDueTelegramDigests(tgSrv.db, {
           token: "123:test",
