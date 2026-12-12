@@ -26,6 +26,10 @@ export interface Translations {
   username_label: string;
   display_name_label: string;
   username_help: string;
+  email_label: string;
+  email_help: string;
+  email_invalid: string;
+  email_taken: string;
   display_name_help: string;
   display_name_too_short: string;
   display_name_too_long: string;
@@ -416,7 +420,6 @@ export interface Translations {
   telegram_desc: string;
   telegram_connect: string;
   telegram_link_hint: string;
-  telegram_not_configured: string;
   telegram_linked_as: string;
   telegram_mode: string;
   telegram_off: string;

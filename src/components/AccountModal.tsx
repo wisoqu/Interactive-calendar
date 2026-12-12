@@ -9,6 +9,7 @@ import {
   Loader2,
   LockKeyhole,
   LogOut,
+  Mail,
   NotepadText,
   Send,
   Trash2,
@@ -65,6 +66,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
 
   const [displayName, setDisplayName] = useState(displayNameOf(user));
   const [username, setUsername] = useState(user.username);
+  const [email, setEmail] = useState(user.email || "");
   const [bio, setBio] = useState(user.bio || "");
   const [birthDate, setBirthDate] = useState(user.birth_date || "");
   const [birthdayVisible, setBirthdayVisible] = useState(user.birthday_visible !== false);
@@ -81,6 +83,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const [profileErrors, setProfileErrors] = useState<{
     displayName?: string;
     username?: string;
+    email?: string;
     password?: string;
   }>({});
   const [passwordBusy, setPasswordBusy] = useState(false);
@@ -97,6 +100,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const cleanTelegram = stripTelegramAt(telegramUsername);
+  const cleanEmail = email.trim().toLowerCase();
   const isProfileDirty =
     username.trim() !== user.username ||
     displayName.trim().replace(/\s+/g, " ") !== displayNameOf(user) ||
@@ -104,7 +108,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     birthDate !== (user.birth_date || "") ||
     birthdayVisible !== (user.birthday_visible !== false) ||
     allowGroupAdd !== (user.allow_group_add !== false) ||
-    cleanTelegram !== (user.telegram_username || "");
+    cleanTelegram !== (user.telegram_username || "") ||
+    cleanEmail !== (user.email || "").toLowerCase();
 
   const requestClose = () => {
     if (isProfileDirty) {
@@ -129,6 +134,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     }
     setDisplayName(displayNameOf(user));
     setUsername(user.username);
+    setEmail(user.email || "");
     setBio(user.bio || "");
     setBirthDate(user.birth_date || "");
     setBirthdayVisible(user.birthday_visible !== false);
@@ -240,9 +246,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const birthdayVisibleChanged = birthdayVisible !== (user.birthday_visible !== false);
   const allowGroupAddChanged = allowGroupAdd !== (user.allow_group_add !== false);
   const telegramChanged = cleanTelegram !== (user.telegram_username || "");
+  const emailChanged = cleanEmail !== (user.email || "").toLowerCase();
 
   const validateProfile = () => {
-    const next: { displayName?: string; username?: string; password?: string } = {};
+    const next: {
+      displayName?: string;
+      username?: string;
+      email?: string;
+      password?: string;
+    } = {};
     if (cleanDisplayName.length < 3) {
       next.displayName = t.display_name_too_short;
     } else if (cleanDisplayName.length > 50) {
@@ -259,7 +271,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       next.username = t.username_invalid_format;
     }
 
-    if (usernameChanged && !usernamePassword) {
+    if (cleanEmail && (cleanEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail))) {
+      next.email = t.email_invalid;
+    }
+
+    // The email is the password-recovery address, so the server asks for the
+    // current password for either identity change; mirror that in the form.
+    if ((usernameChanged || emailChanged) && !usernamePassword) {
       next.password = t.current_password_required;
     }
     if (cleanBio.length > 600) {
@@ -290,6 +308,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       const updated = await apiClient.updateProfile({
         ...(displayNameChanged ? { display_name: cleanDisplayName } : {}),
         ...(usernameChanged ? { username: cleanUsername, current_password: usernamePassword } : {}),
+        ...(emailChanged
+          ? { email: cleanEmail || null, current_password: usernamePassword }
+          : {}),
         ...(bioChanged ? { bio: cleanBio || null } : {}),
         ...(birthDateChanged ? { birth_date: birthDate || null } : {}),
         ...(birthdayVisibleChanged ? { birthday_visible: birthdayVisible } : {}),
@@ -298,6 +319,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       });
       setDisplayName(displayNameOf(updated));
       setUsername(updated.username);
+      setEmail(updated.email || "");
       setBirthdayVisible(updated.birthday_visible !== false);
       setAllowGroupAdd(updated.allow_group_add !== false);
       setTelegramUsername(updated.telegram_username || "");
@@ -309,7 +331,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       return true;
     } catch (err) {
       let fieldError: string | undefined;
-      let target: "displayName" | "username" | "password" | null = null;
+      let target: "displayName" | "username" | "email" | "password" | null = null;
       if (err instanceof ApiError) {
         if (err.code === "INVALID_DISPLAY_NAME") {
           target = "displayName";
@@ -317,6 +339,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
         } else if (err.code === "INVALID_USERNAME" || err.code === "USERNAME_TAKEN") {
           target = "username";
           fieldError = getLocalizedApiError(err, lang, t.error_generic);
+        } else if (err.code === "INVALID_EMAIL" || err.code === "EMAIL_TAKEN") {
+          target = "email";
+          fieldError =
+            err.code === "EMAIL_TAKEN"
+              ? t.email_taken
+              : getLocalizedApiError(err, lang, t.email_invalid);
         } else if (err.code === "INVALID_CURRENT_PASSWORD") {
           target = "password";
           fieldError = getLocalizedApiError(err, lang, t.current_password_required);
@@ -347,6 +375,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const liveProfileErrors = validateProfile();
   const shownDisplayError = profileErrors.displayName ?? liveProfileErrors.displayName;
   const shownUsernameError = profileErrors.username ?? liveProfileErrors.username;
+  const shownEmailError = profileErrors.email ?? liveProfileErrors.email;
   const shownPasswordError = profileErrors.password ?? liveProfileErrors.password;
 
   const handlePasswordSubmit = async (event: React.FormEvent) => {
@@ -866,7 +895,47 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                 )}
               </div>
 
-              {usernameChanged && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="account-email-input"
+                  className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  {t.email_label}
+                </label>
+                <input
+                  id="account-email-input"
+                  type="email"
+                  maxLength={254}
+                  autoComplete="email"
+                  inputMode="email"
+                  placeholder="name@example.com"
+                  value={email}
+                  aria-invalid={Boolean(shownEmailError)}
+                  aria-describedby={
+                    shownEmailError ? "account-email-help account-email-error" : "account-email-help"
+                  }
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    setProfileErrors((current) => ({ ...current, email: undefined }));
+                  }}
+                  className={shownEmailError ? fieldErrorClass : fieldClass}
+                />
+                <p
+                  id="account-email-help"
+                  className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400"
+                >
+                  {t.email_help}
+                </p>
+                {shownEmailError && (
+                  <p id="account-email-error" role="alert" className={errorTextClass}>
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{shownEmailError}</span>
+                  </p>
+                )}
+              </div>
+
+              {(usernameChanged || emailChanged) && (
                 <div className="space-y-1.5">
                   <label
                     htmlFor="account-username-password"

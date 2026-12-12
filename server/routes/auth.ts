@@ -700,6 +700,7 @@ export function createAuthRouter({
         !rejectUnknownFields(req, res, [
           "username",
           "display_name",
+          "email",
           "current_password",
           "bio",
           "birth_date",
@@ -713,6 +714,7 @@ export function createAuthRouter({
       const body = (req.body || {}) as Record<string, unknown>;
       const usernameProvided = Object.prototype.hasOwnProperty.call(body, "username");
       const displayProvided = Object.prototype.hasOwnProperty.call(body, "display_name");
+      const emailProvided = Object.prototype.hasOwnProperty.call(body, "email");
       const bioProvided = Object.prototype.hasOwnProperty.call(body, "bio");
       const birthProvided = Object.prototype.hasOwnProperty.call(body, "birth_date");
       const birthdayVisibilityProvided = Object.prototype.hasOwnProperty.call(
@@ -725,6 +727,7 @@ export function createAuthRouter({
       if (
         !usernameProvided &&
         !displayProvided &&
+        !emailProvided &&
         !bioProvided &&
         !birthProvided &&
         !birthdayVisibilityProvided &&
@@ -801,6 +804,38 @@ export function createAuthRouter({
         nextBio = normalized;
       }
 
+      // Email is used by the password-reset flow, so it is treated as a
+      // security-relevant field: changing it requires the current password
+      // (see the profileChanged block below) and it is stored lower-cased so
+      // the case-insensitive unique index stays meaningful.
+      let nextEmail = current.email || null;
+      if (emailProvided) {
+        if (body.email === null || body.email === "") {
+          nextEmail = null;
+        } else if (typeof body.email === "string") {
+          const cleanEmail = body.email.trim().toLowerCase();
+          if (!cleanEmail) {
+            nextEmail = null;
+          } else if (cleanEmail.length > 254 || !EMAIL_REGEX.test(cleanEmail)) {
+            res.status(400).json({
+              code: "INVALID_EMAIL",
+              detail: "Указан некорректный адрес электронной почты.",
+            });
+            return;
+          } else {
+            nextEmail = cleanEmail;
+          }
+        } else {
+          res.status(400).json({
+            code: "INVALID_EMAIL",
+            detail: "Указан некорректный адрес электронной почты.",
+          });
+          return;
+        }
+      }
+
+      const emailChanged = emailProvided && nextEmail !== (current.email || null);
+
       let nextBirthDate = current.birth_date || null;
       if (birthProvided) {
         if (body.birth_date === null || body.birth_date === "") {
@@ -855,6 +890,7 @@ export function createAuthRouter({
 
       const profileChanged =
         usernameChanged ||
+        emailChanged ||
         nextDisplayName !== (current.display_name || current.username) ||
         nextBio !== (current.bio || null) ||
         nextBirthDate !== (current.birth_date || null) ||
@@ -870,37 +906,65 @@ export function createAuthRouter({
         return;
       }
 
-      if (usernameChanged) {
+      // Username and email both identify the account (login name, password
+      // reset), so either change is confirmed with the current password.
+      if (usernameChanged || emailChanged) {
         const currentPassword = body.current_password;
         if (
           typeof currentPassword !== "string" ||
           !(await verifyPassword(currentPassword, current.password_hash))
         ) {
+          let detail = "Для изменения адреса почты введите текущий пароль.";
+          if (usernameChanged && emailChanged) {
+            detail = "Для изменения имени пользователя или адреса почты введите текущий пароль.";
+          } else if (usernameChanged) {
+            detail = "Для изменения имени пользователя введите текущий пароль.";
+          }
           res.status(400).json({
             code: "INVALID_CURRENT_PASSWORD",
-            detail: "Для изменения имени пользователя введите текущий пароль.",
+            detail,
           });
           return;
         }
 
-        const existing = db
-          .prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id <> ?")
-          .get(nextUsername, current.id) as { id: string } | undefined;
-        if (existing) {
-          res.status(400).json({
-            code: "USERNAME_TAKEN",
-            detail: "Это имя пользователя уже занято.",
-          });
-          return;
+        if (usernameChanged) {
+          const existing = db
+            .prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND id <> ?")
+            .get(nextUsername, current.id) as { id: string } | undefined;
+          if (existing) {
+            res.status(400).json({
+              code: "USERNAME_TAKEN",
+              detail: "Это имя пользователя уже занято.",
+            });
+            return;
+          }
+        }
+
+        if (emailChanged) {
+          if (nextEmail) {
+            const existingEmail = db
+              .prepare(
+                "SELECT id FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER(?) AND id <> ?"
+              )
+              .get(nextEmail, current.id) as { id: string } | undefined;
+            if (existingEmail) {
+              res.status(400).json({
+                code: "EMAIL_TAKEN",
+                detail: "Этот адрес электронной почты уже используется другим аккаунтом.",
+              });
+              return;
+            }
+          }
         }
       }
 
       try {
         db.prepare(
-          "UPDATE users SET username = ?, display_name = ?, bio = ?, birth_date = ?, birthday_visible = ?, telegram_username = ?, allow_group_add = ? WHERE id = ?"
+          "UPDATE users SET username = ?, display_name = ?, email = ?, bio = ?, birth_date = ?, birthday_visible = ?, telegram_username = ?, allow_group_add = ? WHERE id = ?"
         ).run(
           nextUsername,
           nextDisplayName,
+          nextEmail,
           nextBio,
           nextBirthDate,
           nextBirthdayVisible ? 1 : 0,
@@ -910,6 +974,16 @@ export function createAuthRouter({
         );
       } catch (err: any) {
         if (err?.code === "SQLITE_CONSTRAINT_UNIQUE") {
+          // Both username and email are protected by unique indexes; report the
+          // field the client can actually fix.
+          const constraintText = String(err?.message || "");
+          if (constraintText.includes("users.email") || constraintText.includes("idx_users_email_lower")) {
+            res.status(400).json({
+              code: "EMAIL_TAKEN",
+              detail: "Этот адрес электронной почты уже используется другим аккаунтом.",
+            });
+            return;
+          }
           res.status(400).json({
             code: "USERNAME_TAKEN",
             detail: "Это имя пользователя уже занято.",

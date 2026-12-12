@@ -28,6 +28,76 @@ rollback_hint() {
   printf 'Откат данных: tar xzf "%s" -C "%s" && %s up -d\n' "$BACKUP_FILE" "$PROJECT_DIR" "${COMPOSE[*]}" >&2
 }
 
+# --- Необязательный Telegram-бот: помощники ----------------------------------
+# update.sh запускается и вручную, и из cron, поэтому все вопросы задаются
+# только при наличии терминала ([ -t 0 ]), а CALENDAR_SKIP_TELEGRAM=1 их глушит.
+ENV_FILE="$PROJECT_DIR/.env"
+
+read_env() {
+  local key="$1"
+  sed -n "s/^${key}=//p" "$ENV_FILE" 2>/dev/null | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+
+set_env_key() {
+  local key="$1"
+  local value="$2"
+  local tmp_file
+  tmp_file="$(mktemp)"
+  awk -v k="$key" -v v="$value" '
+    BEGIN { replaced = 0 }
+    $0 ~ ("^" k "=") { print k "=" v; replaced = 1; next }
+    { print }
+    END { if (!replaced) print k "=" v }
+  ' "$ENV_FILE" > "$tmp_file"
+  mv "$tmp_file" "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+}
+
+prompt_text() {
+  local prompt_string="$1"
+  local var_name="$2"
+  local input_val=""
+  printf '%b' "$prompt_string"
+  if ! IFS= read -r input_val; then
+    printf '\n'
+    return 1
+  fi
+  printf -v "$var_name" '%s' "$input_val"
+}
+
+prompt_secret() {
+  local prompt_string="$1"
+  local var_name="$2"
+  local input_val=""
+  printf '%b' "$prompt_string"
+  if ! IFS= read -rs input_val; then
+    printf '\n'
+    return 1
+  fi
+  printf '\n'
+  printf -v "$var_name" '%s' "$input_val"
+}
+
+ask_yes_no() {
+  local prompt_string="$1"
+  local default_val="${2:-N}"
+  local answer=""
+  prompt_text "$prompt_string" answer || return 1
+  if [ -z "$answer" ]; then
+    answer="$default_val"
+  fi
+  [[ "$answer" =~ ^[YyДд] ]]
+}
+
+generate_webhook_secret() {
+  local out=""
+  out="$(LC_ALL=C tr -dc 'a-f0-9' < /dev/urandom 2>/dev/null | head -c 32 || true)"
+  if [ -z "$out" ]; then
+    out="$(date +%s)$$"
+  fi
+  printf '%s' "$out"
+}
+
 [ -d "$PROJECT_DIR" ] || fail "Каталог не найден: $PROJECT_DIR"
 cd "$PROJECT_DIR"
 
@@ -85,6 +155,41 @@ if ! git pull --ff-only; then
 fi
 ok "Код обновлён: $(git rev-parse --short HEAD)"
 
+# Необязательный мастер Telegram: спрашиваем только когда бот ещё не настроен.
+TELEGRAM_TOKEN_VALUE="$(read_env TELEGRAM_BOT_TOKEN)"
+TELEGRAM_USERNAME_VALUE="$(read_env TELEGRAM_BOT_USERNAME)"
+TELEGRAM_SECRET_VALUE="$(read_env TELEGRAM_WEBHOOK_SECRET)"
+
+if [ -z "$TELEGRAM_TOKEN_VALUE" ] && [ -t 0 ] && [ "${CALENDAR_SKIP_TELEGRAM:-0}" != "1" ]; then
+  echo ""
+  log "Telegram-бот не настроен"
+  echo "  Это необязательно: без бота карточка Telegram в интерфейсе не показывается,"
+  echo "  а календарь, чат и уведомления работают как обычно."
+  if ask_yes_no "  Настроить Telegram-бота сейчас? [y/N]: " "N"; then
+    tg_token=""
+    while [ -z "$tg_token" ]; do
+      prompt_secret "  Токен бота из @BotFather (ввод скрыт): " tg_token || fail "Ввод прерван."
+      [ -n "$tg_token" ] || warn "  Токен не может быть пустым."
+    done
+    tg_username=""
+    while [ -z "$tg_username" ]; do
+      prompt_text "  Username бота без @ (например school42_bot): " tg_username || fail "Ввод прерван."
+      tg_username="${tg_username#@}"
+      [ -n "$tg_username" ] || warn "  Username не может быть пустым."
+    done
+    tg_secret="$(generate_webhook_secret)"
+    set_env_key "TELEGRAM_BOT_TOKEN" "$tg_token"
+    set_env_key "TELEGRAM_BOT_USERNAME" "$tg_username"
+    set_env_key "TELEGRAM_WEBHOOK_SECRET" "$tg_secret"
+    TELEGRAM_TOKEN_VALUE="$tg_token"
+    TELEGRAM_USERNAME_VALUE="$tg_username"
+    TELEGRAM_SECRET_VALUE="$tg_secret"
+    ok "Параметры Telegram записаны в .env — бот включится после пересборки."
+  else
+    ok "Telegram оставлен выключенным."
+  fi
+fi
+
 log "Пересобираю и запускаю контейнер..."
 if ! "${COMPOSE[@]}" up -d --build; then
   "${COMPOSE[@]}" logs --tail=100 || true
@@ -116,6 +221,31 @@ rm -f "$HEALTH_TMP"
 HEALTH_TMP=""
 
 ok "Приложение здорово. Версия схемы БД: ${SCHEMA_VERSION:-неизвестна}"
+
+# Вебхук Telegram: адрес берём из PUBLIC_ORIGIN, иначе из Nginx с сертификатом.
+if [ -n "$TELEGRAM_TOKEN_VALUE" ]; then
+  TELEGRAM_ORIGIN="$(read_env PUBLIC_ORIGIN)"
+  if [ -z "$TELEGRAM_ORIGIN" ]; then
+    TELEGRAM_NGINX="/etc/nginx/sites-available/interactive-calendar"
+    if [ -r "$TELEGRAM_NGINX" ]; then
+      TELEGRAM_SITE="$(awk '/^[[:space:]]*server_name/ {print $2; exit}' "$TELEGRAM_NGINX" | tr -d ';' || true)"
+      if [ -n "$TELEGRAM_SITE" ] && [ -d "/etc/letsencrypt/live/$TELEGRAM_SITE" ]; then
+        TELEGRAM_ORIGIN="https://$TELEGRAM_SITE"
+      fi
+    fi
+  fi
+  if [[ "$TELEGRAM_ORIGIN" == https://* ]]; then
+    if curl -fsS --max-time 20 "https://api.telegram.org/bot${TELEGRAM_TOKEN_VALUE}/setWebhook" \
+        -d "url=${TELEGRAM_ORIGIN%/}/api/telegram/webhook" \
+        -d "secret_token=${TELEGRAM_SECRET_VALUE}" >/dev/null 2>&1; then
+      ok "Вебхук Telegram обновлён: ${TELEGRAM_ORIGIN%/}/api/telegram/webhook"
+    else
+      warn "Не удалось обновить вебхук Telegram — проверьте сеть и токен бота."
+    fi
+  else
+    warn "Вебхук Telegram не обновлён: нужен HTTPS (PUBLIC_ORIGIN или Nginx с сертификатом)."
+  fi
+fi
 
 # Photos in chat/schedule are sent as JSON data URLs, so the old 1M Nginx body
 # cap from earlier releases would reject real phone photos even though the app
