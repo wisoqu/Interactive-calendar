@@ -55,6 +55,7 @@ SMTP_SECURE=false
 | `LISTEN_HOST` | `0.0.0.0` | Interface inside the Node process. Keep `0.0.0.0` in Docker |
 | `TRUST_PROXY` | `0` | `1` trusts `X-Forwarded-*` from one proxy hop (Nginx). Keep `0` for direct `IP:PUBLIC_PORT` |
 | `ALLOWED_ORIGINS` | empty | Exact comma-separated public origins when a shared proxy terminates TLS and rewrites `Host`; no wildcards |
+| `PUBLIC_ORIGIN` | empty | Canonical public HTTPS origin used in copied ICS subscription links; set it behind a TLS proxy when `Host` is rewritten |
 | `SQLITE_DB_PATH` | `./data/calendar_db.sqlite` | Absolute path recommended in Docker (`/app/data/...`) |
 | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` | empty | Enable password-reset emails; all three are required |
 | `SMTP_PORT` | `587` | `465` implies `SMTP_SECURE=true` |
@@ -255,7 +256,7 @@ Local checks (no server required):
 ```bash
 npm ci
 npm run lint          # strict TypeScript
-npm test              # 74 integration/unit checks + 30 DOM checks, включая CORS/same-origin и brute-force бюджеты
+npm test              # 75 integration/unit checks + 30 DOM checks, включая CORS/same-origin и brute-force бюджеты
 npm run test:install  # 111 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
 npm run check         # all of the above + production build
 ```
