@@ -13,7 +13,8 @@ import {
   verifyPassword,
   verifyResetCodeHash,
 } from "../crypto.ts";
-import { isSmtpConfigured, sendResetEmail } from "../mailer.ts";
+import { isSmtpConfigured, sendEmailVerificationEmail, sendResetEmail } from "../mailer.ts";
+import { publicOrigin } from "../publicOrigin.ts";
 import { avatarUrlFor } from "../db.ts";
 import { detectAvatarImage, isAcceptableAvatarDimensions } from "../avatar.ts";
 import { removeStoredImage } from "../images.ts";
@@ -35,7 +36,13 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_TTL_MS,
 } from "../middleware.ts";
-import type { AppRequest, RateLimitConfig, ResetCodeRecord, UserRecord } from "../types.ts";
+import type {
+  AppRequest,
+  EmailVerificationRecord,
+  RateLimitConfig,
+  ResetCodeRecord,
+  UserRecord,
+} from "../types.ts";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CONTROL_CHARS_REGEX = /[\x00-\x1F\x7F]/;
@@ -45,6 +52,11 @@ const MIN_DISPLAY_NAME_LENGTH = 3;
 const MAX_DISPLAY_NAME_LENGTH = 50;
 const MAX_RESET_ATTEMPTS = 5;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+// A confirmation letter can wait a day: people open it on a phone, from work,
+// or after the weekend. One request per minute keeps the resend button honest.
+const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+const EMAIL_VERIFICATION_RESEND_MS = 60 * 1000;
+const MAX_EMAIL_VERIFICATION_ATTEMPTS = 8;
 const MAX_BIO_LENGTH = 600;
 const MAX_KEY_DATE_TITLE_LENGTH = 80;
 const MAX_KEY_DATES_PER_USER = 20;
@@ -63,6 +75,7 @@ interface AuthRouterDeps {
   avatarDir: string;
   uploadDir: string;
   onResetCodeGenerated?: (email: string, code: string) => void;
+  onEmailVerificationCode?: (email: string, code: string, link: string) => void;
 }
 
 function formatUser(user: UserRecord) {
@@ -71,6 +84,10 @@ function formatUser(user: UserRecord) {
     username: user.username,
     display_name: user.display_name || user.username,
     email: user.email || undefined,
+    // The UI distinguishes "saved address that receives recovery codes" from
+    // "address we are still waiting to confirm".
+    email_verified: Boolean(user.email_verified_at),
+    pending_email: user.pending_email || undefined,
     avatar_url: avatarUrlFor(user.id, user.avatar_version),
     last_seen_at: user.last_seen_at || null,
     bio: user.bio || null,
@@ -191,6 +208,7 @@ export function createAuthRouter({
   avatarDir,
   uploadDir,
   onResetCodeGenerated,
+  onEmailVerificationCode,
 }: AuthRouterDeps) {
   const router = express.Router();
   installRouteRateLimits(router, {
@@ -254,6 +272,207 @@ export function createAuthRouter({
     enableRateLimit
   );
 
+  // ---------------------------------------------------------------------
+  // Email confirmation
+  //
+  // An address is never trusted just because someone typed it: the account may
+  // be mistyped, or it may belong to a different person. Until the owner opens
+  // the link or enters the code the address stays in `users.pending_email`,
+  // while `users.email` keeps the previously confirmed value working.
+  // ---------------------------------------------------------------------
+  const emailCheckLimiter = createSlidingWindowLimiter(rateLimits.emailCheck, enableRateLimit);
+  const emailVerifyIpLimiter = createSlidingWindowLimiter(
+    rateLimits.emailVerifyIp,
+    enableRateLimit
+  );
+  const emailVerifyLimiter = createAccountRateLimiter(rateLimits.emailVerify, enableRateLimit);
+
+  /** A code (and the link) can be delivered only when a mail path exists. */
+  const emailDeliveryAvailable = isSmtpConfigured() || Boolean(onEmailVerificationCode);
+
+  /**
+   * Id of the account that already owns an address, in either column, so the
+   * same mailbox can never be attached to two profiles. `excludeId` lets the
+   * owner re-submit their own value without a false "already taken".
+   */
+  const emailOwnerId = (email: string, excludeId = ""): string | undefined => {
+    const row = db
+      .prepare(
+        `SELECT id FROM users
+         WHERE LOWER(email) = LOWER(?) OR LOWER(pending_email) = LOWER(?)
+         LIMIT 1`
+      )
+      .get(email, email) as { id: string } | undefined;
+    if (!row) return undefined;
+    return row.id === excludeId ? undefined : row.id;
+  };
+
+  /**
+   * A pending address holds its unique slot only while a code for it is alive.
+   * After the last code expires the slot is released, so a typo or an abandoned
+   * registration cannot keep the real owner of that mailbox out forever.
+   */
+  const releaseExpiredPendingEmails = (nowIso: string): void => {
+    db.prepare(
+      `UPDATE users SET pending_email = NULL
+       WHERE pending_email IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM email_verifications v
+           WHERE v.user_id = users.id
+             AND v.used_at IS NULL
+             AND v.expires_at > ?
+             AND LOWER(v.email) = LOWER(users.pending_email)
+         )`
+    ).run(nowIso);
+  };
+
+  interface IssuedVerification {
+    code: string;
+    token: string;
+    expiresAt: string;
+  }
+
+  /**
+   * Creates a fresh code and link for an address and makes it the pending value.
+   * Older requests for the same account are closed, so an outdated letter can
+   * never confirm an address the person has since changed.
+   */
+  const issueEmailVerification = (userId: string, email: string): IssuedVerification => {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    const code = String(crypto.randomInt(100000, 1000000));
+    const token = crypto.randomBytes(32).toString("hex");
+    const expiresAt = new Date(now + EMAIL_VERIFICATION_TTL_MS).toISOString();
+
+    db.transaction(() => {
+      db.prepare(
+        "UPDATE email_verifications SET used_at = ? WHERE user_id = ? AND used_at IS NULL"
+      ).run(nowIso, userId);
+      db.prepare(
+        `INSERT INTO email_verifications
+           (id, user_id, email, code_hash, token_hash, attempts, created_at, expires_at, used_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?, NULL)`
+      ).run(
+        "emv_" + crypto.randomBytes(8).toString("hex"),
+        userId,
+        email,
+        hashResetCode(code),
+        hashResetCode(token),
+        nowIso,
+        expiresAt
+      );
+      db.prepare("UPDATE users SET pending_email = ? WHERE id = ?").run(email, userId);
+    })();
+
+    return { code, token, expiresAt };
+  };
+
+  /**
+   * Sends the letter without holding the HTTP response: a slow or dead SMTP
+   * server must not delay registration or a profile save. The hook runs
+   * synchronously so tests (and development logs) see the code immediately.
+   */
+  const deliverEmailVerification = (
+    req: express.Request,
+    user: { username: string; display_name?: string | null },
+    email: string,
+    issued: IssuedVerification,
+    lang: "ru" | "en"
+  ): boolean => {
+    const link = `${publicOrigin(req)}/?verify_email=${issued.token}`;
+    const capturedByHook = Boolean(onEmailVerificationCode);
+    onEmailVerificationCode?.(email, issued.code, link);
+    if (!isSmtpConfigured()) {
+      if (process.env.NODE_ENV === "development") {
+        console.log(`[DEV EMAIL] ${email} | Код: ${issued.code} | ${link}`);
+      }
+      // The hook stands in for the mail server, so the letter "went out".
+      return capturedByHook;
+    }
+    sendEmailVerificationEmail(
+      email,
+      user.display_name || user.username,
+      issued.code,
+      link,
+      lang,
+      Math.round(EMAIL_VERIFICATION_TTL_MS / (60 * 60 * 1000))
+    )
+      .then((sent) => {
+        if (!sent) console.warn("[SMTP] Письмо подтверждения адреса не отправлено.");
+      })
+      .catch((err) => console.error("[SMTP ERROR] Подтверждение адреса:", err));
+    return true;
+  };
+
+  const mailLangOf = (body: unknown): "ru" | "en" =>
+    (body as { lang?: unknown } | undefined)?.lang === "en" ? "en" : "ru";
+
+  type ConfirmOutcome =
+    | { ok: true; email: string }
+    | {
+        ok: false;
+        code: "INVALID_EMAIL_CODE" | "EMAIL_CODE_EXPIRED" | "EMAIL_CODE_LOCKED" | "EMAIL_TAKEN";
+      };
+
+  /** Shared tail of both confirmation paths (code typed in the app, link). */
+  const finalizeEmailVerification = (verification: EmailVerificationRecord): ConfirmOutcome => {
+    const nowIso = new Date().toISOString();
+    if (verification.used_at) return { ok: false, code: "INVALID_EMAIL_CODE" };
+    if (verification.attempts >= MAX_EMAIL_VERIFICATION_ATTEMPTS) {
+      return { ok: false, code: "EMAIL_CODE_LOCKED" };
+    }
+    const expiresAtMs = Date.parse(verification.expires_at);
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+      db.prepare("UPDATE email_verifications SET used_at = ? WHERE id = ?").run(
+        nowIso,
+        verification.id
+      );
+      return { ok: false, code: "EMAIL_CODE_EXPIRED" };
+    }
+
+    const owner = emailOwnerId(verification.email, verification.user_id);
+    if (owner) {
+      // Somebody else confirmed this mailbox first (or a stale request lost the
+      // race). Closing the request explains the failure instead of looping on an
+      // address that can never be attached.
+      db.prepare("UPDATE email_verifications SET used_at = ? WHERE id = ?").run(
+        nowIso,
+        verification.id
+      );
+      return { ok: false, code: "EMAIL_TAKEN" };
+    }
+
+    try {
+      db.transaction(() => {
+        db.prepare(
+          "UPDATE users SET email = ?, email_verified_at = ?, pending_email = NULL WHERE id = ?"
+        ).run(verification.email, nowIso, verification.user_id);
+        db.prepare(
+          "UPDATE email_verifications SET used_at = ? WHERE user_id = ? AND used_at IS NULL"
+        ).run(nowIso, verification.user_id);
+      })();
+    } catch (err: any) {
+      if (err?.code === "SQLITE_CONSTRAINT_UNIQUE" || err?.code?.startsWith?.("SQLITE_CONSTRAINT")) {
+        return { ok: false, code: "EMAIL_TAKEN" };
+      }
+      throw err;
+    }
+    return { ok: true, email: verification.email };
+  };
+
+  /** Session lookup without failing the request: used for "is this mine?". */
+  const optionalUserId = (req: express.Request): string | null => {
+    const token = extractSessionCookie(req);
+    if (!token) return null;
+    const session = db
+      .prepare("SELECT user_id, expires_at FROM sessions WHERE session_id = ? AND revoked_at IS NULL")
+      .get(hashSessionToken(token)) as { user_id: string; expires_at: string } | undefined;
+    if (!session) return null;
+    const expiresAtMs = Date.parse(session.expires_at);
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) return null;
+    return session.user_id;
+  };
+
   router.get("/config", (_req, res) => {
     const registration = getRegistrationStatus();
     res.json({
@@ -273,6 +492,7 @@ export function createAuthRouter({
           "email",
           "invite_code",
           "telegram_username",
+          "lang",
         ])
       ) {
         return;
@@ -359,10 +579,10 @@ export function createAuthRouter({
       }
 
       if (cleanEmail) {
-        const existingEmail = db
-          .prepare("SELECT id FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER(?)")
-          .get(cleanEmail);
-        if (existingEmail) {
+        // Free expired reservations first: a pending address keeps its slot only
+        // while its letter can still be confirmed.
+        releaseExpiredPendingEmails(new Date().toISOString());
+        if (emailOwnerId(cleanEmail)) {
           res.status(400).json({
             code: "EMAIL_TAKEN",
             detail: "Этот адрес электронной почты уже зарегистрирован.",
@@ -371,18 +591,27 @@ export function createAuthRouter({
         }
       }
 
+      // A new address is only written into `users.email` once its owner proves
+      // it. Without a working mail path there is nothing to prove: the address
+      // then feeds only features that already require SMTP.
+      const emailVerificationRequired = Boolean(cleanEmail) && emailDeliveryAvailable;
+
       const userId = "usr_" + crypto.randomBytes(8).toString("hex");
       const createdAt = new Date().toISOString();
       const passwordHash = await hashPassword(password);
 
       try {
         db.prepare(
-          "INSERT INTO users (id, username, display_name, email, password_hash, telegram_username, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+          `INSERT INTO users
+             (id, username, display_name, email, email_verified_at, pending_email, password_hash, telegram_username, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           userId,
           cleanUsername,
           cleanUsername,
-          cleanEmail,
+          emailVerificationRequired ? null : cleanEmail,
+          cleanEmail && !emailVerificationRequired ? createdAt : null,
+          emailVerificationRequired ? cleanEmail : null,
           passwordHash,
           telegramUsername,
           createdAt
@@ -406,6 +635,24 @@ export function createAuthRouter({
         throw err;
       }
 
+      let emailVerificationSent = false;
+      if (emailVerificationRequired && cleanEmail) {
+        try {
+          const issued = issueEmailVerification(userId, cleanEmail);
+          emailVerificationSent = deliverEmailVerification(
+            req,
+            { username: cleanUsername, display_name: cleanUsername },
+            cleanEmail,
+            issued,
+            mailLangOf(req.body)
+          );
+        } catch (err) {
+          // The account exists and is signed in; a failed letter must not turn
+          // registration into an error. The profile has a "resend" button.
+          console.error("[auth] email verification could not be created:", err);
+        }
+      }
+
       // Registration signs the person in immediately. The product flow opens
       // the calendar right after onboarding, so a separate login round-trip
       // would only add friction and another password check.
@@ -422,7 +669,10 @@ export function createAuthRouter({
         id: userId,
         username: cleanUsername,
         display_name: cleanUsername,
-        email: cleanEmail || undefined,
+        email: emailVerificationRequired ? undefined : cleanEmail || undefined,
+        email_verified: Boolean(cleanEmail) && !emailVerificationRequired,
+        pending_email: emailVerificationRequired ? cleanEmail : undefined,
+        email_verification_sent: emailVerificationSent,
         avatar_url: null,
         last_seen_at: null,
         bio: null,
@@ -522,11 +772,18 @@ export function createAuthRouter({
 
   router.get("/me", authenticateUser, (rawReq, res) => {
     const req = rawReq as AppRequest;
+    const state = db
+      .prepare("SELECT email_verified_at, pending_email FROM users WHERE id = ?")
+      .get(req.user!.id) as
+      | { email_verified_at: string | null; pending_email: string | null }
+      | undefined;
     res.json({
       id: req.user!.id,
       username: req.user!.username,
       display_name: req.user!.display_name,
       email: req.user!.email,
+      email_verified: Boolean(state?.email_verified_at),
+      pending_email: state?.pending_email || undefined,
       avatar_url: req.user!.avatar_url || null,
       last_seen_at: req.user!.last_seen_at || null,
       bio: req.user!.bio || null,
@@ -710,6 +967,7 @@ export function createAuthRouter({
           "birthday_visible",
           "telegram_username",
           "allow_group_add",
+          "lang",
         ])
       )
         return;
@@ -808,26 +1066,31 @@ export function createAuthRouter({
       }
 
       // Email is used by the password-reset flow, so it is treated as a
-      // security-relevant field: changing it requires the current password
-      // (see the profileChanged block below) and it is stored lower-cased so
-      // the case-insensitive unique index stays meaningful.
-      let nextEmail = current.email || null;
+      // security-relevant field: changing it requires the current password (see
+      // the profileChanged block below), and a new value is stored lower-cased
+      // and only after its owner confirms a code sent to that mailbox.
+      const currentEmail = current.email ? current.email.toLowerCase() : null;
+      let emailIntent:
+        | { kind: "none" }
+        | { kind: "clear" }
+        | { kind: "verify"; email: string }
+        | { kind: "duplicate"; email: string }
+        | { kind: "direct"; email: string } = { kind: "none" };
+
       if (emailProvided) {
+        let requestedEmail: string | null = null;
         if (body.email === null || body.email === "") {
-          nextEmail = null;
+          requestedEmail = null;
         } else if (typeof body.email === "string") {
           const cleanEmail = body.email.trim().toLowerCase();
-          if (!cleanEmail) {
-            nextEmail = null;
-          } else if (cleanEmail.length > 254 || !EMAIL_REGEX.test(cleanEmail)) {
+          if (cleanEmail && (cleanEmail.length > 254 || !EMAIL_REGEX.test(cleanEmail))) {
             res.status(400).json({
               code: "INVALID_EMAIL",
               detail: "Указан некорректный адрес электронной почты.",
             });
             return;
-          } else {
-            nextEmail = cleanEmail;
           }
+          requestedEmail = cleanEmail || null;
         } else {
           res.status(400).json({
             code: "INVALID_EMAIL",
@@ -835,13 +1098,42 @@ export function createAuthRouter({
           });
           return;
         }
+
+        const pendingEmail = current.pending_email ? current.pending_email.toLowerCase() : null;
+        if (requestedEmail === null) {
+          // Removing the address is immediate: it only closes a recovery path.
+          emailIntent = { kind: "clear" };
+        } else if (requestedEmail === currentEmail) {
+          emailIntent = { kind: "none" };
+        } else if (requestedEmail === pendingEmail) {
+          // The same address is already waiting for its code: saving other
+          // fields must not mail a second letter.
+          emailIntent = { kind: "duplicate", email: requestedEmail };
+        } else if (!emailDeliveryAvailable) {
+          emailIntent = { kind: "direct", email: requestedEmail };
+        } else {
+          emailIntent = { kind: "verify", email: requestedEmail };
+        }
       }
 
-      // Compare case-insensitively: accounts created before registration started
-      // lower-casing may still store "Foo@Bar.com", and editing only the letter
-      // case must not demand the password.
-      const currentEmail = current.email ? current.email.toLowerCase() : null;
-      const emailChanged = emailProvided && nextEmail !== currentEmail;
+      // A pending request still counts as an email change, so the same password
+      // confirmation protects it.
+      const emailChanged = emailIntent.kind !== "none";
+
+      // `users.email` keeps the confirmed value; a new address waits in
+      // `pending_email` until its code is used. Clearing removes both.
+      let nextEmail = current.email || null;
+      let nextEmailVerifiedAt = current.email_verified_at || null;
+      let nextPendingEmail = current.pending_email || null;
+      if (emailIntent.kind === "clear") {
+        nextEmail = null;
+        nextEmailVerifiedAt = null;
+        nextPendingEmail = null;
+      } else if (emailIntent.kind === "direct") {
+        nextPendingEmail = null;
+        nextEmail = emailIntent.email;
+        nextEmailVerifiedAt = new Date().toISOString();
+      }
 
       let nextBirthDate = current.birth_date || null;
       if (birthProvided) {
@@ -948,31 +1240,29 @@ export function createAuthRouter({
           }
         }
 
-        if (emailChanged) {
-          if (nextEmail) {
-            const existingEmail = db
-              .prepare(
-                "SELECT id FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER(?) AND id <> ?"
-              )
-              .get(nextEmail, current.id) as { id: string } | undefined;
-            if (existingEmail) {
-              res.status(400).json({
-                code: "EMAIL_TAKEN",
-                detail: "Этот адрес электронной почты уже используется другим аккаунтом.",
-              });
-              return;
-            }
+        if (emailIntent.kind === "verify" || emailIntent.kind === "direct") {
+          // The address must be free right now, otherwise the letter would be
+          // sent to a mailbox that belongs to somebody else.
+          releaseExpiredPendingEmails(new Date().toISOString());
+          if (emailOwnerId(emailIntent.email, current.id)) {
+            res.status(400).json({
+              code: "EMAIL_TAKEN",
+              detail: "Этот адрес электронной почты уже используется другим аккаунтом.",
+            });
+            return;
           }
         }
       }
 
       try {
         db.prepare(
-          "UPDATE users SET username = ?, display_name = ?, email = ?, bio = ?, birth_date = ?, birthday_visible = ?, telegram_username = ?, allow_group_add = ? WHERE id = ?"
+          "UPDATE users SET username = ?, display_name = ?, email = ?, email_verified_at = ?, pending_email = ?, bio = ?, birth_date = ?, birthday_visible = ?, telegram_username = ?, allow_group_add = ? WHERE id = ?"
         ).run(
           nextUsername,
           nextDisplayName,
           nextEmail,
+          nextEmailVerifiedAt,
+          nextPendingEmail,
           nextBio,
           nextBirthDate,
           nextBirthdayVisible ? 1 : 0,
@@ -1001,11 +1291,247 @@ export function createAuthRouter({
         throw err;
       }
 
+      // Removing the address, or saving it without a mail path, closes every
+      // outstanding request: its letter must not revive an address that is no
+      // longer waiting for a code.
+      if (emailIntent.kind === "clear" || emailIntent.kind === "direct") {
+        db.prepare(
+          "UPDATE email_verifications SET used_at = ? WHERE user_id = ? AND used_at IS NULL"
+        ).run(new Date().toISOString(), current.id);
+      }
+
+      // The address itself only leaves `pending_email` after confirmation, so
+      // the letter is issued once the rest of the profile is safely stored.
+      let emailVerificationSent = false;
+      if (emailIntent.kind === "verify") {
+        try {
+          const issued = issueEmailVerification(current.id, emailIntent.email);
+          emailVerificationSent = deliverEmailVerification(
+            req,
+            { username: nextUsername, display_name: nextDisplayName },
+            emailIntent.email,
+            issued,
+            mailLangOf(body)
+          );
+        } catch (err: any) {
+          // Two accounts may race for the same mailbox: the unique index on
+          // `pending_email` lets exactly one of them through.
+          if (
+            typeof err?.code === "string" &&
+            err.code.startsWith("SQLITE_CONSTRAINT") &&
+            /pending_email/i.test(String(err?.message || ""))
+          ) {
+            res.status(400).json({
+              code: "EMAIL_TAKEN",
+              detail: "Этот адрес электронной почты уже используется другим аккаунтом.",
+            });
+            return;
+          }
+          // The rest of the profile is already saved; the profile screen offers
+          // "send the code again" instead of failing the whole request.
+          console.error("[auth] email verification could not be created:", err);
+        }
+      }
+
       const fresh = db.prepare("SELECT * FROM users WHERE id = ?").get(current.id) as UserRecord;
-      res.json(formatUser(fresh));
+      res.json({ ...formatUser(fresh), email_verification_sent: emailVerificationSent });
     } catch (err) {
       next(err);
     }
+  });
+
+  // --- Email availability and confirmation -------------------------------
+
+  /**
+   * "Is this address still free?" for the profile form and the registration
+   * screen. A taken address is already revealed by registration itself, so this
+   * endpoint adds no new enumeration surface; the answer is the same shape for
+   * every caller.
+   */
+  router.get("/email-availability", emailCheckLimiter, (rawReq, res) => {
+    const raw = typeof rawReq.query.email === "string" ? rawReq.query.email : "";
+    const email = raw.trim().toLowerCase();
+    if (!email || email.length > 254 || !EMAIL_REGEX.test(email)) {
+      res.status(400).json({
+        code: "INVALID_EMAIL",
+        detail: "Укажите корректный адрес электронной почты.",
+      });
+      return;
+    }
+    releaseExpiredPendingEmails(new Date().toISOString());
+    // Asking about the address that is already yours must not say "taken".
+    const self = optionalUserId(rawReq) || "";
+    res.json({ email, available: !emailOwnerId(email, self) });
+  });
+
+  /**
+   * One-click confirmation from the letter. No session is required: the token is
+   * the proof that the person can read that mailbox, and the same link has to
+   * work on a phone where nobody is signed in.
+   */
+  router.post("/email/verify-link", emailVerifyIpLimiter, (rawReq, res) => {
+    if (!rejectUnknownFields(rawReq, res, ["token"])) return;
+    const token = typeof rawReq.body?.token === "string" ? rawReq.body.token.trim() : "";
+    if (!/^[a-f0-9]{64}$/.test(token)) {
+      res.status(400).json({
+        code: "INVALID_EMAIL_CODE",
+        detail: "Ссылка недействительна или устарела. Отправьте письмо ещё раз.",
+      });
+      return;
+    }
+
+    const verification = db
+      .prepare("SELECT * FROM email_verifications WHERE token_hash = ?")
+      .get(hashResetCode(token)) as EmailVerificationRecord | undefined;
+    const outcome = verification
+      ? finalizeEmailVerification(verification)
+      : ({ ok: false, code: "INVALID_EMAIL_CODE" } as const);
+
+    if (!outcome.ok) {
+      const messages: Record<string, string> = {
+        INVALID_EMAIL_CODE: "Ссылка недействительна или устарела. Отправьте письмо ещё раз.",
+        EMAIL_CODE_EXPIRED: "Срок действия ссылки истёк. Отправьте письмо ещё раз.",
+        EMAIL_CODE_LOCKED: "Слишком много попыток. Отправьте новое письмо.",
+        EMAIL_TAKEN: "Этот адрес уже подтверждён другим аккаунтом.",
+      };
+      res.status(400).json({ code: outcome.code, detail: messages[outcome.code] });
+      return;
+    }
+
+    res.json({ verified: true, email: outcome.email });
+  });
+
+  /** Confirmation with the 6-digit code while signed in. */
+  router.post("/me/email/verify", authenticateUser, emailVerifyLimiter, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    if (!rejectUnknownFields(req, res, ["code"])) return;
+    const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({
+        code: "INVALID_EMAIL_CODE",
+        detail: "Введите 6-значный код из письма.",
+      });
+      return;
+    }
+
+    const verification = db
+      .prepare(
+        `SELECT * FROM email_verifications
+         WHERE user_id = ? AND used_at IS NULL
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`
+      )
+      .get(req.user!.id) as EmailVerificationRecord | undefined;
+
+    if (!verification) {
+      res.status(400).json({
+        code: "INVALID_EMAIL_CODE",
+        detail: "Нет активного подтверждения. Отправьте письмо ещё раз.",
+      });
+      return;
+    }
+
+    if (!verifyResetCodeHash(code, verification.code_hash)) {
+      const attempts = verification.attempts + 1;
+      const locked = attempts >= MAX_EMAIL_VERIFICATION_ATTEMPTS;
+      db.prepare("UPDATE email_verifications SET attempts = ?, used_at = ? WHERE id = ?").run(
+        attempts,
+        locked ? new Date().toISOString() : null,
+        verification.id
+      );
+      res.status(locked ? 429 : 400).json({
+        code: locked ? "EMAIL_CODE_LOCKED" : "INVALID_EMAIL_CODE",
+        detail: locked
+          ? "Слишком много попыток. Отправьте новое письмо."
+          : "Неверный код. Проверьте письмо и попробуйте снова.",
+      });
+      return;
+    }
+
+    const outcome = finalizeEmailVerification(verification);
+    if (!outcome.ok) {
+      const messages: Record<string, string> = {
+        INVALID_EMAIL_CODE: "Код недействителен. Отправьте письмо ещё раз.",
+        EMAIL_CODE_EXPIRED: "Срок действия кода истёк. Отправьте письмо ещё раз.",
+        EMAIL_CODE_LOCKED: "Слишком много попыток. Отправьте новое письмо.",
+        EMAIL_TAKEN: "Этот адрес уже подтверждён другим аккаунтом.",
+      };
+      res.status(outcome.code === "EMAIL_CODE_LOCKED" ? 429 : 400).json({
+        code: outcome.code,
+        detail: messages[outcome.code],
+      });
+      return;
+    }
+
+    res.json({ verified: true, email: outcome.email });
+  });
+
+  /** Sends the letter again for the address that is currently waiting. */
+  router.post("/me/email/resend", authenticateUser, emailVerifyLimiter, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    if (!rejectUnknownFields(req, res, ["lang"])) return;
+
+    const current = db.prepare("SELECT * FROM users WHERE id = ?").get(req.user!.id) as
+      | UserRecord
+      | undefined;
+    const pending = current?.pending_email || null;
+    if (!current || !pending) {
+      res.status(400).json({
+        code: "NO_PENDING_EMAIL",
+        detail: "Нет адреса, ожидающего подтверждения.",
+      });
+      return;
+    }
+    if (!emailDeliveryAvailable) {
+      res.status(503).json({
+        code: "SMTP_NOT_CONFIGURED",
+        detail: "Отправка писем (SMTP) не настроена на этом сервере. Обратитесь к администратору.",
+      });
+      return;
+    }
+
+    const last = db
+      .prepare(
+        "SELECT created_at FROM email_verifications WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"
+      )
+      .get(current.id) as { created_at: string } | undefined;
+    const lastMs = last ? Date.parse(last.created_at) : NaN;
+    if (Number.isFinite(lastMs) && Date.now() - lastMs < EMAIL_VERIFICATION_RESEND_MS) {
+      const retryAfter = Math.max(
+        1,
+        Math.ceil((EMAIL_VERIFICATION_RESEND_MS - (Date.now() - lastMs)) / 1000)
+      );
+      res.setHeader("Retry-After", String(retryAfter));
+      res.status(429).json({
+        code: "EMAIL_VERIFICATION_TOO_SOON",
+        detail: `Письмо уже отправлено. Повторить можно через ${retryAfter} с.`,
+        retry_after: retryAfter,
+      });
+      return;
+    }
+
+    const issued = issueEmailVerification(current.id, pending);
+    const sent = deliverEmailVerification(
+      req,
+      { username: current.username, display_name: current.display_name },
+      pending,
+      issued,
+      mailLangOf(req.body)
+    );
+    res.json({ pending_email: pending, email_verification_sent: sent });
+  });
+
+  /** Drops the pending address and closes its codes. */
+  router.post("/me/email/cancel", authenticateUser, emailVerifyLimiter, (rawReq, res) => {
+    const req = rawReq as AppRequest;
+    if (!rejectUnknownFields(req, res, [])) return;
+    const nowIso = new Date().toISOString();
+    db.transaction(() => {
+      db.prepare("UPDATE users SET pending_email = NULL WHERE id = ?").run(req.user!.id);
+      db.prepare(
+        "UPDATE email_verifications SET used_at = ? WHERE user_id = ? AND used_at IS NULL"
+      ).run(nowIso, req.user!.id);
+    })();
+    res.json({ pending_email: undefined, success: true });
   });
 
   router.post("/me/onboarding", authenticateUser, (rawReq, res) => {
@@ -1416,8 +1942,13 @@ export function createAuthRouter({
         return;
       }
 
+      // Only a confirmed address may receive a reset code: an address that was
+      // never proven could belong to a stranger, and a code sent there would hand
+      // them somebody else's account (typo or squatting).
       const user = db
-        .prepare("SELECT * FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER(?)")
+        .prepare(
+          "SELECT * FROM users WHERE email IS NOT NULL AND email_verified_at IS NOT NULL AND LOWER(email) = LOWER(?)"
+        )
         .get(cleanEmail) as UserRecord | undefined;
 
       if (user) {
@@ -1492,7 +2023,9 @@ export function createAuthRouter({
       }
 
       const user = db
-        .prepare("SELECT * FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER(?)")
+        .prepare(
+          "SELECT * FROM users WHERE email IS NOT NULL AND email_verified_at IS NOT NULL AND LOWER(email) = LOWER(?)"
+        )
         .get(cleanEmail) as UserRecord | undefined;
 
       // Never reveal whether an email exists in the database (prevents email enumeration)

@@ -28,6 +28,7 @@ import type { User } from "../types.ts";
 import { displayNameOf } from "../utils/displayName.ts";
 import { isValidTelegramUsername, stripTelegramAt } from "../utils/telegram.ts";
 import { KeyDatesEditor } from "./profile/KeyDatesEditor.tsx";
+import { EmailVerifyPanel } from "./EmailVerifyPanel.tsx";
 import {
   disablePush,
   enablePush,
@@ -73,6 +74,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const [allowGroupAdd, setAllowGroupAdd] = useState(user.allow_group_add !== false);
   const [telegramUsername, setTelegramUsername] = useState(user.telegram_username || "");
   const [telegramError, setTelegramError] = useState<string | undefined>(undefined);
+  // "Is this address free?" answered by the server while the field is typed.
+  const [emailCheck, setEmailCheck] = useState<"idle" | "checking" | "free" | "taken">("idle");
+  const [emailNotice, setEmailNotice] = useState<string | undefined>(undefined);
   const [pendingClose, setPendingClose] = useState(false);
   const [usernamePassword, setUsernamePassword] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -101,6 +105,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
 
   const cleanTelegram = stripTelegramAt(telegramUsername);
   const cleanEmail = email.trim().toLowerCase();
+  const savedEmail = (user.email || "").toLowerCase();
+  const pendingEmail = (user.pending_email || "").toLowerCase();
+  // An address that is already waiting for its code is not a pending edit: it has
+  // its own panel with confirm / resend / cancel, and re-saving it would only
+  // ask for the password again.
+  const emailEdited = cleanEmail !== savedEmail && cleanEmail !== pendingEmail;
   const isProfileDirty =
     username.trim() !== user.username ||
     displayName.trim().replace(/\s+/g, " ") !== displayNameOf(user) ||
@@ -109,7 +119,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     birthdayVisible !== (user.birthday_visible !== false) ||
     allowGroupAdd !== (user.allow_group_add !== false) ||
     cleanTelegram !== (user.telegram_username || "") ||
-    cleanEmail !== (user.email || "").toLowerCase();
+    emailEdited;
 
   const requestClose = () => {
     if (isProfileDirty) {
@@ -126,6 +136,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       setPreviewUrl(null);
       setCropFile(null);
       setProfileErrors({});
+      setEmailCheck("idle");
+      setEmailNotice(undefined);
       setDeletePassword("");
       setDeleteError(null);
       setDeleteBusy(false);
@@ -141,6 +153,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     setAllowGroupAdd(user.allow_group_add !== false);
     setTelegramUsername(user.telegram_username || "");
     setTelegramError(undefined);
+    setEmailCheck("idle");
+    setEmailNotice(undefined);
     setPendingClose(false);
     setUsernamePassword("");
     setProfileErrors({});
@@ -199,6 +213,42 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
     };
   }, [open, onClose, cropFile, pendingClose, isProfileDirty, deleteConfirmOpen]);
 
+  // Ask the server about the address a moment after typing stops. Only a value
+  // that is actually different from the saved / pending one is worth a request.
+  useEffect(() => {
+    if (!open) return;
+    const candidate = email.trim().toLowerCase();
+    const savedEmail = (user.email || "").toLowerCase();
+    const pendingEmail = (user.pending_email || "").toLowerCase();
+    if (
+      !candidate ||
+      candidate === savedEmail ||
+      candidate === pendingEmail ||
+      candidate.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate)
+    ) {
+      setEmailCheck("idle");
+      return;
+    }
+    setEmailCheck("checking");
+    let active = true;
+    const timer = window.setTimeout(() => {
+      apiClient
+        .checkEmailAvailability(candidate)
+        .then((result) => {
+          if (active) setEmailCheck(result.available ? "free" : "taken");
+        })
+        .catch(() => {
+          // A failed check must not block saving: the server re-validates anyway.
+          if (active) setEmailCheck("idle");
+        });
+    }, 450);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [email, open, user.email, user.pending_email]);
+
   if (!open) return null;
 
   const showError = (err: unknown, fallback: string) => {
@@ -246,7 +296,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
   const birthdayVisibleChanged = birthdayVisible !== (user.birthday_visible !== false);
   const allowGroupAddChanged = allowGroupAdd !== (user.allow_group_add !== false);
   const telegramChanged = cleanTelegram !== (user.telegram_username || "");
-  const emailChanged = cleanEmail !== (user.email || "").toLowerCase();
+  const emailChanged = emailEdited;
 
   const validateProfile = () => {
     const next: {
@@ -327,7 +377,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
       await refreshClassrooms();
       setUsernamePassword("");
       setProfileErrors({});
-      setStatus({ kind: "success", text: t.profile_updated });
+      setEmailNotice(undefined);
+      // The new address is not saved yet: it waits for the code from the letter,
+      // and the panel right below explains exactly that.
+      setStatus({
+        kind: "success",
+        text: updated.pending_email
+          ? t.email_pending_banner.replace("{email}", updated.pending_email)
+          : t.profile_updated,
+      });
       return true;
     } catch (err) {
       let fieldError: string | undefined;
@@ -898,10 +956,24 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
               <div className="space-y-1.5">
                 <label
                   htmlFor="account-email-input"
-                  className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
+                  className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-zinc-700 dark:text-zinc-300"
                 >
                   <Mail className="h-3.5 w-3.5" />
                   {t.email_label}
+                  {user.email && (
+                    <span
+                      data-testid="email-status-badge"
+                      className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide ${
+                        user.email_verified === false
+                          ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200"
+                          : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"
+                      }`}
+                    >
+                      {user.email_verified === false
+                        ? t.email_status_unconfirmed
+                        : t.email_status_verified}
+                    </span>
+                  )}
                 </label>
                 <input
                   id="account-email-input"
@@ -927,11 +999,58 @@ export const AccountModal: React.FC<AccountModalProps> = ({ open, user, onClose 
                 >
                   {t.email_help}
                 </p>
+                {emailCheck !== "idle" && !shownEmailError && (
+                  <p
+                    data-testid="email-availability-hint"
+                    className={`flex items-center gap-1.5 text-[11px] font-semibold ${
+                      emailCheck === "taken"
+                        ? "text-red-700 dark:text-red-400"
+                        : emailCheck === "free"
+                          ? "text-emerald-700 dark:text-emerald-400"
+                          : "text-zinc-500 dark:text-zinc-400"
+                    }`}
+                  >
+                    {emailCheck === "free" ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : emailCheck === "taken" ? (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    )}
+                    <span>
+                      {emailCheck === "free"
+                        ? t.email_available
+                        : emailCheck === "taken"
+                          ? t.email_occupied
+                          : t.email_checking}
+                    </span>
+                  </p>
+                )}
+                {user.email && user.email_verified === false && (
+                  <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                    {t.email_unconfirmed_warning}
+                  </p>
+                )}
                 {shownEmailError && (
                   <p id="account-email-error" role="alert" className={errorTextClass}>
                     <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>{shownEmailError}</span>
                   </p>
+                )}
+                {user.pending_email && (
+                  <EmailVerifyPanel
+                    pendingEmail={user.pending_email}
+                    notice={emailNotice}
+                    onVerified={async () => {
+                      setEmailNotice(undefined);
+                      await refreshUser();
+                    }}
+                    onCancelled={async () => {
+                      setEmailNotice(undefined);
+                      await refreshUser();
+                      setStatus({ kind: "success", text: t.email_verify_cancel });
+                    }}
+                  />
                 )}
               </div>
 

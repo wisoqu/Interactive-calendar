@@ -223,6 +223,7 @@ export async function createServerApp(options: ServerOptions = {}) {
     avatarDir: path.join(path.dirname(dbPath), "avatars"),
     uploadDir,
     onResetCodeGenerated: options.onResetCodeGenerated,
+    onEmailVerificationCode: options.onEmailVerificationCode,
   });
 
   const classroomRouter = createClassroomRouter({

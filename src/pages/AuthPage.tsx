@@ -47,8 +47,11 @@ export const AuthPage: React.FC = () => {
   const [registerErrors, setRegisterErrors] = useState<{
     username?: string;
     password?: string;
+    email?: string;
     telegram?: string;
   }>({});
+  // Live "is this address free?" answer for the registration field.
+  const [emailCheck, setEmailCheck] = useState<"idle" | "checking" | "free" | "taken">("idle");
   const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
   const [registration, setRegistration] = useState({
     mode: "open" as "open" | "invite" | "closed",
@@ -78,6 +81,36 @@ export const AuthPage: React.FC = () => {
       active = false;
     };
   }, []);
+
+  // Nobody should learn about a taken address only after filling the whole form:
+  // the same availability endpoint the profile uses answers a moment after typing.
+  useEffect(() => {
+    if (tab !== "register") {
+      setEmailCheck("idle");
+      return;
+    }
+    const candidate = email.trim().toLowerCase();
+    if (!candidate || candidate.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate)) {
+      setEmailCheck("idle");
+      return;
+    }
+    setEmailCheck("checking");
+    let active = true;
+    const timer = window.setTimeout(() => {
+      apiClient
+        .checkEmailAvailability(candidate)
+        .then((result) => {
+          if (active) setEmailCheck(result.available ? "free" : "taken");
+        })
+        .catch(() => {
+          if (active) setEmailCheck("idle");
+        });
+    }, 450);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [email, tab]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -127,7 +160,7 @@ export const AuthPage: React.FC = () => {
 
     const cleanUsername = username.trim();
     const cleanTelegram = stripTelegramAt(telegramUsername);
-    const nextErrors: { username?: string; password?: string; telegram?: string } = {};
+    const nextErrors: { username?: string; password?: string; email?: string; telegram?: string } = {};
     if (cleanUsername.length < 3) {
       nextErrors.username = t.username_too_short;
     } else if (cleanUsername.length > 50) {
@@ -181,6 +214,9 @@ export const AuthPage: React.FC = () => {
       ) {
         setRegisterErrors({ password: getLocalizedApiError(err, lang, t.error_generic) });
         document.getElementById("register-password")?.focus();
+      } else if (err instanceof ApiError && err.code === "EMAIL_TAKEN") {
+        setRegisterErrors({ email: t.email_taken });
+        document.getElementById("register-email")?.focus();
       } else if (err instanceof ApiError && err.code === "INVALID_TELEGRAM_USERNAME") {
         setRegisterErrors({ telegram: t.telegram_invalid });
       } else {
@@ -497,11 +533,38 @@ export const AuthPage: React.FC = () => {
                     maxLength={254}
                     autoComplete="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      setRegisterErrors((current) => ({ ...current, email: undefined }));
+                    }}
                     className="block w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-3 text-sm font-medium text-zinc-900 transition-colors placeholder-zinc-400 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-zinc-300"
                     placeholder={t.email_recovery_help}
                   />
                 </div>
+                {registerErrors.email ? (
+                  <p role="alert" className="mt-1.5 text-[11px] font-semibold text-red-600 dark:text-red-400">
+                    {registerErrors.email}
+                  </p>
+                ) : (
+                  emailCheck !== "idle" && (
+                    <p
+                      data-testid="register-email-availability"
+                      className={`mt-1.5 text-[11px] font-semibold ${
+                        emailCheck === "taken"
+                          ? "text-red-600 dark:text-red-400"
+                          : emailCheck === "free"
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : "text-zinc-500 dark:text-zinc-400"
+                      }`}
+                    >
+                      {emailCheck === "free"
+                        ? t.email_available
+                        : emailCheck === "taken"
+                          ? t.email_occupied
+                          : t.email_checking}
+                    </p>
+                  )
+                )}
               </div>
 
               <div>

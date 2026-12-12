@@ -116,9 +116,16 @@ export function initDatabase(dbFilePath: string, allowLegacyJsonMigration = fals
   return db;
 }
 
+/**
+ * Removes one-time credentials that can no longer be used. Email confirmation
+ * requests are cleared together with sessions and reset codes: an expired letter
+ * and a used link are dead rows, and keeping them would leave stale addresses in
+ * the database forever.
+ */
 export function cleanupExpiredAuthRecords(db: Database.Database): {
   deletedSessions: number;
   deletedResetCodes: number;
+  deletedEmailVerifications: number;
 } {
   const nowIso = new Date().toISOString();
   const sRes = db
@@ -127,9 +134,13 @@ export function cleanupExpiredAuthRecords(db: Database.Database): {
   const rRes = db
     .prepare("DELETE FROM reset_codes WHERE expires_at < ? OR used_at IS NOT NULL")
     .run(nowIso);
+  const vRes = db
+    .prepare("DELETE FROM email_verifications WHERE expires_at < ? OR used_at IS NOT NULL")
+    .run(nowIso);
   return {
     deletedSessions: sRes.changes,
     deletedResetCodes: rRes.changes,
+    deletedEmailVerifications: vRes.changes,
   };
 }
 

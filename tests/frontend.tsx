@@ -1707,8 +1707,106 @@ async function main() {
     assert.deepEqual(throwCubeVelocity(0, 0, 0), { vx: 0, vy: 0 });
   });
 
-  assert.equal(passed, 30);
-  console.log("\nALL 30 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+
+  await step("Email verification panel confirms a code and reports failures", async () => {
+    const { EmailVerifyPanel } = await import("../src/components/EmailVerifyPanel.tsx");
+    const verifiedCalls: string[] = [];
+    let verifiedDone = 0;
+    const view = await render(
+      <EmailVerifyPanel
+        pendingEmail="new@example.com"
+        verifyCode={async (code) => {
+          verifiedCalls.push(code);
+          if (code !== "424242") {
+            const { ApiError } = await import("../src/api/client.ts");
+            throw new ApiError("wrong", 400, "INVALID_EMAIL_CODE");
+          }
+          return { verified: true };
+        }}
+        resendCode={async () => undefined}
+        cancelVerification={async () => undefined}
+        onVerified={() => {
+          verifiedDone += 1;
+        }}
+      />
+    );
+    const panel = container.querySelector('[data-testid="email-verify-panel"]');
+    assert.ok(panel, "the panel is rendered for a pending address");
+    assert.match(panel!.textContent || "", /new@example\.com/, "the letter address is shown");
+    // The letter was just sent, so resending starts in its cooldown state.
+    const resendButton = Array.from(panel!.querySelectorAll("button")).find((button) =>
+      /Send again/i.test(button.textContent || "")
+    ) as HTMLButtonElement;
+    assert.ok(resendButton, "a resend button is offered");
+    assert.equal(resendButton.disabled, true, "resending is throttled right after the letter");
+
+    const input = container.querySelector("#account-email-code") as HTMLInputElement;
+    const setValue = (value: string) =>
+      act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value"
+        )!.set!;
+        setter.call(input, value);
+        input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+    const confirmButton = Array.from(panel!.querySelectorAll("button")).find((button) =>
+      /^Confirm$/i.test((button.textContent || "").trim())
+    ) as HTMLButtonElement;
+    assert.ok(confirmButton, "the panel offers a confirm button");
+    // Not a nested form: the panel lives inside the profile form, so confirming
+    // must never submit the surrounding profile form.
+    assert.equal(
+      container.querySelector("#account-email-code")!.closest("form"),
+      null,
+      "the panel must not nest a form inside the profile form"
+    );
+    const submit = () =>
+      act(async () => {
+        confirmButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+      });
+
+    await setValue("000000");
+    await submit();
+    assert.match(container.textContent || "", /Wrong code/i, "a wrong code is explained inline");
+    assert.equal(verifiedDone, 0, "a failed confirmation does not refresh the account");
+
+    await setValue("424242");
+    await submit();
+    assert.deepEqual(verifiedCalls, ["000000", "424242"], "only digits reach the API");
+    assert.equal(verifiedDone, 1, "a correct code refreshes the account");
+    assert.match(container.textContent || "", /Address confirmed/i);
+    await view.unmount();
+  });
+
+  await step("Pending email banner points at the account dialog and can be dismissed", async () => {
+    const { EmailPendingBanner } = await import("../src/components/EmailVerificationBanner.tsx");
+    let opened = 0;
+    const view = await render(
+      <EmailPendingBanner email="waiting@example.com" onOpenAccount={() => (opened += 1)} />
+    );
+    const banner = container.querySelector('[data-testid="email-pending-banner"]');
+    assert.ok(banner, "a pending address shows a reminder");
+    assert.match(banner!.textContent || "", /waiting@example\.com/);
+    const openButton = Array.from(banner!.querySelectorAll("button")).find((button) =>
+      /^Confirm$/i.test((button.textContent || "").trim())
+    ) as HTMLButtonElement;
+    assert.ok(openButton, "the reminder offers a confirm action");
+    await act(async () => {
+      openButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(opened, 1, "the action opens the account dialog");
+    const dismiss = banner!.querySelector('button[aria-label="Close"]') as HTMLButtonElement;
+    assert.ok(dismiss, "the reminder can be closed");
+    await act(async () => {
+      dismiss.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(container.querySelector('[data-testid="email-pending-banner"]'), null);
+    await view.unmount();
+  });
+
+  assert.equal(passed, 32);
+  console.log("\nALL 32 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

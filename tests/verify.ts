@@ -184,6 +184,7 @@ async function startTestServer(
     enableRateLimit?: boolean;
     rateLimitOverrides?: Partial<RateLimitConfig>;
     onResetCodeGenerated?: (email: string, code: string) => void;
+    onEmailVerificationCode?: (email: string, code: string, link: string) => void;
     telegramFetcher?: typeof fetch;
   }
 ): Promise<{
@@ -201,6 +202,7 @@ async function startTestServer(
     enableReminderScheduler: false,
     rateLimitOverrides: opts?.rateLimitOverrides,
     onResetCodeGenerated: opts?.onResetCodeGenerated,
+    onEmailVerificationCode: opts?.onEmailVerificationCode,
     telegramFetcher: opts?.telegramFetcher,
   });
   const server = await new Promise<Server>((resolve) => {
@@ -459,9 +461,25 @@ async function runAllTests() {
   process.env.TRUST_PROXY = "1";
 
   const capturedOtps: Array<{ email: string; code: string }> = [];
+  // With a capture hook in place the server behaves like a deployment with a
+  // working SMTP server: a typed address has to be confirmed before it becomes
+  // the account's recovery address.
+  const capturedEmailCodes: Array<{ email: string; code: string; link: string }> = [];
+  const latestEmailCode = (email: string) =>
+    [...capturedEmailCodes]
+      .reverse()
+      .find((entry) => entry.email.toLowerCase() === email.toLowerCase());
+  const confirmAddressByLink = async (email: string) => {
+    const entry = latestEmailCode(email);
+    assert.ok(entry, `no confirmation letter was captured for ${email}`);
+    const token = new URL(entry.link).searchParams.get("verify_email");
+    assert.ok(token, "confirmation link carries the token");
+    return apiRequest(srv.baseUrl, "POST", "/api/auth/email/verify-link", { body: { token } });
+  };
   let srv = await startTestServer(dbPath, {
     enableRateLimit: false,
     onResetCodeGenerated: (email, code) => capturedOtps.push({ email, code }),
+    onEmailVerificationCode: (email, code, link) => capturedEmailCodes.push({ email, code, link }),
   });
 
   try {
@@ -889,7 +907,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 692);
+      assert.equal(referenceKeys.length, 714);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -1160,17 +1178,54 @@ async function runAllTests() {
       assert.equal(dupEmail.status, 400);
       assert.equal(dupEmail.data.code, "EMAIL_TAKEN");
 
-      // Stored canonically: the unique index, the reset lookup and the profile
-      // editor all compare case-insensitively.
-      const storedEmail = srv.db.prepare("SELECT email FROM users WHERE id = ?").get(ownerId) as
-        | { email: string | null }
-        | undefined;
-      assert.equal(storedEmail?.email, "owner@school.ru");
+      // The address is not trusted on sight: until its owner opens the letter it
+      // waits in `pending_email`, stored in the canonical lower case.
+      const pending = srv.db
+        .prepare("SELECT email, email_verified_at, pending_email FROM users WHERE id = ?")
+        .get(ownerId) as {
+        email: string | null;
+        email_verified_at: string | null;
+        pending_email: string | null;
+      };
+      assert.equal(pending.email, null, "an unconfirmed address is not the recovery address yet");
+      assert.equal(pending.email_verified_at, null);
+      assert.equal(pending.pending_email, "owner@school.ru");
+      assert.equal(r1.data.email, undefined);
+      assert.equal(r1.data.pending_email, "owner@school.ru");
+      assert.equal(r1.data.email_verified, false);
+      assert.equal(r1.data.email_verification_sent, true);
+
+      // One click on the link from that letter confirms the address.
+      const ownerLetter = latestEmailCode("owner@school.ru");
+      assert.ok(ownerLetter, "registration requests a confirmation letter");
+      assert.match(ownerLetter!.code, /^\d{6}$/);
+      assert.match(ownerLetter!.link, /\?verify_email=[a-f0-9]{64}$/);
+      const confirmedByLink = await confirmAddressByLink("owner@school.ru");
+      assert.equal(confirmedByLink.status, 200);
+      assert.equal(confirmedByLink.data.email, "owner@school.ru");
+
+      const confirmedRow = srv.db
+        .prepare("SELECT email, email_verified_at, pending_email FROM users WHERE id = ?")
+        .get(ownerId) as {
+        email: string | null;
+        email_verified_at: string | null;
+        pending_email: string | null;
+      };
+      assert.equal(confirmedRow.email, "owner@school.ru", "confirmed address is canonical");
+      assert.ok(confirmedRow.email_verified_at);
+      assert.equal(confirmedRow.pending_email, null);
+
+      // The same link cannot be replayed.
+      const replayedLink = await confirmAddressByLink("owner@school.ru");
+      assert.equal(replayedLink.status, 400);
+      assert.equal(replayedLink.data.code, "INVALID_EMAIL_CODE");
 
       const r2 = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         body: { username: "class_admin", password: "CorrectHorseBattery42!", email: "admin@school.ru" },
       });
       assert.equal(r2.status, 201);
+      // Password recovery tests below need a confirmed address on this account.
+      assert.equal((await confirmAddressByLink("admin@school.ru")).status, 200);
 
       const r3 = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         body: { username: "student_one", password: "CorrectHorseBattery42!" },
@@ -3600,6 +3655,306 @@ async function runAllTests() {
       );
     });
 
+
+    await runStep(
+      "Email confirmation keeps a typed address pending until its code is used",
+      async () => {
+        const letters: Array<{ email: string; code: string; link: string }> = [];
+        const emailSrv = await startTestServer(path.join(tmpDir, "email_verify.sqlite"), {
+          enableRateLimit: false,
+          onEmailVerificationCode: (email, code, link) => letters.push({ email, code, link }),
+        });
+        const lastLetter = (email: string) =>
+          [...letters].reverse().find((entry) => entry.email === email);
+        const verify = (jar: CookieJar, code: string) =>
+          apiRequest(emailSrv.baseUrl, "POST", "/api/auth/me/email/verify", { jar, body: { code } });
+        const changeEmail = (jar: CookieJar, email: string) =>
+          apiRequest(emailSrv.baseUrl, "PATCH", "/api/auth/me", {
+            jar,
+            body: { email, current_password: "CorrectHorseBattery42!" },
+          });
+
+        try {
+          const jar = new CookieJar();
+          const registered = await apiRequest(emailSrv.baseUrl, "POST", "/api/auth/register", {
+            jar,
+            body: {
+              username: "alpha_student",
+              password: "CorrectHorseBattery42!",
+              email: "Alpha@Example.com",
+            },
+          });
+          assert.equal(registered.status, 201);
+          assert.equal(registered.data.email, undefined, "a typed address is not trusted yet");
+          assert.equal(registered.data.pending_email, "alpha@example.com");
+          assert.equal(registered.data.email_verified, false);
+          assert.equal(registered.data.email_verification_sent, true);
+
+          const letter = lastLetter("alpha@example.com");
+          assert.ok(letter, "registration sends a confirmation letter");
+          assert.match(letter!.code, /^\d{6}$/);
+          assert.match(letter!.link, /^http:\/\/127\.0\.0\.1:\d+\/\?verify_email=[a-f0-9]{64}$/);
+
+          // The pending address is reserved: nobody else may attach it meanwhile.
+          const squat = await apiRequest(emailSrv.baseUrl, "POST", "/api/auth/register", {
+            body: {
+              username: "alpha_impostor",
+              password: "CorrectHorseBattery42!",
+              email: "alpha@example.com",
+            },
+          });
+          assert.equal(squat.status, 400);
+          assert.equal(squat.data.code, "EMAIL_TAKEN");
+
+          // Availability says "taken" to strangers and "free" to the owner.
+          const anonymousCheck = await apiRequest(
+            emailSrv.baseUrl,
+            "GET",
+            "/api/auth/email-availability?email=ALPHA@example.com"
+          );
+          assert.equal(anonymousCheck.status, 200);
+          assert.equal(anonymousCheck.data.email, "alpha@example.com");
+          assert.equal(anonymousCheck.data.available, false);
+          const ownerCheck = await apiRequest(
+            emailSrv.baseUrl,
+            "GET",
+            "/api/auth/email-availability?email=alpha@example.com",
+            { jar }
+          );
+          assert.equal(ownerCheck.data.available, true, "your own address is never 'taken'");
+          const malformedCheck = await apiRequest(
+            emailSrv.baseUrl,
+            "GET",
+            "/api/auth/email-availability?email=not-an-address"
+          );
+          assert.equal(malformedCheck.status, 400);
+          assert.equal(malformedCheck.data.code, "INVALID_EMAIL");
+
+          // A wrong code is rejected and counted.
+          const wrongCode = letter!.code === "000000" ? "111111" : "000000";
+          const rejected = await verify(jar, wrongCode);
+          assert.equal(rejected.status, 400);
+          assert.equal(rejected.data.code, "INVALID_EMAIL_CODE");
+          const attemptRow = emailSrv.db
+            .prepare("SELECT attempts FROM email_verifications WHERE user_id = ?")
+            .get(registered.data.id) as { attempts: number };
+          assert.equal(attemptRow.attempts, 1);
+
+          // The real code completes the change and only then does /me show it.
+          const confirmed = await verify(jar, letter!.code);
+          assert.equal(confirmed.status, 200);
+          assert.equal(confirmed.data.email, "alpha@example.com");
+          const meConfirmed = await apiRequest(emailSrv.baseUrl, "GET", "/api/auth/me", { jar });
+          assert.equal(meConfirmed.data.email, "alpha@example.com");
+          assert.equal(meConfirmed.data.email_verified, true);
+          assert.equal(meConfirmed.data.pending_email, undefined);
+
+          // The same code cannot be used twice.
+          assert.equal((await verify(jar, letter!.code)).status, 400);
+
+          // Moving to a second address keeps the confirmed one active.
+          const moved = await changeEmail(jar, "  Beta@Example.COM ");
+          assert.equal(moved.status, 200);
+          assert.equal(moved.data.email, "alpha@example.com");
+          assert.equal(moved.data.pending_email, "beta@example.com");
+          assert.equal(moved.data.email_verification_sent, true);
+          const betaLetter = lastLetter("beta@example.com");
+          assert.ok(betaLetter);
+
+          // Saving another field with the same pending address must not re-send.
+          const lettersBefore = letters.length;
+          const duplicateSave = await apiRequest(emailSrv.baseUrl, "PATCH", "/api/auth/me", {
+            jar,
+            body: {
+              email: "beta@example.com",
+              bio: "Готовлюсь к контрольной",
+              current_password: "CorrectHorseBattery42!",
+            },
+          });
+          assert.equal(duplicateSave.status, 200);
+          assert.equal(letters.length, lettersBefore, "no second letter for the same address");
+
+          // Resending is throttled, then allowed after the cooldown.
+          const tooSoon = await apiRequest(emailSrv.baseUrl, "POST", "/api/auth/me/email/resend", {
+            jar,
+            body: {},
+          });
+          assert.equal(tooSoon.status, 429);
+          assert.equal(tooSoon.data.code, "EMAIL_VERIFICATION_TOO_SOON");
+          assert.ok(Number(tooSoon.data.retry_after) >= 1);
+          emailSrv.db
+            .prepare("UPDATE email_verifications SET created_at = ? WHERE user_id = ?")
+            .run(new Date(Date.now() - 5 * 60 * 1000).toISOString(), registered.data.id);
+          const resent = await apiRequest(emailSrv.baseUrl, "POST", "/api/auth/me/email/resend", {
+            jar,
+            body: { lang: "en" },
+          });
+          assert.equal(resent.status, 200);
+          assert.equal(resent.data.pending_email, "beta@example.com");
+          const betaAgain = lastLetter("beta@example.com");
+          assert.ok(betaAgain);
+          // Only the newest letter works; the older code is closed.
+          assert.equal((await verify(jar, betaLetter!.code)).status, 400);
+          assert.equal((await verify(jar, betaAgain!.code)).status, 200);
+
+          // An abandoned address can be dropped, and its letter dies with it.
+          const third = await changeEmail(jar, "gamma@example.com");
+          assert.equal(third.data.pending_email, "gamma@example.com");
+          const gammaLetter = lastLetter("gamma@example.com");
+          assert.ok(gammaLetter);
+          const cancelled = await apiRequest(emailSrv.baseUrl, "POST", "/api/auth/me/email/cancel", {
+            jar,
+            body: {},
+          });
+          assert.equal(cancelled.status, 200);
+          const afterCancel = await apiRequest(emailSrv.baseUrl, "GET", "/api/auth/me", { jar });
+          assert.equal(afterCancel.data.pending_email, undefined);
+          assert.equal(afterCancel.data.email, "beta@example.com");
+          assert.equal((await verify(jar, gammaLetter!.code)).status, 400);
+
+          // Brute force: eight wrong entries close the request.
+          const fourth = await changeEmail(jar, "delta@example.com");
+          assert.equal(fourth.data.pending_email, "delta@example.com");
+          const deltaLetter = lastLetter("delta@example.com");
+          assert.ok(deltaLetter);
+          const miss = deltaLetter!.code === "123456" ? "654321" : "123456";
+          let locked: { status: number; data: any } | null = null;
+          for (let attempt = 0; attempt < 8; attempt += 1) {
+            locked = await verify(jar, miss);
+          }
+          assert.equal(locked!.status, 429);
+          assert.equal(locked!.data.code, "EMAIL_CODE_LOCKED");
+          // Even the correct code is useless once the request is closed.
+          assert.equal((await verify(jar, deltaLetter!.code)).status, 400);
+        } finally {
+          await emailSrv.close();
+        }
+      }
+    );
+
+    await runStep(
+      "Password reset needs a confirmed address and an expired reservation frees the mailbox",
+      async () => {
+        const letters: Array<{ email: string; code: string; link: string }> = [];
+        const resetCodes: Array<{ email: string; code: string }> = [];
+        const guardSrv = await startTestServer(path.join(tmpDir, "email_reset_guard.sqlite"), {
+          enableRateLimit: false,
+          onResetCodeGenerated: (email, code) => resetCodes.push({ email, code }),
+          onEmailVerificationCode: (email, code, link) => letters.push({ email, code, link }),
+        });
+        const tokenOf = (email: string) => {
+          const entry = [...letters].reverse().find((item) => item.email === email);
+          assert.ok(entry, `no letter for ${email}`);
+          return new URL(entry!.link).searchParams.get("verify_email")!;
+        };
+
+        try {
+          // An address that was never confirmed must not receive reset codes:
+          // the code would go to whoever owns that mailbox.
+          const victimJar = new CookieJar();
+          const victim = await apiRequest(guardSrv.baseUrl, "POST", "/api/auth/register", {
+            jar: victimJar,
+            body: {
+              username: "reset_victim",
+              password: "CorrectHorseBattery42!",
+              email: "victim@example.com",
+            },
+          });
+          assert.equal(victim.status, 201);
+          const unconfirmedRequest = await apiRequest(
+            guardSrv.baseUrl,
+            "POST",
+            "/api/auth/password-reset/request",
+            { body: { email: "victim@example.com", lang: "ru" } }
+          );
+          assert.equal(unconfirmedRequest.status, 200, "the answer stays uniform");
+          assert.equal(resetCodes.length, 0, "no code is sent to an unconfirmed address");
+          const unconfirmedConfirm = await apiRequest(
+            guardSrv.baseUrl,
+            "POST",
+            "/api/auth/password-reset/confirm",
+            { body: { email: "victim@example.com", code: "123456", new_password: "BrandNewCorrectHorse2026!" } }
+          );
+          assert.equal(unconfirmedConfirm.status, 400);
+          assert.equal(unconfirmedConfirm.data.code, "INVALID_RESET_CODE");
+
+          // After the confirmation the same request delivers a code.
+          const confirmedLink = await apiRequest(
+            guardSrv.baseUrl,
+            "POST",
+            "/api/auth/email/verify-link",
+            { body: { token: tokenOf("victim@example.com") } }
+          );
+          assert.equal(confirmedLink.status, 200);
+          assert.equal(confirmedLink.data.verified, true);
+          await apiRequest(guardSrv.baseUrl, "POST", "/api/auth/password-reset/request", {
+            body: { email: "victim@example.com", lang: "ru" },
+          });
+          assert.equal(resetCodes.length, 1);
+          assert.equal(resetCodes[0].email, "victim@example.com");
+
+          // While a replacement address waits for its code the confirmed one
+          // keeps working: a typo in the new address must not lock the person out.
+          const movedOn = await apiRequest(guardSrv.baseUrl, "PATCH", "/api/auth/me", {
+            jar: victimJar,
+            body: { email: "victim2@example.com", current_password: "CorrectHorseBattery42!" },
+          });
+          assert.equal(movedOn.status, 200);
+          assert.equal(movedOn.data.email, "victim@example.com");
+          assert.equal(movedOn.data.pending_email, "victim2@example.com");
+          resetCodes.length = 0;
+          await apiRequest(guardSrv.baseUrl, "POST", "/api/auth/password-reset/request", {
+            body: { email: "victim@example.com", lang: "ru" },
+          });
+          await apiRequest(guardSrv.baseUrl, "POST", "/api/auth/password-reset/request", {
+            body: { email: "victim2@example.com", lang: "ru" },
+          });
+          assert.deepEqual(
+            resetCodes.map((entry) => entry.email),
+            ["victim@example.com"],
+            "only the confirmed address receives recovery codes"
+          );
+
+          // A malformed link is rejected without touching any account.
+          const garbageLink = await apiRequest(guardSrv.baseUrl, "POST", "/api/auth/email/verify-link", {
+            body: { token: "not-a-token" },
+          });
+          assert.equal(garbageLink.status, 400);
+          assert.equal(garbageLink.data.code, "INVALID_EMAIL_CODE");
+
+          // A typo reserves the address only while its letter is alive; once it
+          // expires the real owner can register normally.
+          const typo = await apiRequest(guardSrv.baseUrl, "POST", "/api/auth/register", {
+            body: {
+              username: "typo_owner",
+              password: "CorrectHorseBattery42!",
+              email: "late@example.com",
+            },
+          });
+          assert.equal(typo.status, 201);
+          guardSrv.db
+            .prepare("UPDATE email_verifications SET expires_at = ? WHERE user_id = ?")
+            .run(new Date(Date.now() - 60_000).toISOString(), typo.data.id);
+          const expiredLink = await apiRequest(guardSrv.baseUrl, "POST", "/api/auth/email/verify-link", {
+            body: { token: tokenOf("late@example.com") },
+          });
+          assert.equal(expiredLink.status, 400);
+          assert.equal(expiredLink.data.code, "EMAIL_CODE_EXPIRED");
+
+          const realOwner = await apiRequest(guardSrv.baseUrl, "POST", "/api/auth/register", {
+            body: {
+              username: "late_owner",
+              password: "CorrectHorseBattery42!",
+              email: "late@example.com",
+            },
+          });
+          assert.equal(realOwner.status, 201, "an expired reservation no longer blocks the mailbox");
+          assert.equal(realOwner.data.pending_email, "late@example.com");
+        } finally {
+          await guardSrv.close();
+        }
+      }
+    );
     console.log("\n7. SQLite WAL Persistence, Cleanup Hygiene & Cascade FK Delete");
 
     await runStep("Expired session & OTP cleanup removes stale records only", () => {
@@ -3610,14 +3965,37 @@ async function runAllTests() {
         )
         .run("sid_expired", "sess_expired", ownerId, pastIso, pastIso);
 
-      const { deletedSessions, deletedResetCodes } = cleanupExpiredAuthRecords(srv.db);
+      // A letter that can no longer be confirmed is dead weight as well.
+      srv.db
+        .prepare(
+          `INSERT INTO email_verifications
+             (id, user_id, email, code_hash, token_hash, attempts, created_at, expires_at, used_at)
+           VALUES (?, ?, ?, ?, ?, 0, ?, ?, NULL)`
+        )
+        .run(
+          "emv_expired",
+          ownerId,
+          "expired@school.ru",
+          "0".repeat(64),
+          "f".repeat(64),
+          pastIso,
+          pastIso
+        );
+
+      const { deletedSessions, deletedResetCodes, deletedEmailVerifications } =
+        cleanupExpiredAuthRecords(srv.db);
       assert.ok(deletedSessions >= 1);
       assert.ok(deletedResetCodes >= 1);
+      assert.ok(deletedEmailVerifications >= 1);
 
       const expiredGone = srv.db
         .prepare("SELECT id FROM sessions WHERE id = 'sid_expired'")
         .get();
       assert.equal(expiredGone, undefined);
+      assert.equal(
+        srv.db.prepare("SELECT id FROM email_verifications WHERE id = 'emv_expired'").get(),
+        undefined
+      );
     });
 
     await runStep("WAL persistence survives full server restart", async () => {
@@ -6684,7 +7062,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 18);
+        assert.equal(version, 19);
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -6693,6 +7071,18 @@ async function runAllTests() {
         ).map((column) => column.name);
         assert.ok(userColumns.includes("avatar_version"));
         assert.ok(userColumns.includes("display_name"));
+        // Migration 19 must not lock existing people out of password recovery:
+        // an address recorded before verification existed counts as confirmed.
+        const migratedEmail =  (oldSrv.db
+          .prepare("SELECT email, email_verified_at, pending_email FROM users WHERE id = ?")
+          .get("usr_old_owner") as {
+          email: string | null;
+          email_verified_at: string | null;
+          pending_email: string | null;
+        });
+        assert.equal(migratedEmail.email, "old@example.com");
+        assert.ok(migratedEmail.email_verified_at, "legacy addresses stay confirmed");
+        assert.equal(migratedEmail.pending_email, null);
         assert.equal(
           (
             oldSrv.db.prepare("SELECT display_name FROM users WHERE id = ?").get("usr_old_owner") as {
@@ -6757,7 +7147,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          18
+          19
         );
       } finally {
         await oldSrvAgain.close();

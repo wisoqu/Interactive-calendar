@@ -26,6 +26,21 @@ import type {
 
 const BASE_URL = "/api";
 
+/**
+ * Letters are written in Russian or English only (the two full mail templates).
+ * The stored UI language decides which, so a person reading the English
+ * interface does not receive a Russian letter. Every other locale gets English.
+ */
+function currentMailLanguage(): "ru" | "en" {
+  try {
+    const stored = window.localStorage.getItem("preferred_lang");
+    if (!stored) return "ru";
+    return stored.toLowerCase().startsWith("ru") ? "ru" : "en";
+  } catch {
+    return "ru";
+  }
+}
+
 const unauthorizedListeners = new Set<() => void>();
 
 export interface ApiMessageResponse {
@@ -269,6 +284,7 @@ export const apiClient = {
           email: email || undefined,
           invite_code: inviteCode || undefined,
           telegram_username: telegramUsername || undefined,
+          lang: currentMailLanguage(),
         }),
       },
       true
@@ -295,6 +311,7 @@ export const apiClient = {
     display_name?: string;
     email?: string | null;
     current_password?: string;
+    lang?: string;
     bio?: string | null;
     birth_date?: string | null;
     birthday_visible?: boolean;
@@ -303,7 +320,9 @@ export const apiClient = {
   }): Promise<User> {
     return request<User>("/auth/me", {
       method: "PATCH",
-      body: JSON.stringify(profile),
+      // `lang` never changes the profile; it only picks the language of a
+      // confirmation letter when this save sends one.
+      body: JSON.stringify({ ...profile, lang: currentMailLanguage() }),
     });
   },
 
@@ -393,6 +412,51 @@ export const apiClient = {
       },
       true
     );
+  },
+
+  /** "Is this address still free?" — used while the profile form is typed. */
+  async checkEmailAvailability(
+    email: string,
+    signal?: AbortSignal
+  ): Promise<{ email: string; available: boolean }> {
+    return request<{ email: string; available: boolean }>(
+      `/auth/email-availability?email=${encodeURIComponent(email)}`,
+      { method: "GET", signal }
+    );
+  },
+
+  /** Completes the change with the 6-digit code from the letter. */
+  async verifyEmailCode(code: string): Promise<{ verified: boolean; email: string }> {
+    return request<{ verified: boolean; email: string }>("/auth/me/email/verify", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+  },
+
+  /**
+   * One-click confirmation from the letter. Deliberately unauthenticated: the
+   * same link has to work on a phone where nobody is signed in.
+   */
+  async verifyEmailLink(token: string): Promise<{ verified: boolean; email: string }> {
+    return request<{ verified: boolean; email: string }>(
+      "/auth/email/verify-link",
+      { method: "POST", body: JSON.stringify({ token }) },
+      true
+    );
+  },
+
+  async resendEmailVerification(): Promise<{ pending_email?: string; email_verification_sent: boolean }> {
+    return request<{ pending_email?: string; email_verification_sent: boolean }>(
+      "/auth/me/email/resend",
+      { method: "POST", body: JSON.stringify({ lang: currentMailLanguage() }) }
+    );
+  },
+
+  async cancelEmailVerification(): Promise<{ success: boolean }> {
+    return request<{ success: boolean }>("/auth/me/email/cancel", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
   },
 
   // Classroom endpoints

@@ -13,7 +13,10 @@ Represents an individual who can authenticate and participate in shared groups.
 * `id`: unique string identifier (`usr_...`).
 * `username`: unique login handle (3–50 characters, enforced via `UNIQUE` index on `LOWER(username)`). Required. Used for sign-in and for adding a person to a group by handle.
 * `display_name`: visible name shown in groups, chats and events (3–50 characters). Required, defaults to `username`, and is deliberately **not** unique, so two people can share a name. Editable without a password; the login handle is not changed by it.
-* `email`: optional email address (enforced via `UNIQUE` index on `LOWER(email)` when set). Required for email password recovery.
+**Email invariants.** `email` always holds an address its owner has proven, and `pending_email` holds one that is waiting for its code: at most one of every mailbox may exist across both columns (`UNIQUE` index on `LOWER(email)` and a partial one on `LOWER(pending_email)`). A pending address keeps its slot only while an unexpired letter exists, so a typo or an abandoned registration releases the mailbox after 24 hours. Only a confirmed address receives password-recovery codes — an unproven address could belong to a stranger, and a code sent there would hand them the account.
+* `email`: optional confirmed email address (enforced via `UNIQUE` index on `LOWER(email)` when set). Required for email password recovery, reminders and birthday letters.
+* `email_verified_at`: UTC timestamp of the successful confirmation of `email`; `NULL` when there is no address. Migration v19 marked every address that existed before it as confirmed at `created_at`, so nobody lost recovery on update.
+* `pending_email`: address requested by the person and not yet proven. Shown only to its owner, never to other members, and never used for delivery.
 * `password_hash`: PBKDF2-SHA256 salted password hash (`pbkdf2_sha256$600000$<salt>$<hash>`). New passwords are restricted to 10–128 characters and checked against common/trivial patterns; existing passwords keep working and old 100k hashes are upgraded on the next successful login.
 * `avatar_version`: integer incremented on each avatar upload; `0` means no uploaded avatar. The image itself is stored in `data/avatars/` under the persistent Docker volume; `avatar_url` is derived only for authenticated requests.
 * `last_seen_at`: UTC ISO-8601 timestamp of the last authenticated request, written at most once every 30 s. Clients treat the last 90 s as online.
@@ -258,6 +261,18 @@ Represents a server-side authentication session transmitted via an `HttpOnly; Sa
 * `created_at`: UTC ISO-8601 login timestamp.
 * `expires_at`: UTC ISO-8601 expiration timestamp (7 days).
 * `revoked_at`: optional UTC ISO-8601 timestamp set upon logout or password reset.
+
+### EmailVerification (`email_verifications`)
+One pending confirmation request: either the 6-digit code or the one-click link completes it.
+* `id`: unique identifier (`emv_...`).
+* `user_id`: references `users(id) ON DELETE CASCADE`; the only owner of the request.
+* `email`: the address being confirmed, stored lower-cased.
+* `code_hash`: SHA-256 hex digest of the 6-digit code (the raw code is never stored).
+* `token_hash`: SHA-256 hex digest of the link token; also `UNIQUE`, so a token identifies exactly one request.
+* `attempts`: failed code entries (the request closes at 8).
+* `expires_at`: UTC ISO-8601 expiry, 24 hours from creation.
+* `used_at`: set when the request is consumed, replaced by a newer letter, or cancelled.
+* `created_at`: UTC ISO-8601 request timestamp; also drives the one-letter-per-minute resend cooldown.
 
 ### PasswordResetCode (`reset_codes`)
 One-time 6-digit email verification code for password recovery.
