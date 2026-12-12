@@ -10,7 +10,7 @@
 | Языки интерфейса | **7**: русский, английский, корейский, японский, китайский, французский, арабский (+ RTL) |
 | Ключей локализации | 692 на каждый язык; письма и API-ошибки — RU/EN |
 | Таблицы БД | 26 предметных + `schema_migrations` |
-| Автотесты | 75 прикладных + 30 DOM-проверок фронтенда (`npm test`) + 135 проверок установщика (`npm run test:install`) |
+| Автотесты | 77 прикладных + 30 DOM-проверок фронтенда (`npm test`) + 135 проверок установщика (`npm run test:install`) |
 | Runtime | Node.js 22+, production-образ на Node 24 LTS, Docker, SQLite WAL |
 | Обновление сервера | `bash /opt/interactive-calendar/update.sh` |
 
@@ -37,6 +37,7 @@
 | Оценить возможности Keycloak без внедрения | [keycloak-assessment.md](keycloak-assessment.md) |
 | Сверить внешний аудит 04.12.2026 и список исправлений | [security-review-2026-12-04.md](security-review-2026-12-04.md) |
 | Прочитать аудит безопасности от 06.12.2026 | [security-audit-2026-12-06.md](security-audit-2026-12-06.md) |
+| Прочитать обзор кода и список найденных дефектов | [code-review.md](code-review.md) |
 | Посмотреть исторический срез ревью | [review-2026-11-28.md](review-2026-11-28.md) (архив, не инструкция) |
 | Прочитать отчёт о мобильном аудите и свайпах календаря | [mobile-review-2026-11-28.md](mobile-review-2026-11-28.md) |
 | Понять нижнюю навигацию, контраст событий и Android-полировку | [mobile-ui-2026-11-28.md](mobile-ui-2026-11-28.md) |
@@ -74,7 +75,7 @@ sudo bash /opt/interactive-calendar/update.sh
 
 # Локальная полная проверка перед коммитом
 npm ci
-npm run check          # lint + 75 тестов + 135 проверок установщика + production build
+npm run check          # lint + 77 тестов + 135 проверок установщика + production build
 ```
 
 ## Принципы этой документации

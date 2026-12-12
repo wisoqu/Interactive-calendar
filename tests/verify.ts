@@ -43,6 +43,7 @@ import {
 import {
   PASSWORD_HASH_ITERATIONS,
   hashResetCode,
+  hashSessionToken,
   passwordHashNeedsRehash,
   validateNewPassword,
   verifyResetCodeHash,
@@ -1159,6 +1160,13 @@ async function runAllTests() {
       assert.equal(dupEmail.status, 400);
       assert.equal(dupEmail.data.code, "EMAIL_TAKEN");
 
+      // Stored canonically: the unique index, the reset lookup and the profile
+      // editor all compare case-insensitively.
+      const storedEmail = srv.db.prepare("SELECT email FROM users WHERE id = ?").get(ownerId) as
+        | { email: string | null }
+        | undefined;
+      assert.equal(storedEmail?.email, "owner@school.ru");
+
       const r2 = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
         body: { username: "class_admin", password: "CorrectHorseBattery42!", email: "admin@school.ru" },
       });
@@ -1365,6 +1373,24 @@ async function runAllTests() {
     let ownerNoteId = "";
     let memberDateId = "";
     let adminEventId = "";
+
+    await runStep("A session with an unparsable expiry is rejected, not trusted", async () => {
+      // Legacy rows migrated from calendar_db.json may carry a non-ISO date.
+      // `NaN < Date.now()` is false, so the old comparison treated such a row
+      // as an immortal session.
+      const token = "sess_" + crypto.randomBytes(32).toString("hex");
+      srv.db
+        .prepare(
+          "INSERT INTO sessions (id, session_id, user_id, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL)"
+        )
+        .run("sid_bad_expiry", hashSessionToken(token), ownerId, new Date().toISOString(), "not-a-date");
+      const res = await apiRequest(srv.baseUrl, "GET", "/api/auth/me", {
+        headers: { Cookie: `session_id=${token}` },
+      });
+      assert.equal(res.status, 401);
+      assert.equal(res.data.code, "SESSION_EXPIRED");
+      srv.db.prepare("DELETE FROM sessions WHERE id = ?").run("sid_bad_expiry");
+    });
 
     await runStep("Classroom creation, non-member isolation & invite joining", async () => {
       const createRes = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
@@ -2024,6 +2050,89 @@ async function runAllTests() {
         { jar: outsiderJar, body: { status: "going" } }
       );
       assert.equal(outsiderRsvp.status, 404, "non-recipient cannot RSVP to a hidden event");
+    });
+
+    await runStep("Event extras stay complete past 500 events in one classroom", async () => {
+      // A timetable produces more than 500 rows in a single school year, and an
+      // earlier version silently truncated the extras query to the first 500
+      // ids — the newest events lost their RSVP counters and a subgroup event
+      // opened in the editor with no recipients at all. A dedicated classroom
+      // keeps the bulk rows away from the other suites.
+      const created = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: ownerJar,
+        body: { name: "Объёмный класс" },
+      });
+      assert.equal(created.status, 201);
+      const bulkClassroomId = created.data.id as string;
+      const bulkInvite = created.data.invite_code as string;
+
+      const joined = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+        jar: memberJar,
+        body: { invite_code: bulkInvite },
+      });
+      assert.equal(joined.status, 200);
+
+      const target = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${bulkClassroomId}/events`,
+        {
+          jar: ownerJar,
+          body: {
+            title: "Последнее событие года",
+            starts_at: "2030-01-01T09:00:00.000Z",
+            ends_at: "2030-01-01T10:00:00.000Z",
+          },
+        }
+      );
+      assert.equal(target.status, 201);
+      const targetId = target.data.id as string;
+
+      const insert = srv.db.prepare(
+        `INSERT INTO events
+           (id, classroom_id, creator_id, title, description, starts_at, ends_at,
+            color, event_type, audience, sequence, reminder_minutes, reminder_channels,
+            series_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, 'zinc', 'general', 'class', 0, NULL, 'push', NULL, ?, ?)`
+      );
+      const nowIso = new Date().toISOString();
+      const baseTime = Date.UTC(2021, 0, 1);
+      srv.db.transaction(() => {
+        for (let i = 0; i < 620; i += 1) {
+          const startMs = baseTime + i * 3_600_000;
+          insert.run(
+            `ev_bulk${String(i).padStart(4, "0")}`,
+            bulkClassroomId,
+            ownerId,
+            `Занятие ${i}`,
+            new Date(startMs).toISOString(),
+            new Date(startMs + 1_800_000).toISOString(),
+            nowIso,
+            nowIso
+          );
+        }
+      })();
+
+      const rsvp = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${bulkClassroomId}/events/${targetId}/rsvp`,
+        { jar: memberJar, body: { status: "going" } }
+      );
+      assert.equal(rsvp.status, 200);
+
+      const list = await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${bulkClassroomId}/events`, {
+        jar: memberJar,
+      });
+      assert.equal(list.status, 200);
+      const rows = list.data as Array<Record<string, unknown>>;
+      assert.ok(rows.length > 500, `expected more than 500 events, got ${rows.length}`);
+      const newest = rows.find((row) => row.id === targetId);
+      assert.ok(newest, "the newest event is present in the list");
+      assert.equal(newest!.going_count, 1, "RSVP counters survive beyond the 500th event");
+      assert.equal(newest!.my_rsvp, "going");
+
+      srv.db.prepare("DELETE FROM classrooms WHERE id = ?").run(bulkClassroomId);
     });
 
     await runStep("Removing a member purges class-scoped state and stale targeting", async () => {

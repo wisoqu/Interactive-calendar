@@ -852,8 +852,12 @@ export async function runDueTelegramDigests(
     const local = wallParts(now, zone);
     const today = dateKey(local);
     if (link.last_digest_on === today) continue;
+    // A corrupted `digest_time` must not turn into NaN, which would compare
+    // false and deliver the digest just after midnight.
     const [hour, minute] = link.digest_time.split(":").map(Number);
-    if (local.hour * 60 + local.minute < hour * 60 + minute) continue;
+    const dueMinutes =
+      Number.isFinite(hour) && Number.isFinite(minute) ? hour * 60 + minute : 19 * 60;
+    if (local.hour * 60 + local.minute < dueMinutes) continue;
     const mode = link.digest_mode === "groups" ? "groups" : "personal";
     const text = buildDigest(db, link.user_id, mode, zone, now);
     const ok = await sendTelegramMessage(token, link.chat_id, text, fetcher);

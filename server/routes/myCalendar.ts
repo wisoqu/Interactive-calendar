@@ -510,58 +510,66 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
     res.json({ sources: listCalendarSources(db, req.user!.id) });
   });
 
-  router.post("/sources", authenticateUser, syncLimiter, async (rawReq, res) => {
-    const req = rawReq as AppRequest;
-    if (!rejectUnknownFields(req, res, ["url", "name", "color"])) return;
-    const validation = validateCalendarSourceUrl((req.body as { url?: unknown })?.url);
-    if (!validation.ok || !validation.url) {
-      res.status(400).json({ code: validation.code || "INVALID_URL", detail: validation.detail });
-      return;
-    }
-    const count = db
-      .prepare("SELECT COUNT(*) AS count FROM calendar_sources WHERE user_id = ?")
-      .get(req.user!.id) as { count: number };
-    if (Number(count.count) >= MAX_SOURCES_PER_USER) {
-      res.status(400).json({
-        code: "TOO_MANY_SOURCES",
-        detail: `Можно подключить не больше ${MAX_SOURCES_PER_USER} календарей.`,
-      });
-      return;
-    }
-    const color = normalizeColor((req.body as { color?: unknown })?.color, "violet");
-    if (!color) {
-      res.status(400).json({
-        code: "INVALID_EVENT_COLOR",
-        detail: `Недопустимый цвет. Допустимые значения: ${COLORS.join(", ")}.`,
-      });
-      return;
-    }
-    const rawName = (req.body as { name?: unknown })?.name;
-    const providedName =
-      typeof rawName === "string" && rawName.trim() ? rawName.trim().slice(0, MAX_SOURCE_NAME) : null;
-    if (rawName !== undefined && typeof rawName !== "string") {
-      res.status(400).json({ code: "INVALID_NAME", detail: "Название должно быть текстом." });
-      return;
-    }
-    const id = `src_${crypto.randomBytes(8).toString("hex")}`;
-    const now = new Date().toISOString();
-    const fallbackName = providedName || new URL(validation.url).hostname;
-    db.prepare(
-      `INSERT INTO calendar_sources
-         (id, user_id, name, url, color, enabled, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
-    ).run(id, req.user!.id, fallbackName, validation.url, color, now, now);
+  // Express 4 does not await async handlers, so a rejection that escapes here
+  // would become an unhandled rejection and terminate the process. Both
+  // network-facing subscription routes therefore forward errors to the JSON
+  // error handler.
+  router.post("/sources", authenticateUser, syncLimiter, async (rawReq, res, next) => {
+    try {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["url", "name", "color"])) return;
+      const validation = validateCalendarSourceUrl((req.body as { url?: unknown })?.url);
+      if (!validation.ok || !validation.url) {
+        res.status(400).json({ code: validation.code || "INVALID_URL", detail: validation.detail });
+        return;
+      }
+      const count = db
+        .prepare("SELECT COUNT(*) AS count FROM calendar_sources WHERE user_id = ?")
+        .get(req.user!.id) as { count: number };
+      if (Number(count.count) >= MAX_SOURCES_PER_USER) {
+        res.status(400).json({
+          code: "TOO_MANY_SOURCES",
+          detail: `Можно подключить не больше ${MAX_SOURCES_PER_USER} календарей.`,
+        });
+        return;
+      }
+      const color = normalizeColor((req.body as { color?: unknown })?.color, "violet");
+      if (!color) {
+        res.status(400).json({
+          code: "INVALID_EVENT_COLOR",
+          detail: `Недопустимый цвет. Допустимые значения: ${COLORS.join(", ")}.`,
+        });
+        return;
+      }
+      const rawName = (req.body as { name?: unknown })?.name;
+      const providedName =
+        typeof rawName === "string" && rawName.trim() ? rawName.trim().slice(0, MAX_SOURCE_NAME) : null;
+      if (rawName !== undefined && typeof rawName !== "string") {
+        res.status(400).json({ code: "INVALID_NAME", detail: "Название должно быть текстом." });
+        return;
+      }
+      const id = `src_${crypto.randomBytes(8).toString("hex")}`;
+      const now = new Date().toISOString();
+      const fallbackName = providedName || new URL(validation.url).hostname;
+      db.prepare(
+        `INSERT INTO calendar_sources
+           (id, user_id, name, url, color, enabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
+      ).run(id, req.user!.id, fallbackName, validation.url, color, now, now);
 
-    const sync = await syncCalendarSource(db, req.user!.id, id);
-    if (!providedName && sync.calendarName) {
-      // Keep the feed's own name when the person did not type one.
-      db.prepare("UPDATE calendar_sources SET name = ? WHERE id = ?").run(
-        sync.calendarName.slice(0, MAX_SOURCE_NAME),
-        id
-      );
+      const sync = await syncCalendarSource(db, req.user!.id, id);
+      if (!providedName && sync.calendarName) {
+        // Keep the feed's own name when the person did not type one.
+        db.prepare("UPDATE calendar_sources SET name = ? WHERE id = ?").run(
+          sync.calendarName.slice(0, MAX_SOURCE_NAME),
+          id
+        );
+      }
+      const source = listCalendarSources(db, req.user!.id).find((row) => row.id === id);
+      res.status(201).json({ source, sync: { ok: sync.ok, events: sync.events, error: sync.error } });
+    } catch (err) {
+      next(err);
     }
-    const source = listCalendarSources(db, req.user!.id).find((row) => row.id === id);
-    res.status(201).json({ source, sync: { ok: sync.ok, events: sync.events, error: sync.error } });
   });
 
   router.patch("/sources/:source_id", authenticateUser, (rawReq, res) => {
@@ -632,21 +640,25 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
     res.json({ success: true, message: "Подписка удалена." });
   });
 
-  router.post("/sources/:source_id/sync", authenticateUser, syncLimiter, async (rawReq, res) => {
-    const req = rawReq as AppRequest;
-    const source = db
-      .prepare("SELECT id FROM calendar_sources WHERE id = ? AND user_id = ?")
-      .get(req.params.source_id, req.user!.id) as { id: string } | undefined;
-    if (!source) {
-      res.status(404).json({ code: "SOURCE_NOT_FOUND", detail: "Подписка не найдена." });
-      return;
+  router.post("/sources/:source_id/sync", authenticateUser, syncLimiter, async (rawReq, res, next) => {
+    try {
+      const req = rawReq as AppRequest;
+      const source = db
+        .prepare("SELECT id FROM calendar_sources WHERE id = ? AND user_id = ?")
+        .get(req.params.source_id, req.user!.id) as { id: string } | undefined;
+      if (!source) {
+        res.status(404).json({ code: "SOURCE_NOT_FOUND", detail: "Подписка не найдена." });
+        return;
+      }
+      const sync = await syncCalendarSource(db, req.user!.id, source.id);
+      const updated = listCalendarSources(db, req.user!.id).find((row) => row.id === source.id);
+      res.status(sync.ok ? 200 : 502).json({
+        sync: { ok: sync.ok, events: sync.events, error: sync.error },
+        source: updated,
+      });
+    } catch (err) {
+      next(err);
     }
-    const sync = await syncCalendarSource(db, req.user!.id, source.id);
-    const updated = listCalendarSources(db, req.user!.id).find((row) => row.id === source.id);
-    res.status(sync.ok ? 200 : 502).json({
-      sync: { ok: sync.ok, events: sync.events, error: sync.error },
-      source: updated,
-    });
   });
 
   return router;

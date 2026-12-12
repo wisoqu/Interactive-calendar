@@ -2125,7 +2125,8 @@ export function createClassroomRouter({
          FROM events e
          LEFT JOIN users u ON u.id = e.creator_id
          WHERE ${conditions.join(" AND ")}
-         ORDER BY e.starts_at ASC`
+         ORDER BY e.starts_at ASC
+         LIMIT 10000`
       )
       .all(...params) as Array<
         EventRecord & { creator_username: string; creator_display_name: string }
