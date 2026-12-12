@@ -661,8 +661,6 @@ export const ru: Translations = {
   custom_status_placeholder: 'Статус: староста, помощник…',
   status_updated: 'Статус обновлён.',
   chat_profanity_warning: 'Из сообщения убрано нецензурных слов: {n}.',
-  print_signature: 'Подпись',
-  print_date: 'Дата',
   board_view_files: 'Файлы',
   board_link_handle: 'Соединить с другой заметкой',
   board_link_saved: 'Связка создана.',

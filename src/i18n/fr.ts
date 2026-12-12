@@ -661,8 +661,6 @@ export const fr: Translations = {
   custom_status_placeholder: 'Statut : délégué, assistant…',
   status_updated: 'Statut mis à jour.',
   chat_profanity_warning: 'Mots grossiers retirés du message : {n}.',
-  print_signature: 'Signature du responsable',
-  print_date: 'Date de signature',
   board_view_files: 'Fichiers',
   board_link_handle: 'Relier à une autre note',
   board_link_saved: 'Lien créé.',

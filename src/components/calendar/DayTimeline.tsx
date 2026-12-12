@@ -2,7 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Cake, Clock, Pin, X } from "lucide-react";
 import type { CalendarConflict, CalendarItem } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
-import { HOUR_HEIGHT, hourHeightVars, hourSpan, layoutDay } from "../../utils/weekLayout.ts";
+import {
+  HOUR_HEIGHT,
+  hourHeightVars,
+  hourSpan,
+  layoutDay,
+  printHourHeightVars,
+} from "../../utils/weekLayout.ts";
 import {
   allDayItemsForDay,
   formatTimeRange,
@@ -86,7 +92,13 @@ export const DayTimeline: React.FC<DayTimelineProps> = ({
       className="overflow-hidden rounded-[24px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
       data-testid="day-timeline"
       aria-label={t.day}
-      style={hourHeightVars as React.CSSProperties}
+      style={
+        {
+          ...hourHeightVars,
+          // Keep 24 printed hours on one sheet instead of starting a second page.
+          ...printHourHeightVars(maxHour - minHour + 1, 30, allDay.length > 0 ? 96 : 24),
+        } as React.CSSProperties
+      }
     >
       {allDay.length > 0 && (
         <div className="space-y-1.5 border-b border-zinc-200 bg-zinc-50/80 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-950/40">

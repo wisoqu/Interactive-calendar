@@ -661,8 +661,6 @@ export const zh: Translations = {
   custom_status_placeholder: '例如：班长、助手…',
   status_updated: '标签已更新。',
   chat_profanity_warning: '已从消息中删除不雅词：{n} 个。',
-  print_signature: '负责人签名',
-  print_date: '签署日期',
   board_view_files: '文件',
   board_link_handle: '连接到另一张便签',
   board_link_saved: '已建立连接。',

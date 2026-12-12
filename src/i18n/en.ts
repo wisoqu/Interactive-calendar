@@ -661,8 +661,6 @@ export const en: Translations = {
   custom_status_placeholder: 'Status: class rep, assistant…',
   status_updated: 'Status updated.',
   chat_profanity_warning: 'Profane words removed from the message: {n}.',
-  print_signature: 'Signature',
-  print_date: 'Date',
   board_view_files: 'Files',
   board_link_handle: 'Connect to another note',
   board_link_saved: 'Connection created.',

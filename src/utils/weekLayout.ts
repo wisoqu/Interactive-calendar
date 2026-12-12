@@ -119,3 +119,36 @@ export const hourHeightVars = {
 export function hourSpan(hours: number): string {
   return `calc(var(--hour-height) * ${hours})`;
 }
+
+/**
+ * Paper budget for a printed calendar.
+ *
+ * The sheet is A4 landscape (210mm high) and `body` keeps a 6mm padding top
+ * and bottom, so ~198mm are printable. Leave a couple of millimetres of slack:
+ * a rounding error must never push a blank second page out of the printer.
+ */
+export const PRINT_SHEET_MM = 194;
+
+/** CSS px per millimetre at the 96dpi resolution used by browsers for print. */
+const PX_PER_MM = 96 / 25.4;
+
+/**
+ * Every vertical value in the day/week grids is expressed as a multiple of
+ * `--hour-height`, so fitting a timeline on paper is a matter of choosing that
+ * one number. Printing the screen height (56px) makes a full 24-hour day
+ * 229mm tall — a second page. This computes the tallest hour that still fits
+ * the sheet for the hour rows the component actually renders: a normal school
+ * day keeps its compact print size, a 0–23 day is squeezed instead of split.
+ *
+ * The value is handed over as an inert custom property: it only matters inside
+ * `@media print`, so the on-screen layout never reflows.
+ */
+export function printHourHeightVars(
+  rows: number,
+  maxHourHeight: number,
+  headerPx = 48
+): { "--print-hour-height": string } {
+  const budget = PRINT_SHEET_MM * PX_PER_MM - headerPx;
+  const perRow = Math.floor(budget / Math.max(1, rows));
+  return { "--print-hour-height": `${Math.max(14, Math.min(maxHourHeight, perRow))}px` };
+}

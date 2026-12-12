@@ -661,8 +661,6 @@ export const ko: Translations = {
   custom_status_placeholder: '상태: 반장, 도우미…',
   status_updated: '상태가 업데이트되었습니다.',
   chat_profanity_warning: '메시지에서 비속어 {n}개를 삭제했습니다.',
-  print_signature: '담당자 서명',
-  print_date: '서명 날짜',
   board_view_files: '파일',
   board_link_handle: '다른 메모와 연결',
   board_link_saved: '연결이 만들어졌습니다.',
