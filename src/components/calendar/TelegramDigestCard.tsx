@@ -134,6 +134,14 @@ export const TelegramDigestCard: React.FC = () => {
     if (ok) setCopied(true);
   };
 
+  // The Telegram bot is optional and lives entirely on the server side. While
+  // the link status is unknown, or when no bot token is configured, the card
+  // renders nothing at all: users should never see a feature they cannot use.
+  // A linked chat is still shown even if the token was removed later, so that
+  // the "unlink" button stays reachable.
+  if (!status) return null;
+  if (!status.configured && !status.linked) return null;
+
   return (
     <section
       id="telegram-digest-card"
@@ -152,12 +160,6 @@ export const TelegramDigestCard: React.FC = () => {
           </p>
         </div>
       </div>
-
-      {status && !status.configured && (
-        <p className="rounded-xl bg-amber-50 px-3 py-2 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-          {t.telegram_not_configured}
-        </p>
-      )}
 
       {status?.configured && !status.linked && (
         <div className="space-y-2">

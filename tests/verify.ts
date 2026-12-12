@@ -888,7 +888,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 689);
+      assert.equal(referenceKeys.length, 692);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -5076,6 +5076,60 @@ async function runAllTests() {
       });
       assert.equal(changedTelegram.status, 200);
       assert.equal(changedTelegram.data.telegram_username, "new_handle");
+
+      // The profile screen shows and edits the account email. Changing it is
+      // password-confirmed because the same address drives password recovery.
+      assert.equal(me.data.email, undefined, "registration without email leaves it empty");
+
+      const emailWithoutPassword = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar,
+        body: { email: "onboarding@school.ru" },
+      });
+      assert.equal(emailWithoutPassword.status, 400);
+      assert.equal(emailWithoutPassword.data.code, "INVALID_CURRENT_PASSWORD");
+
+      const invalidEmail = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar,
+        body: { email: "not-an-email", current_password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(invalidEmail.status, 400);
+      assert.equal(invalidEmail.data.code, "INVALID_EMAIL");
+
+      const changedEmail = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar,
+        body: { email: "  Onboarding@School.RU  ", current_password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(changedEmail.status, 200);
+      assert.equal(changedEmail.data.email, "onboarding@school.ru", "email is trimmed and lower-cased");
+
+      const meWithEmail = await apiRequest(srv.baseUrl, "GET", "/api/auth/me", { jar });
+      assert.equal(meWithEmail.data.email, "onboarding@school.ru");
+
+      const neighbourJar = new CookieJar();
+      const neighbour = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: neighbourJar,
+        body: {
+          username: "email_neighbour",
+          password: "CorrectHorseBattery42!",
+          email: "taken@school.ru",
+          telegram_username: "@neighbour",
+        },
+      });
+      assert.equal(neighbour.status, 201);
+
+      const takenEmail = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar,
+        body: { email: "TAKEN@school.ru", current_password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(takenEmail.status, 400);
+      assert.equal(takenEmail.data.code, "EMAIL_TAKEN");
+
+      const clearedEmail = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
+        jar,
+        body: { email: "", current_password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(clearedEmail.status, 200);
+      assert.equal(clearedEmail.data.email, undefined);
 
       const invalidVisibility = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
         jar,

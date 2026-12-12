@@ -10,7 +10,7 @@
 #   3) настраивает Nginx + Certbot при указанном домене и переводит BIND_HOST
 #      на 127.0.0.1 с TRUST_PROXY=1;
 #   4) сохраняет существующую конфигурацию при повторном запуске (update);
-#   5) корректно проводит интерактивный диалог (SMTP, домен, email) через pty;
+#   5) корректно проводит интерактивный диалог (SMTP, Telegram, домен, email) через pty;
 #   6) оставляет IP-режим при отказе от домена;
 #   7) сохраняет данные при бэкапе;
 #   8) безопасно экранирует спецсимволы SMTP-пароля и добавляет домен к уже
@@ -313,8 +313,10 @@ check "port change: HTTPS URL remains the public address" \
 echo "4. Interactive Q&A dialog (pty)"
 if command -v script >/dev/null 2>&1; then
   DIALOG_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s4.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s4/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s4/enabled' NGINX_CONF_D_DIR='$WORK/nginx-s4/conf.d' LETSENCRYPT_LIVE_DIR='$WORK/le-s4' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap"
-  # install dir, public port, SMTP yes, host/port/user/pass/from, domain yes, domain, email
+  # install dir, public port, SMTP yes, host/port/user/pass/from, Telegram yes,
+  # token/username/secret(empty -> generated), domain yes, domain, email
   printf '%s\n' "$WORK/app4" "3000" "y" "smtp.gmail.com" "587" "school@example.org" "app-password" "" \
+    "y" "123456:AAHtesttoken" "school42_bot" "" \
     "y" "calendar.test" "admin@calendar.test" \
     | script -qec "$DIALOG_CMD" /dev/null > "$WORK/s4.pty" 2>&1 \
     || report_installer_failure s4
@@ -328,6 +330,13 @@ if command -v script >/dev/null 2>&1; then
   check "dialog: HTTPS profile enabled" grep -qx "BIND_HOST=127.0.0.1" "$ENV4"
   check "dialog: proxy trust enabled" grep -qx "TRUST_PROXY=1" "$ENV4"
   check "dialog: certbot got the prompted email" grep -q -- "-m admin@calendar.test" "$WORK/certbot.log"
+  check "dialog: Telegram token saved" grep -qx "TELEGRAM_BOT_TOKEN=123456:AAHtesttoken" "$ENV4"
+  check "dialog: Telegram bot username saved" grep -qx "TELEGRAM_BOT_USERNAME=school42_bot" "$ENV4"
+  check "dialog: Telegram webhook secret generated" \
+    grep -qE "^TELEGRAM_WEBHOOK_SECRET=[0-9a-f]{32}$" "$ENV4"
+  check "dialog: Telegram webhook registered over HTTPS" grep -q "api.telegram.org" "$WORK/curl.log"
+  check "dialog: webhook points at the app URL" \
+    grep -q "url=https://calendar.test/api/telegram/webhook" "$WORK/curl.log"
   check "dialog: no literal ANSI escapes in output" bash -c "! grep -q '\\\\033' '$WORK/s4.log'"
   offset_of() { grep -bo "$1" "$WORK/s4.pty" | head -1 | cut -d: -f1; }
   SMTP_Q_OFF="$(offset_of "Настроить отправку писем")"
@@ -337,6 +346,11 @@ if command -v script >/dev/null 2>&1; then
   DOMAIN_INPUT_OFF="$(offset_of "Домен (например")"
   CERT_OFF="$(offset_of "Запрашиваю сертификат")"
   check "dialog: SMTP question precedes SMTP host prompt" test -n "$SMTP_Q_OFF" -a -n "$SMTP_HOST_OFF" -a "$SMTP_Q_OFF" -lt "$SMTP_HOST_OFF"
+  TELEGRAM_Q_OFF="$(offset_of "Настроить Telegram-бота сейчас?")"
+  check "dialog: Telegram offer precedes the domain question" \
+    test -n "$TELEGRAM_Q_OFF" -a -n "$DOMAIN_Q_OFF" -a "$TELEGRAM_Q_OFF" -lt "$DOMAIN_Q_OFF"
+  check "dialog: Telegram stays optional and explained" \
+    grep -q "карточка в интерфейсе не показывается" "$WORK/s4.pty"
   check "dialog: HTTPS explanation precedes the question" test -n "$DOMAIN_EXPL_OFF" -a -n "$DOMAIN_Q_OFF" -a "$DOMAIN_EXPL_OFF" -lt "$DOMAIN_Q_OFF"
   check "dialog: domain question precedes domain input" test -n "$DOMAIN_Q_OFF" -a -n "$DOMAIN_INPUT_OFF" -a "$DOMAIN_Q_OFF" -lt "$DOMAIN_INPUT_OFF"
   check "dialog: certificate requested after domain input" test -n "$DOMAIN_INPUT_OFF" -a -n "$CERT_OFF" -a "$DOMAIN_INPUT_OFF" -lt "$CERT_OFF"
@@ -350,12 +364,52 @@ if command -v script >/dev/null 2>&1; then
   IP_CMD="env SIM_LOG='$WORK' REPO_URL='$SIM_REPO_URL' INSTALL_LOG_FILE='$WORK/s7.log' NGINX_SITES_AVAILABLE_DIR='$WORK/nginx-s7/available' NGINX_SITES_ENABLED_DIR='$WORK/nginx-s7/enabled' NGINX_CONF_D_DIR='$WORK/nginx-s7/conf.d' LETSENCRYPT_LIVE_DIR='$WORK/le-s7' HEALTH_WAIT_SECONDS=5 bash '$REPO_ROOT/install.sh' --ref '$SIM_REF' --no-swap"
   NGINX_CALLS_BEFORE="$(wc -l < "$WORK/nginx.log" 2>/dev/null || echo 0)"
   CERTBOT_CALLS_BEFORE="$(wc -l < "$WORK/certbot.log" 2>/dev/null || echo 0)"
-  # install dir, public port, SMTP no, domain no
-  printf '%s\n' "$WORK/app7" "3000" "n" "n" | script -qec "$IP_CMD" /dev/null > "$WORK/s7.pty" 2>&1 || report_installer_failure s7
+  TG_BEFORE="$(grep -c "api.telegram.org" "$WORK/curl.log" 2>/dev/null || echo 0)"
+  # install dir, public port, SMTP no, Telegram no, domain no
+  printf '%s\n' "$WORK/app7" "3000" "n" "n" "n" | script -qec "$IP_CMD" /dev/null > "$WORK/s7.pty" 2>&1 || report_installer_failure s7
   ENV7="$WORK/app7/.env"
   check "IP mode: publishes on all interfaces" grep -qx "BIND_HOST=0.0.0.0" "$ENV7"
   check "IP mode: does not trust forwarded headers" grep -qx "TRUST_PROXY=0" "$ENV7"
   check "IP mode: SMTP stays disabled" grep -qx "SMTP_HOST=" "$ENV7"
+  check "IP mode: Telegram stays disabled" grep -qx "TELEGRAM_BOT_TOKEN=" "$ENV7"
+  check "IP mode: no Telegram webhook call" \
+    test "$(grep -c "api.telegram.org" "$WORK/curl.log" 2>/dev/null || echo 0)" = "$TG_BEFORE"
+  check "IP mode: says the Telegram card stays hidden" \
+    grep -q "карточка Telegram в интерфейсе скрыта" "$WORK/s7.pty"
+
+# --- Scenario 7b: Telegram needs both flags when nothing is interactive -----
+echo "5b. Telegram: non-interactive run without --telegram-username fails fast"
+set +e
+run_installer s-tg-bad --yes --no-swap --no-ssl --dir "$WORK/app-tgbad" --telegram-token "123:abc"
+tg_bad_rc=$?
+set -e
+check "Telegram: non-interactive run without username exits non-zero" [ "$tg_bad_rc" -ne 0 ]
+check "Telegram: names the missing flag" \
+  grep -q "требуется --telegram-username" "$WORK/s-tg-bad.out"
+check "Telegram: writes no partial .env" bash -c '! test -s "$1"' _ "$WORK/app-tgbad/.env"
+
+# --- Scenario 7c: fully non-interactive Telegram setup through flags -------
+echo "5c. Telegram: non-interactive setup through flags"
+if ! run_installer s-tg-ok --yes --no-swap --no-ssl --dir "$WORK/app-tgok" \
+  --telegram-token "123:abc" --telegram-username "@tg_bot" --telegram-secret "s3cret-value"; then
+  report_installer_failure s-tg-ok
+fi
+ENV_TGOK="$WORK/app-tgok/.env"
+check "Telegram flags: token saved" grep -qx "TELEGRAM_BOT_TOKEN=123:abc" "$ENV_TGOK"
+check "Telegram flags: @ stripped from the username" grep -qx "TELEGRAM_BOT_USERNAME=tg_bot" "$ENV_TGOK"
+check "Telegram flags: provided secret kept as is" grep -qx "TELEGRAM_WEBHOOK_SECRET=s3cret-value" "$ENV_TGOK"
+check "Telegram flags: HTTP install explains that a webhook needs HTTPS" \
+  grep -q "Telegram требует HTTPS" "$WORK/s-tg-ok.out"
+
+# --- Scenario 7d: a re-run keeps an already configured bot -----------------
+echo "5d. Telegram: re-run keeps the configured bot"
+if ! run_installer s-tg-keep --yes --no-swap --no-ssl --dir "$WORK/app-tgok"; then
+  report_installer_failure s-tg-keep
+fi
+check "Telegram re-run: token preserved" grep -qx "TELEGRAM_BOT_TOKEN=123:abc" "$ENV_TGOK"
+check "Telegram re-run: secret preserved" grep -qx "TELEGRAM_WEBHOOK_SECRET=s3cret-value" "$ENV_TGOK"
+check "Telegram re-run: no duplicate TELEGRAM_BOT_TOKEN lines" \
+  test "$(grep -c '^TELEGRAM_BOT_TOKEN=' "$ENV_TGOK")" = "1"
   check "IP mode: no nginx invocation" test "$(wc -l < "$WORK/nginx.log" 2>/dev/null || echo 0)" = "$NGINX_CALLS_BEFORE"
   check "IP mode: no certbot invocation" test "$(wc -l < "$WORK/certbot.log" 2>/dev/null || echo 0)" = "$CERTBOT_CALLS_BEFORE"
   check "IP mode: summary explains how to enable HTTPS" grep -q "Включить домен и HTTPS" "$WORK/s7.pty"
@@ -488,6 +542,10 @@ check "compose drops new privileges inside the app container" \
 check "compose maps PUBLIC_PORT to the internal PORT" \
   grep -q 'PUBLIC_PORT.*:.*PORT' "$REPO_ROOT/docker-compose.yml"
 check "update.sh uses a private mktemp health file" \
+  check "update.sh offers the optional Telegram bot" grep -q "Настроить Telegram-бота сейчас?" "$REPO_ROOT/update.sh"
+  check "update.sh only asks when a terminal is attached" grep -q '\[ -t 0 \]' "$REPO_ROOT/update.sh"
+  check "update.sh honours CALENDAR_SKIP_TELEGRAM" grep -q "CALENDAR_SKIP_TELEGRAM" "$REPO_ROOT/update.sh"
+  check "update.sh registers the Telegram webhook after a healthy start" grep -q "setWebhook" "$REPO_ROOT/update.sh"
   grep -q 'mktemp "${TMPDIR:-/tmp}/ic-update-health.XXXXXX"' "$REPO_ROOT/update.sh"
 check "printed commands contain no copy-paste-unsafe placeholders" \
   bash -c '! grep -qE -- "--domain <|--email <" "$1"' _ "$REPO_ROOT/install.sh"

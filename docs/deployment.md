@@ -61,6 +61,9 @@ SMTP_SECURE=false
 | `SMTP_PORT` | `587` | `465` implies `SMTP_SECURE=true` |
 | `SMTP_FROM` | localized brand | Sender address/name; placeholders with `@example.com` are replaced automatically |
 | `SMTP_SECURE` | `false` | Implicit TLS (SMTPS) |
+| `TELEGRAM_BOT_TOKEN` | empty | Token from `@BotFather`. Empty = bot off: the Telegram card is hidden and the webhook answers `503` |
+| `TELEGRAM_BOT_USERNAME` | empty | Bot handle without `@`; used to build `t.me/<bot>?start=<code>` |
+| `TELEGRAM_WEBHOOK_SECRET` | empty | Expected `X-Telegram-Bot-Api-Secret-Token`; without it the webhook is refused |
 | `RATE_LIMIT_TRAFFIC_MAX` | `3000` | All HTTP requests (static included) per IP per minute, enforced before JSON parsing |
 | `RATE_LIMIT_API_TOTAL_MAX` | `1800` | All API-like requests per IP per minute, including the public ICS feed |
 | `RATE_LIMIT_UPLOAD_MAX` | `60` | Large (up to 6 MB) photo upload attempts per IP per 15 min, before parsing |
@@ -81,6 +84,31 @@ SMTP_SECURE=false
 | `RATE_LIMIT_RESET_CONFIRM_MAX` | `15` | Reset confirmations per email per 15 min |
 | `RATE_LIMIT_RESET_CONFIRM_IP_MAX` | `60` | Reset confirmations per IP per 15 min, across all emails |
 | `RATE_LIMIT_JOIN_MAX` | `25` | Invite-code joins per authenticated user per 15 min |
+
+### Необязательный Telegram-бот
+
+Бот — личная удобность: он присылает участнику то, что тот и так видит в своём
+календаре. Пока `TELEGRAM_BOT_TOKEN` не задан, карточка Telegram в интерфейсе не
+показывается, а `POST /api/telegram/link-code` отвечает `503`.
+
+Настроить можно тремя способами:
+
+```bash
+# 1. спросить у установщика (он предложит бота после SMTP)
+sudo bash install.sh --dir /opt/interactive-calendar
+
+# 2. без вопросов, флагами
+sudo bash install.sh --telegram-token 123456:AA... --telegram-username school42_bot
+
+# 3. вручную в .env, затем пересоздать контейнер (пересборка не нужна)
+sudo nano /opt/interactive-calendar/.env     # TELEGRAM_BOT_TOKEN / _USERNAME / _WEBHOOK_SECRET
+cd /opt/interactive-calendar && sudo docker compose up -d --force-recreate
+```
+
+`update.sh` задаёт тот же вопрос, если бот ещё не настроен. Без терминала (cron)
+или при `CALENDAR_SKIP_TELEGRAM=1` вопрос пропускается. Когда есть HTTPS-адрес
+(`PUBLIC_ORIGIN` или Nginx с сертификатом), вебхук регистрируется автоматически;
+иначе скрипт печатает готовую команду `curl ... setWebhook`.
 
 ## 2. Docker & Persistent SQLite Volume (`Dockerfile` + `docker-compose.yml`)
 
@@ -257,7 +285,7 @@ Local checks (no server required):
 npm ci
 npm run lint          # strict TypeScript
 npm test              # 75 integration/unit checks + 30 DOM checks, включая CORS/same-origin и brute-force бюджеты
-npm run test:install  # 111 installer checks (no network, mocked docker/nginx/certbot, interactive pty, backup)
+npm run test:install  # 135 installer checks (no network, mocked docker/nginx/certbot/curl, interactive pty incl. the Telegram wizard, backup)
 npm run check         # all of the above + production build
 ```
 

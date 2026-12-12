@@ -970,6 +970,10 @@ async function main() {
     assert.match(account, /account-save-before-close/);
     assert.match(account, /account-birthday-visible/, "birthday visibility is configurable");
     assert.match(account, /account-telegram-input/, "Telegram handle is editable in the profile");
+    assert.match(account, /account-email-input/, "the profile shows and edits the account email");
+    assert.match(account, /email: cleanEmail \|\| null/, "email changes are sent to PATCH /auth/me");
+    assert.match(account, /email_taken/, "a taken email is reported on its own field");
+    assert.match(account, /usernameChanged \|\| emailChanged/, "email changes ask for the current password");
     assert.match(account, /backdrop-blur/, "profile dialog keeps the translucent surface");
 
     const onboarding = fs.readFileSync(path.join(root, "src/components/OnboardingModal.tsx"), "utf8");
@@ -1073,6 +1077,16 @@ async function main() {
     assert.match(telegramCard, /id="telegram-connect-btn"/);
     assert.match(telegramCard, /id="telegram-unlink-btn"/);
     assert.match(telegramCard, /getTelegramLink/);
+    assert.match(
+      telegramCard,
+      /if \(!status\) return null/,
+      "the card hides itself until the server reports the bot state"
+    );
+    assert.match(
+      telegramCard,
+      /!status\.configured && !status\.linked/,
+      "an unconfigured bot renders nothing instead of a disabled feature"
+    );
     assert.match(myPage, /ScheduleImportDialog/);
     const importDialog = fs.readFileSync(
       path.join(root, "src/components/calendar/ScheduleImportDialog.tsx"),

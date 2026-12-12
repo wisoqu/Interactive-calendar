@@ -66,6 +66,10 @@ SMTP_USER_IN="${SMTP_USER:-}"
 SMTP_PASS_IN="${SMTP_PASS:-}"
 SMTP_FROM_IN="${SMTP_FROM:-}"
 
+TELEGRAM_TOKEN_IN="${TELEGRAM_BOT_TOKEN:-}"
+TELEGRAM_USERNAME_IN="${TELEGRAM_BOT_USERNAME:-}"
+TELEGRAM_SECRET_IN="${TELEGRAM_WEBHOOK_SECRET:-}"
+
 # Каталоги Nginx можно переопределить (используется тестовым стендом).
 NGINX_SITES_AVAILABLE_DIR="${NGINX_SITES_AVAILABLE_DIR:-/etc/nginx/sites-available}"
 NGINX_SITES_ENABLED_DIR="${NGINX_SITES_ENABLED_DIR:-/etc/nginx/sites-enabled}"
@@ -95,6 +99,9 @@ usage() {
       --smtp-user ЛОГИН     Логин почты
       --smtp-pass ПАРОЛЬ    Пароль приложения SMTP
       --smtp-from СТРОКА    Отправитель писем
+      --telegram-token ТОКЕН    Токен Telegram-бота из @BotFather
+      --telegram-username НИК   Username бота без @ (например school42_bot)
+      --telegram-secret СЕКРЕТ  Секрет вебхука (по умолчанию генерируется)
       --reconfigure-env     Перезаписать существующий .env
   -h, --help                Показать эту справку
 
@@ -102,6 +109,7 @@ usage() {
   bash install.sh
   bash install.sh --yes --domain calendar.school42.ru --email admin@school42.ru
   bash install.sh --yes --no-ssl --port 80
+  bash install.sh --telegram-token 123456:AA... --telegram-username school42_bot
 USAGE
 }
 
@@ -129,6 +137,9 @@ while [ $# -gt 0 ]; do
     --smtp-user) need_arg "$@"; SMTP_USER_IN="$2"; shift 2 ;;
     --smtp-pass) need_arg "$@"; SMTP_PASS_IN="$2"; shift 2 ;;
     --smtp-from) need_arg "$@"; SMTP_FROM_IN="$2"; shift 2 ;;
+    --telegram-token) need_arg "$@"; TELEGRAM_TOKEN_IN="$2"; shift 2 ;;
+    --telegram-username) need_arg "$@"; TELEGRAM_USERNAME_IN="$2"; shift 2 ;;
+    --telegram-secret) need_arg "$@"; TELEGRAM_SECRET_IN="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) log_err "Неизвестный параметр: $1"; echo; usage; exit 2 ;;
   esac
@@ -407,6 +418,16 @@ set_env_key() {
   fi
   mv "$tmp_file" "$file"
   chmod 600 "$file"
+}
+
+# Случайный секрет вебхука Telegram без внешних зависимостей.
+generate_webhook_secret() {
+  local out=""
+  out="$(LC_ALL=C tr -dc 'a-f0-9' < /dev/urandom 2>/dev/null | head -c 32 || true)"
+  if [ -z "$out" ]; then
+    out="$(date +%s)$$"
+  fi
+  printf '%s' "$out"
 }
 
 # Добавляет ключ только если его ещё нет (не перетирает существующую настройку).
@@ -733,6 +754,12 @@ SMTP_PASS_VALUE=""
 SMTP_FROM_VALUE=""
 SMTP_SECURE_VALUE="false"
 
+# Telegram is optional: without a token the bot stays off, the frontend hides
+# its card entirely and the webhook endpoint answers 503.
+TELEGRAM_TOKEN_VALUE="${TELEGRAM_TOKEN_IN:-$(read_env_value "$ENV_FILE" TELEGRAM_BOT_TOKEN)}"
+TELEGRAM_USERNAME_VALUE="${TELEGRAM_USERNAME_IN:-$(read_env_value "$ENV_FILE" TELEGRAM_BOT_USERNAME)}"
+TELEGRAM_SECRET_VALUE="${TELEGRAM_SECRET_IN:-$(read_env_value "$ENV_FILE" TELEGRAM_WEBHOOK_SECRET)}"
+
 if [ "$CONFIGURE_ENV" = "Y" ]; then
   echo "  --- Отправка писем (сброс пароля по email) ---"
   echo "  Необязательно: без SMTP календарь работает, но коды сброса пароля не отправляются."
@@ -821,6 +848,71 @@ if [ "$CONFIGURE_ENV" = "Y" ]; then
     echo "  Почта не настроена — сброс пароля по email будет недоступен."
   fi
 
+  echo ""
+  echo "  --- Telegram-бот (необязательно) ---"
+  echo "  Бот присылает дайджест того, что участник и так видит в своём календаре."
+  echo "  Нужны токен из @BotFather и username бота. Пока бот не настроен, его"
+  echo "  карточка в интерфейсе не показывается и данные никуда не уходят."
+
+  TELEGRAM_WANTED=0
+  TELEGRAM_TOKEN_WAS_EMPTY=0
+  if [ -z "$TELEGRAM_TOKEN_VALUE" ]; then
+    TELEGRAM_TOKEN_WAS_EMPTY=1
+  fi
+  if [ -n "$TELEGRAM_TOKEN_VALUE" ]; then
+    # Re-run (or flags): keep what the operator already configured instead of
+    # asking for the same token again.
+    TELEGRAM_WANTED=1
+    echo "  Telegram уже настроен — оставляю параметры из .env."
+  elif [ "$ASSUME_YES" != "1" ] && ask_yes_no "  Настроить Telegram-бота сейчас? [y/N]: " "N"; then
+    TELEGRAM_WANTED=1
+  fi
+
+  if [ "$TELEGRAM_WANTED" = "1" ]; then
+    tg_token="$TELEGRAM_TOKEN_VALUE"
+    while [ -z "$tg_token" ]; do
+      if [ "$ASSUME_YES" = "1" ]; then
+        log_err "  В неинтерактивном режиме с Telegram требуется --telegram-token."
+        exit 2
+      fi
+      prompt_secret "  Токен бота из @BotFather (ввод скрыт): " tg_token
+      if [ -z "$tg_token" ]; then
+        log_err "  Токен не может быть пустым."
+      fi
+    done
+    TELEGRAM_TOKEN_VALUE="$tg_token"
+
+    tg_username="$TELEGRAM_USERNAME_VALUE"
+    while [ -z "$tg_username" ]; do
+      if [ "$ASSUME_YES" = "1" ]; then
+        # Never spin on an unanswerable prompt: a non-interactive run needs the
+        # flag instead of a hanging loop.
+        log_err "  В неинтерактивном режиме с Telegram требуется --telegram-username."
+        exit 2
+      fi
+      prompt_input "  Username бота без @ (например school42_bot): " tg_username ""
+      tg_username="${tg_username#@}"
+      if [ -z "$tg_username" ]; then
+        log_err "  Username не может быть пустым."
+      fi
+    done
+    # Flags may arrive as "@bot"; the stored handle must be bare so that
+    # t.me/<username>?start=... stays a valid deep link.
+    TELEGRAM_USERNAME_VALUE="${tg_username#@}"
+
+    # Ask for the webhook secret only when the token is brand new; an existing
+    # installation keeps its secret untouched.
+    if [ "$TELEGRAM_TOKEN_WAS_EMPTY" = "1" ] && [ -z "$TELEGRAM_SECRET_VALUE" ] && [ "$ASSUME_YES" != "1" ]; then
+      prompt_input "  Секрет вебхука [Enter = сгенерировать]: " TELEGRAM_SECRET_VALUE ""
+    fi
+    if [ -z "$TELEGRAM_SECRET_VALUE" ]; then
+      TELEGRAM_SECRET_VALUE="$(generate_webhook_secret)"
+    fi
+    log_ok "Параметры Telegram сохранены."
+  else
+    echo "  Telegram-бот не настроен — карточка Telegram в интерфейсе скрыта."
+  fi
+
   {
     echo "NODE_ENV=production"
     echo "PORT=${APP_PORT}"
@@ -835,6 +927,9 @@ if [ "$CONFIGURE_ENV" = "Y" ]; then
     echo "SMTP_PASS=$(format_env_val "$SMTP_PASS_VALUE")"
     echo "SMTP_FROM=$(format_env_val "$SMTP_FROM_VALUE")"
     echo "SMTP_SECURE=${SMTP_SECURE_VALUE}"
+    echo "TELEGRAM_BOT_TOKEN=$(format_env_val "$TELEGRAM_TOKEN_VALUE")"
+    echo "TELEGRAM_BOT_USERNAME=$(format_env_val "$TELEGRAM_USERNAME_VALUE")"
+    echo "TELEGRAM_WEBHOOK_SECRET=$(format_env_val "$TELEGRAM_SECRET_VALUE")"
   } > "$ENV_FILE"
   chmod 600 "$ENV_FILE"
   log_ok "Файл .env сформирован."
@@ -854,6 +949,21 @@ else
   ensure_env_key "$ENV_FILE" "LISTEN_HOST" "0.0.0.0"
   ensure_env_key "$ENV_FILE" "TRUST_PROXY" "0"
   ensure_env_key "$ENV_FILE" "SQLITE_DB_PATH" "/app/data/calendar_db.sqlite"
+  # Surfacing the keys makes the optional bot discoverable on old installs
+  # without ever overwriting a token the operator already provided.
+  ensure_env_key "$ENV_FILE" "TELEGRAM_BOT_TOKEN" ""
+  ensure_env_key "$ENV_FILE" "TELEGRAM_BOT_USERNAME" ""
+  ensure_env_key "$ENV_FILE" "TELEGRAM_WEBHOOK_SECRET" ""
+  # Explicit flags always win, so a bot can be added to a running server
+  # without re-running the whole questionnaire.
+  if [ -n "$TELEGRAM_TOKEN_IN" ]; then
+    set_env_key "$ENV_FILE" "TELEGRAM_BOT_TOKEN" "$TELEGRAM_TOKEN_VALUE"
+    set_env_key "$ENV_FILE" "TELEGRAM_BOT_USERNAME" "$TELEGRAM_USERNAME_VALUE"
+    if [ -n "$TELEGRAM_SECRET_VALUE" ]; then
+      set_env_key "$ENV_FILE" "TELEGRAM_WEBHOOK_SECRET" "$TELEGRAM_SECRET_VALUE"
+    fi
+    log_ok "Параметры Telegram записаны в .env."
+  fi
   if [ "$SKIP_SSL" = "1" ]; then
     # Switching an existing installation from Nginx/HTTPS to direct HTTP:
     # the app must be published on all interfaces and must not trust proxy
@@ -1213,6 +1323,32 @@ if [ -z "$FINAL_URL" ]; then
 fi
 
 # ------------------------------------------------------------------------------
+# Вебхук Telegram (необязательно)
+# ------------------------------------------------------------------------------
+# Telegram принимает вебхуки только по HTTPS. Если домен и сертификат уже есть,
+# регистрируем адрес сразу; иначе печатаем готовую команду для оператора.
+# Ошибка регистрации никогда не считается провалом установки.
+if [ -n "${TELEGRAM_TOKEN_VALUE:-}" ]; then
+  TELEGRAM_WEBHOOK_URL="${FINAL_URL%/}/api/telegram/webhook"
+  log_info "Регистрирую вебхук Telegram..."
+  if [[ "$FINAL_URL" != https://* ]]; then
+    log_warn "Telegram требует HTTPS — вебхук не зарегистрирован (сейчас ${FINAL_URL})."
+    echo "    После настройки домена выполните:"
+    echo "      curl -fsS \"https://api.telegram.org/bot${TELEGRAM_TOKEN_VALUE}/setWebhook\" \\"
+    echo "        -d \"url=https://ВАШ-ДОМЕН/api/telegram/webhook\" \\"
+    echo "        -d \"secret_token=${TELEGRAM_SECRET_VALUE}\""
+  elif "${SUDO[@]}" curl -fsS --max-time 20 "https://api.telegram.org/bot${TELEGRAM_TOKEN_VALUE}/setWebhook" \
+      -d "url=${TELEGRAM_WEBHOOK_URL}" \
+      -d "secret_token=${TELEGRAM_SECRET_VALUE}" >/dev/null 2>&1; then
+    log_ok "Вебхук Telegram зарегистрирован: ${TELEGRAM_WEBHOOK_URL}"
+  else
+    log_warn "Не удалось зарегистрировать вебхук автоматически (проверьте сеть). Повторите:"
+    echo "      curl -fsS \"https://api.telegram.org/bot${TELEGRAM_TOKEN_VALUE}/setWebhook\" \\"
+    echo "        -d \"url=${TELEGRAM_WEBHOOK_URL}\" -d \"secret_token=${TELEGRAM_SECRET_VALUE}\""
+  fi
+fi
+
+# ------------------------------------------------------------------------------
 # Итог
 # ------------------------------------------------------------------------------
 echo ""
@@ -1238,6 +1374,11 @@ echo -e "    • Просмотр логов:   ${YELLOW}cd ${INSTALL_DIR} && ${
 echo -e "    • Перезапуск:       ${YELLOW}cd ${INSTALL_DIR} && ${COMPOSE[*]} restart${NC}"
 echo -e "    • Обновление:       ${YELLOW}bash ${INSTALL_DIR}/update.sh${NC}"
 echo -e "    • Настройки почты:  ${YELLOW}nano ${INSTALL_DIR}/.env && cd ${INSTALL_DIR} && ${COMPOSE[*]} up -d${NC}"
+if [ -z "${TELEGRAM_TOKEN_VALUE:-}" ]; then
+  echo -e "    • Telegram-бот:     ${YELLOW}bash ${INSTALL_DIR}/install.sh --telegram-token ТОКЕН --telegram-username ИМЯ${NC}"
+else
+  echo -e "    • Telegram-бот:     ${YELLOW}nano ${INSTALL_DIR}/.env (TELEGRAM_BOT_TOKEN)${NC}"
+fi
 echo -e "    • Резервная копия:  ${YELLOW}bash ${INSTALL_DIR}/backup.sh${NC}"
 if [ -n "$DOMAIN_NAME" ] && [ "$SKIP_SSL" != "1" ]; then
   echo -e "    • Проверка SSL:     ${YELLOW}sudo certbot renew --dry-run${NC}"

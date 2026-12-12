@@ -293,6 +293,7 @@ export const apiClient = {
   async updateProfile(profile: {
     username?: string;
     display_name?: string;
+    email?: string | null;
     current_password?: string;
     bio?: string | null;
     birth_date?: string | null;
