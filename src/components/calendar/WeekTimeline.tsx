@@ -3,7 +3,13 @@ import { AlertTriangle, Pin } from "lucide-react";
 import type { CalendarConflict, CalendarItem } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
-import { HOUR_HEIGHT, hourHeightVars, hourSpan, layoutDay } from "../../utils/weekLayout.ts";
+import {
+  HOUR_HEIGHT,
+  hourHeightVars,
+  hourSpan,
+  layoutDay,
+  printHourHeightVars,
+} from "../../utils/weekLayout.ts";
 import {
   allDayItemsForDay,
   formatTimeRange,
@@ -102,7 +108,13 @@ export const WeekTimeline: React.FC<WeekTimelineProps> = ({
       className="overflow-hidden rounded-[24px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
       data-testid="week-timeline"
       aria-label={t.week}
-      style={hourHeightVars as React.CSSProperties}
+      style={
+        {
+          ...hourHeightVars,
+          // A 0–23 week is 229mm at screen scale; fit it to the sheet instead.
+          ...printHourHeightVars(maxHour - minHour + 1, 36, hasAllDay ? 100 : 56),
+        } as React.CSSProperties
+      }
     >
       <div className="no-scrollbar overflow-x-auto overscroll-x-contain">
         <div className="min-w-[724px] sm:min-w-[700px]">

@@ -54,7 +54,9 @@ export const CalendarSourcesCard: React.FC<CalendarSourcesCardProps> = ({
   onSync,
   onDelete,
 }) => {
-  const [open, setOpen] = useState(sources.length === 0);
+  // Collapsed on arrival: the calendar is the page, subscriptions are a
+  // setting. An empty form used to greet every visit before the schedule.
+  const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
   const [adding, setAdding] = useState(false);

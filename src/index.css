@@ -226,28 +226,14 @@ body,
     margin-top: 0.5rem !important;
   }
 
-  /* Own paper heading. It replaces the hidden screen toolbar and is not the
-     browser's URL/date footer. */
+  /* Paper carries the grid and nothing else: no heading, no signature line,
+     no "printed on" block, no legend. Every one of those used to cost a few
+     millimetres and pushed a six-row month onto a second sheet. */
   #classroom-print-header,
-  #my-calendar-print-header {
-    display: block !important;
-    margin: 0 0 2.5mm !important;
-    padding: 0 0 1.5mm !important;
-    break-after: avoid;
-    page-break-after: avoid;
-  }
-
-  /* The group/class name and the approval line live at the bottom of the one
-     printed sheet, like a signature block on a paper schedule. */
+  #my-calendar-print-header,
   #classroom-print-footer,
   #my-calendar-print-footer {
-    display: block !important;
-    margin: 3mm 0 0 !important;
-    padding: 1.5mm 0 0 !important;
-    break-inside: avoid;
-    break-before: avoid;
-    page-break-inside: avoid;
-    page-break-before: avoid;
+    display: none !important;
   }
 
   /* The wrappers around month/week grids are wide enough for a phone scroll. */
@@ -290,15 +276,18 @@ body,
   }
 
   /* The vertical grid is pixel-positioned in JS; on paper one hour is smaller
-     but the event titles keep their own font size. */
+     but the event titles keep their own font size. The components hand over
+     `--print-hour-height`, already fitted to the hour rows they render, so a
+     full 0–23 week is squeezed onto the sheet instead of starting a second
+     page; the fallbacks keep the old compact look when it is absent. */
   [data-testid="day-timeline"] {
-    --hour-height: 30px !important;
+    --hour-height: var(--print-hour-height, 30px) !important;
     --event-min-height: 22px !important;
   }
 
   [data-testid="week-timeline"],
   #week-grid {
-    --hour-height: 36px !important;
+    --hour-height: var(--print-hour-height, 36px) !important;
     --event-min-height: 24px !important;
   }
 
@@ -351,18 +340,28 @@ body,
     margin-top: 1px !important;
   }
 
-  /* Six month rows at 96px are 146mm: they leave room for both headings and
-     the body padding on a 210mm-high landscape sheet. */
-  @media (max-height: 260mm) {
-    #month-grid [class*="min-h-[112px]"] {
-      min-height: 88px !important;
-      padding: 4px !important;
-    }
+  /* One month is always six rows. Pinning each cell to 30mm (6 × 30 = 180mm)
+     plus the weekday strip keeps the whole month inside the ~194mm of paper
+     the body padding leaves on a landscape sheet, however busy a day is: the
+     cell clips instead of growing a seventh row on page two. The month view
+     caps a day at four chips, and four chips plus the day number fit 30mm. */
+  #month-grid [class*="min-h-[112px]"] {
+    min-height: 30mm !important;
+    height: 30mm !important;
+    max-height: 30mm !important;
+    padding: 2px 3px !important;
+    overflow: hidden !important;
+  }
 
-    #month-grid [class*="py-2.5"] {
-      padding-top: 4px !important;
-      padding-bottom: 4px !important;
-    }
+  #month-grid [class*="py-2.5"] {
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
+  }
+
+  /* The weekday strip is part of the grid, not decoration: it stays, but
+     compact. */
+  #month-grid [class*="text-[11px]"][class*="uppercase"] {
+    font-size: 9px !important;
   }
 
   [data-testid="day-timeline"] [data-testid="day-item"],

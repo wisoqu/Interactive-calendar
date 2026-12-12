@@ -670,8 +670,6 @@ export interface Translations {
   custom_status_placeholder: string;
   status_updated: string;
   chat_profanity_warning: string;
-  print_signature: string;
-  print_date: string;
   board_view_files: string;
   board_link_handle: string;
   board_link_saved: string;

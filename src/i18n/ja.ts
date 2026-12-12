@@ -661,8 +661,6 @@ export const ja: Translations = {
   custom_status_placeholder: '例：学級委員、アシスタント…',
   status_updated: '役割表示を更新しました。',
   chat_profanity_warning: 'メッセージから不適切な語を {n} 件削除しました。',
-  print_signature: '責任者の署名',
-  print_date: '署名日',
   board_view_files: 'ファイル',
   board_link_handle: '別の付箋とつなぐ',
   board_link_saved: 'つながりを作成しました。',

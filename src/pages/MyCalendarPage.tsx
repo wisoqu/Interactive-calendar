@@ -2,15 +2,15 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CalendarDays,
-  CalendarPlus,
   CalendarRange,
   ChevronLeft,
   ChevronRight,
   Download,
+  FileUp,
+  Import,
   Plus,
   Printer,
   RefreshCw,
-  Upload,
   Sparkles,
 } from "lucide-react";
 import { useAuth } from "../store/AuthContext.tsx";
@@ -427,76 +427,74 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
 
   return (
     <div className="space-y-3 sm:space-y-4">
-      {/* Paper heading: the screen toolbar is hidden, the date range is not */}
-      <div
-        id="my-calendar-print-header"
-        className="hidden break-inside-avoid border-b border-zinc-300 pb-2 print:block"
-      >
-        <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
-          {t.my_calendar}
-        </p>
-        <p className="mt-0.5 text-[13px] font-extrabold capitalize tracking-tight text-black">{title}</p>
-        <p className="mt-0.5 text-[10px] font-bold text-zinc-600">
-          {view === "day" ? t.day : t.week}
-        </p>
-      </div>
-
-      {/* Page heading */}
+      {/* Page heading. One quiet capsule of secondary actions and one primary
+          button: five equally loud pills in a row read as noise. Every control
+          keeps its accessible name, and the icons say what they do. */}
       <div className="flex items-start justify-between gap-3 print:hidden">
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 sm:text-xl">
-            <CalendarDays className="h-5 w-5 shrink-0 text-zinc-400 dark:text-zinc-500" />
-            {t.my_calendar}
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900">
+              <CalendarDays className="h-4 w-4" />
+            </span>
+            <span className="truncate">{t.my_calendar}</span>
           </h1>
-          <p className="mt-0.5 hidden text-xs text-zinc-500 dark:text-zinc-400 sm:block">
+          <p className="mt-1 hidden text-xs text-zinc-500 dark:text-zinc-400 sm:block">
             {t.my_calendar_subtitle}
           </p>
         </div>
+
         <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            id="calendar-download-quick"
-            type="button"
-            onClick={() => void handleQuickFeedDownload()}
-            disabled={feedDownloadBusy}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
-            title={t.calendar_download}
-            aria-label={t.calendar_download}
+          <div
+            id="my-calendar-tools"
+            className="inline-flex items-center rounded-full border border-zinc-200 bg-white p-0.5 shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
           >
-            <Download className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">{t.calendar_download}</span>
-          </button>
-          <button
-            id="ics-import-open"
-            type="button"
-            onClick={() => setIcsOpen(true)}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
-            title={t.ics_import_title}
-            aria-label={t.ics_import_title}
-          >
-            <CalendarPlus className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">{t.ics_import_short}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:px-3 print:hidden"
-            title={t.schedule_import}
-            aria-label={t.schedule_import}
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">{t.schedule_import}</span>
-          </button>
-          <button
-            id="print-my-calendar-btn"
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 text-xs font-bold text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:min-h-10 sm:px-3 print:hidden"
-            title={t.print_schedule}
-            aria-label={t.print_schedule}
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{t.print_schedule}</span>
-          </button>
+            <button
+              id="calendar-download-quick"
+              type="button"
+              onClick={() => void handleQuickFeedDownload()}
+              disabled={feedDownloadBusy}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50 sm:h-9 sm:w-9"
+              title={t.calendar_download}
+              aria-label={t.calendar_download}
+            >
+              <Download className="h-4 w-4" />
+            </button>
+            <button
+              id="ics-import-open"
+              type="button"
+              onClick={() => setIcsOpen(true)}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50 sm:h-9 sm:w-9"
+              title={t.ics_import_title}
+              aria-label={t.ics_import_title}
+            >
+              <Import className="h-4 w-4" />
+            </button>
+            <button
+              id="schedule-import-open"
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50 sm:h-9 sm:w-9"
+              title={t.schedule_import}
+              aria-label={t.schedule_import}
+            >
+              <FileUp className="h-4 w-4" />
+            </button>
+            <span
+              className="mx-0.5 h-5 w-px bg-zinc-200 dark:bg-zinc-700"
+              aria-hidden="true"
+            />
+            <button
+              id="print-my-calendar-btn"
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-50 sm:h-9 sm:w-9"
+              title={t.print_schedule}
+              aria-label={t.print_schedule}
+            >
+              <Printer className="h-4 w-4" />
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => openEditor(anchor, new Date().getHours())}
@@ -762,27 +760,6 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
           }}
         />
       )}
-
-      <div
-        id="my-calendar-print-footer"
-        className="hidden break-inside-avoid border-t border-zinc-400 pt-2 print:block"
-      >
-        <div className="flex items-end justify-between gap-6">
-          <div className="min-w-0">
-            <p className="text-[9px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
-              {t.my_calendar}
-            </p>
-            <p className="mt-0.5 truncate text-sm font-extrabold text-black">{title}</p>
-            <p className="text-[10px] font-semibold text-zinc-600">
-              {view === "day" ? t.day : t.week}
-            </p>
-          </div>
-          <div className="shrink-0 text-[10px] font-semibold text-zinc-700">
-            <p>{t.print_signature}: ______________________</p>
-            <p className="mt-1.5">{t.print_date}: «____» ____________ 20___</p>
-          </div>
-        </div>
-      </div>
 
       {view === "day" && dayItems.length === 0 && (
         <div className="flex flex-wrap gap-2 print:hidden">

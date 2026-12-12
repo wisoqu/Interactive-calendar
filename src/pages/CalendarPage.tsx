@@ -493,28 +493,6 @@ export const CalendarPage: React.FC = () => {
     );
   }
 
-  const printViewLabel = {
-    grid: t.month,
-    week: t.week,
-    agenda: t.agenda,
-    list: t.list,
-  }[viewMode];
-  const printPeriodLabel =
-    viewMode === "grid"
-      ? // getMonthName already includes the year.
-        getMonthName(currentDate, lang)
-      : viewMode === "list"
-        ? // The list is not tied to the visible week; label its active filter.
-          { upcoming: t.upcoming, all: t.all_events, past: t.past }[listFilter]
-        : `${weekDays[0].toLocaleDateString(locale, {
-            day: "numeric",
-            month: "short",
-          })} – ${weekDays[6].toLocaleDateString(locale, {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-          })}`;
-
   const viewButtonClass = (mode: ViewMode) =>
     `calendar-view-tab flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-bold transition-colors sm:min-h-0 sm:rounded-full sm:px-3 sm:text-xs ${
       viewMode === mode
@@ -524,19 +502,6 @@ export const CalendarPage: React.FC = () => {
 
   return (
     <div id="calendar-view-container" className="space-y-6 py-2">
-      {/* Paper heading: only the selected grid and its date range belong on paper */}
-      <div
-        id="classroom-print-header"
-        className="hidden break-inside-avoid border-b border-zinc-300 pb-2 print:block"
-      >
-        <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
-          {t.classroom_events}
-        </p>
-        <p className="mt-0.5 text-[13px] font-extrabold tracking-tight text-black">
-          {printPeriodLabel} · {printViewLabel}
-        </p>
-      </div>
-
       <div className="flex flex-col gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800 sm:flex-row sm:items-end sm:justify-between print:hidden">
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0">
@@ -828,33 +793,6 @@ export const CalendarPage: React.FC = () => {
         />
       )}
 
-      </div>
-
-      <div
-        id="classroom-print-footer"
-        className="hidden break-inside-avoid border-t border-zinc-400 pt-2 print:block"
-      >
-        <div className="flex items-end justify-between gap-6">
-          <div className="min-w-0">
-            <p className="text-[9px] font-extrabold uppercase tracking-[0.18em] text-zinc-500">
-              {t.classroom_events}
-            </p>
-            <p className="mt-0.5 truncate text-sm font-extrabold text-black">
-              {currentClassroom.name}
-            </p>
-            <p className="text-[10px] font-semibold text-zinc-600">
-              {printPeriodLabel} · {printViewLabel}
-            </p>
-          </div>
-          <div className="shrink-0 text-[10px] font-semibold text-zinc-700">
-            <p>
-              {t.print_signature}: ______________________
-            </p>
-            <p className="mt-1.5">
-              {t.print_date}: «____» ____________ 20___
-            </p>
-          </div>
-        </div>
       </div>
 
       <CalendarFeedCard collapsible />

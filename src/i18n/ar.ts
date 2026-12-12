@@ -661,8 +661,6 @@ export const ar: Translations = {
   custom_status_placeholder: 'الحالة: مندوب الصف، مساعد…',
   status_updated: 'تم تحديث الحالة.',
   chat_profanity_warning: 'تم حذف كلمات نابية من الرسالة: {n}.',
-  print_signature: 'توقيع المسؤول',
-  print_date: 'تاريخ التوقيع',
   board_view_files: 'الملفات',
   board_link_handle: 'ربط بملاحظة أخرى',
   board_link_saved: 'تم إنشاء الرابط.',

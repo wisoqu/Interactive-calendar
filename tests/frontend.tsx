@@ -419,7 +419,7 @@ async function main() {
     window.matchMedia = originalMatchMedia;
   });
 
-  await step("Printing is landscape, marginless and keeps the selected calendar view", () => {
+  await step("Printing is landscape, marginless and prints the grid only", () => {
     const read = (file: string) => fs.readFileSync(path.join(process.cwd(), file), "utf8");
     const css = read("src/index.css");
     const pageStart = css.indexOf("\n@page {");
@@ -433,18 +433,38 @@ async function main() {
       /body\s*\{[\s\S]*?padding:\s*6mm 8mm !important/,
       "body padding restores a printable margin after the page margin is zeroed"
     );
+
+    // "удали все знаки и обозначения, оставь только сетку календаря"
     assert.match(
       css,
-      /#classroom-print-footer,\s*#my-calendar-print-footer\s*\{[\s\S]*?display:\s*block !important/,
-      "the class name and signature block print at the bottom"
+      /#classroom-print-header,\s*#my-calendar-print-header,\s*#classroom-print-footer,\s*#my-calendar-print-footer\s*\{[\s\S]*?display:\s*none !important/,
+      "paper carries no heading, signature or date block"
     );
+    const calendar = read("src/pages/CalendarPage.tsx");
+    const personal = read("src/pages/MyCalendarPage.tsx");
+    assert.doesNotMatch(calendar, /classroom-print-(header|footer)/, "the class sheet is the grid alone");
+    assert.doesNotMatch(personal, /my-calendar-print-(header|footer)/, "the personal sheet is the grid alone");
+    assert.doesNotMatch(calendar + personal, /print_signature|print_date/, "no signature/date lines remain");
+
+    // One sheet: a month is six fixed rows, the timelines shrink their hour.
     assert.match(
       css,
-      /#classroom-print-header,\s*#my-calendar-print-header\s*\{[\s\S]*?display:\s*block !important/,
-      "the two calendar pages own their paper heading"
+      /#month-grid \[class\*="min-h-\[112px\]\"\][\s\S]*?height:\s*30mm !important;[\s\S]*?max-height:\s*30mm !important;/,
+      "six month rows are pinned to the sheet and a busy day clips its own cell"
     );
-    assert.match(css, /#month-grid \[class\*="min-h-\[112px\]"\][\s\S]*?min-height:\s*88px !important/);
-    assert.match(css, /@media \(max-height: 260mm\)/, "the month grid tightens on a short sheet");
+    assert.match(css, /--hour-height:\s*var\(--print-hour-height, 36px\)/, "the week grid prints on the fitted hour");
+    assert.match(css, /--hour-height:\s*var\(--print-hour-height, 30px\)/, "the day grid prints on the fitted hour");
+    for (const view of ["DayTimeline", "WeekTimeline", "WeekGridView"]) {
+      assert.match(
+        read(`src/components/calendar/${view}.tsx`),
+        /printHourHeightVars\(maxHour - minHour \+ 1/,
+        `${view} hands the printer a height that fits one sheet`
+      );
+    }
+    const layout = read("src/utils/weekLayout.ts");
+    assert.match(layout, /PRINT_SHEET_MM = 194/, "the paper budget is a landscape sheet minus its padding");
+    assert.match(layout, /"--print-hour-height"/, "the fitted hour travels as an inert print-only variable");
+
     assert.match(
       css,
       /\.print\\:hidden\s*\{[\s\S]*?display:\s*none !important/,
@@ -460,23 +480,11 @@ async function main() {
     const day = read("src/components/calendar/DayTimeline.tsx");
     assert.match(day, /<p[^>]*print:hidden[^>]*>\s*\{t\.no_events_day_hint\}/, "the empty-day hint is a screen-only action");
 
-    const calendar = read("src/pages/CalendarPage.tsx");
-    assert.match(calendar, /viewMode === "list"[\s\S]{0,180}t\.upcoming, all: t\.all_events, past: t\.past/, "list print heading follows its filter, not a week range");
-    assert.match(calendar, /filter=\{listFilter\}/, "the printed list heading and visible filter share one state");
     assert.match(calendar, /id="print-calendar-btn"/);
-    assert.match(calendar, /id="classroom-print-footer"/);
-    assert.match(calendar, /\{t\.print_signature\}: ______________________/);
-    const personal = read("src/pages/MyCalendarPage.tsx");
-    assert.match(personal, /id="my-calendar-print-footer"/);
-    assert.match(personal, /\{t\.print_date\}:/);
+    assert.match(calendar, /filter=\{listFilter\}/, "the printed list heading and visible filter share one state");
     assert.match(personal, /id="print-my-calendar-btn"/, "personal calendar can print from a phone");
-    assert.match(
-      personal,
-      /id="print-my-calendar-btn"[\s\S]*?<span className="hidden sm:inline">/,
-      "the phone print control stays an icon with an accessible label"
-    );
+    assert.match(personal, /aria-label=\{t\.print_schedule\}/, "the print control keeps an accessible name");
     assert.match(personal, /dayItems\.length === 0[\s\S]{0,120}print:hidden/, "empty-day actions are not printed");
-    assert.match(personal, /aria-label=\{t\.print_schedule\}/);
   });
 
   await step("Week agenda groups events by day and shows type/audience badges", async () => {
@@ -1374,6 +1382,31 @@ async function main() {
     assert.match(personalPage, /createCalendarFeed\(false\)/, "the download creates the feed when it does not exist yet");
     assert.match(personalPage, /download=1/);
 
+    // A calm header: secondary actions live in one icon capsule, one button is primary.
+    assert.match(
+      personalPage,
+      /id="my-calendar-tools"[\s\S]{0,2600}?id="print-my-calendar-btn"/,
+      "download, imports and print share one quiet tool capsule"
+    );
+    assert.match(personalPage, /id="my-calendar-tools"[\s\S]{0,900}?id="ics-import-open"/);
+    assert.match(personalPage, /id="schedule-import-open"/);
+    for (const id of ["calendar-download-quick", "ics-import-open", "schedule-import-open", "print-my-calendar-btn"]) {
+      assert.match(
+        personalPage,
+        new RegExp(`id="${id}"[\\s\\S]{0,700}?aria-label=\\{t\\.[a-z_]+\\}`),
+        `${id} is an icon with an accessible name`
+      );
+    }
+    assert.doesNotMatch(
+      personalPage,
+      /<span className="hidden (?:sm|lg):inline">\{t\.(?:calendar_download|ics_import_short|schedule_import|print_schedule)\}/,
+      "no row of labelled secondary pills above the calendar"
+    );
+
+    const sourcesCard = read("src/components/calendar/CalendarSourcesCard.tsx");
+    assert.match(sourcesCard, /useState\(false\)/, "subscriptions start collapsed instead of showing an empty form");
+    assert.doesNotMatch(sourcesCard, /useState\(sources\.length === 0\)/);
+
     const app = read("src/App.tsx");
     assert.match(app, /id="mobile-bottom-nav"/, "phone navigation is thumb reachable");
     assert.match(app, /pb-\[calc\(5\.25rem\+env\(safe-area-inset-bottom\)\)\]/, "content clears the bottom bar");
@@ -1805,8 +1838,34 @@ async function main() {
     await view.unmount();
   });
 
-  assert.equal(passed, 32);
-  console.log("\nALL 32 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  await step("Calendar subscriptions stay collapsed until the page asks for them", async () => {
+    const { CalendarSourcesCard } = await import("../src/components/calendar/CalendarSourcesCard.tsx");
+    const view = await render(
+      <CalendarSourcesCard
+        sources={[]}
+        lang="en"
+        t={en}
+        onAdd={async () => undefined}
+        onSync={async () => undefined}
+        onDelete={async () => undefined}
+      />
+    );
+    assert.equal(
+      container.querySelector("#ics-url"),
+      null,
+      "an empty subscription form no longer greets every visit"
+    );
+    const toggle = container.querySelector('button[aria-expanded="false"]');
+    assert.ok(toggle, "the block still advertises itself with one calm line");
+    await act(async () => {
+      (toggle as HTMLElement).dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.ok(container.querySelector("#ics-url"), "one tap opens the form");
+    await view.unmount();
+  });
+
+  assert.equal(passed, 33);
+  console.log("\nALL 33 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

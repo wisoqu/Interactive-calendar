@@ -907,7 +907,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 714);
+      assert.equal(referenceKeys.length, 712);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];

@@ -8,7 +8,13 @@ import {
   getWeekHourSlots,
   isTodayDate,
 } from "../../utils/calendarDate.ts";
-import { HOUR_HEIGHT, hourHeightVars, hourSpan, layoutDay } from "../../utils/weekLayout.ts";
+import {
+  HOUR_HEIGHT,
+  hourHeightVars,
+  hourSpan,
+  layoutDay,
+  printHourHeightVars,
+} from "../../utils/weekLayout.ts";
 import { localeFor } from "../../i18n/languages.ts";
 import { eventColorOption } from "../../utils/eventColors.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
@@ -98,7 +104,13 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
         <div
           id="week-grid"
           className="overflow-hidden rounded-[28px] border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
-          style={hourHeightVars as React.CSSProperties}
+          style={
+            {
+              ...hourHeightVars,
+              // The printed week keeps all its hours on the one landscape sheet.
+              ...printHourHeightVars(maxHour - minHour + 1, 36, 56),
+            } as React.CSSProperties
+          }
         >
       <div className="min-w-[760px]">
         <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-zinc-200 bg-gradient-to-b from-zinc-50 to-zinc-100/70 dark:border-zinc-700 dark:from-zinc-800 dark:to-zinc-800/60">
