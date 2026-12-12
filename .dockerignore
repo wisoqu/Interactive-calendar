@@ -31,6 +31,7 @@ README.md
 install.sh
 backup.sh
 docker-compose.yml
+scripts
 
 # Logs & editor metadata
 *.log
