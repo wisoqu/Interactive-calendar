@@ -17,16 +17,16 @@
 
 | Строка | Что делает | Что качает |
 | :--- | :--- | :--- |
-| `Dockerfile:37` | `apk add --no-cache python3 make` | мелкие пакеты, секунды |
-| `Dockerfile:38` | `apk add --no-cache gcc` | `gcc`, `binutils`, `musl-dev`, `libgcc-static` и зависимости |
-| `Dockerfile:39` | `apk add --no-cache g++` | `libstdc++-dev`, `g++`, `zstd-libs` |
-| `Dockerfile:44-50` | `npm ci` | компиляция `better-sqlite3` под musl |
-| `Dockerfile:53` | `npm run build && npm prune --omit=dev` | сборка фронтенда и сервера |
+| `Dockerfile:42` | `apk add --no-cache python3 make` | мелкие пакеты, секунды |
+| `Dockerfile:43` | `apk add --no-cache gcc` | `gcc`, `binutils`, `musl-dev`, `libgcc-static` и зависимости |
+| `Dockerfile:44` | `apk add --no-cache g++` | `libstdc++-dev`, `g++`, `zstd-libs` |
+| `Dockerfile:49-54` | `npm ci` | компиляция `better-sqlite3` под musl |
+| `Dockerfile:57-58` | `COPY . .` и `npm run build && npm prune --omit=dev` | сборка фронтенда и сервера |
 
 Важные следствия:
 
-* На шагах 37–39 **не выполняется ни одна строка кода приложения** и даже не
-  копируется исходный код (`COPY . .` идёт позже, строка 52). Ошибка в коде
+* На шагах 42–44 **не выполняется ни одна строка кода приложения** и даже не
+  копируется исходный код (`COPY . .` идёт позже, строка 57). Ошибка в коде
   проекта на этот шаг влиять не может.
 * Пакеты качаются с `dl-cdn.alpinelinux.org` — это сеть CDN, а не ваш сервер и
   не репозиторий проекта.
@@ -58,8 +58,8 @@ BuildKit сохраняет в кэш **только полностью заве
 В репозитории это уже поддержано:
 
 * `Dockerfile:16`, `Dockerfile:21` — аргумент сборки `ALPINE_MIRROR`;
-* `Dockerfile:26-29` — замена хоста в `/etc/apk/repositories`;
-* `docker-compose.yml:4-12` — аргумент передаётся из `.env`.
+* `Dockerfile:26-34` — замена префикса `scheme://host/alpine` в `/etc/apk/repositories`;
+* `docker-compose.yml:6-12` — аргумент передаётся из `.env`.
 
 ### Шаг 1. Узнать, какое зеркало быстрее именно с вашего сервера
 
