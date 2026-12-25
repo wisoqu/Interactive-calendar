@@ -11,6 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:install": "bash tests/install-sim.sh",
+    "schema:dump": "tsx scripts/dump-schema.ts",
     "check": "npm run lint && npm test && npm run test:install && npm run build",
     "docker:build": "docker build -t interactive-calendar:local .",
     "docker:up": "docker compose up -d --build",

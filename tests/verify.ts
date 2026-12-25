@@ -9,7 +9,8 @@ import Database from "better-sqlite3";
 import { createServerApp, hashPassword, verifyPassword } from "../server.ts";
 import { cleanupExpiredAuthRecords } from "../server/db.ts";
 import { runDueReminders } from "../server/reminders.ts";
-import { runBirthdayNotifications } from "../server/birthdays.ts";
+import { runBirthdayNotifications, type BirthdayNotificationOptions } from "../server/birthdays.ts";
+import { birthdayDateForYear, isLeapYear, nextCalendarDate } from "../server/birthdayDates.ts";
 import { cleanupExpiredImages } from "../server/images.ts";
 import { filterProfanity } from "../server/profanity.ts";
 import type { RateLimitConfig } from "../server/types.ts";
@@ -293,6 +294,21 @@ async function runAllTests() {
       validateNewPassword("OwnerAccount", { email: "owneraccount@school.ru" })?.code,
       "PASSWORD_TOO_WEAK"
     );
+  });
+
+  await runStep("Annual birthday projection handles leap days and century rules", () => {
+    assert.equal(isLeapYear(2024), true);
+    assert.equal(isLeapYear(2027), false);
+    assert.equal(isLeapYear(2000), true, "divisible by 400 is a leap year");
+    assert.equal(isLeapYear(2100), false, "a century is not a leap year unless divisible by 400");
+
+    assert.equal(birthdayDateForYear("02-29", 2027), "2027-02-28", "Feb 29 falls back to Feb 28");
+    assert.equal(birthdayDateForYear("02-29", 2028), "2028-02-29", "Feb 29 stays in a leap year");
+    assert.equal(birthdayDateForYear("02-29", 2100), "2100-02-28");
+    assert.equal(birthdayDateForYear("12-31", 2027), "2027-12-31", "an ordinary date is untouched");
+
+    assert.equal(nextCalendarDate("2027-02-28"), "2027-03-01", "exclusive DTEND crosses the month");
+    assert.equal(nextCalendarDate("2027-12-31"), "2028-01-01", "exclusive DTEND crosses the year");
   });
 
   await runStep("Multi-day event overlap, dynamic week hour expansion & conflict check", () => {
@@ -1447,7 +1463,76 @@ async function runAllTests() {
       srv.db.prepare("DELETE FROM sessions WHERE id = ?").run("sid_bad_expiry");
     });
 
-    await runStep("Classroom creation, non-member isolation & invite joining", async () => {
+    await runStep("Hostile JSON and SQL-shaped input is rejected without leaks", async () => {
+    const probeJar = new CookieJar();
+    const reg = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+      jar: probeJar,
+      body: { username: "hostile_probe", password: "CorrectHorseBattery42!" },
+    });
+    assert.equal(reg.status, 201);
+    const group = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+      jar: probeJar,
+      body: { name: "Hostile probe group" },
+    });
+    assert.equal(group.status, 201);
+    const classroomId = group.data.id as string;
+
+    // Prototype pollution must never reach Object.prototype, whatever the parser does.
+    const polluted = await fetch(`${srv.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: '{"__proto__":{"polluted":true},"username":"hostile_probe","password":"nope"}',
+    });
+    assert.ok(
+      polluted.status === 400 || polluted.status === 401,
+      `polluted login answered ${polluted.status}`
+    );
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
+
+    const ctorPollution = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+      jar: probeJar,
+      body: { name: "x", constructor: { prototype: { polluted: true } } },
+    });
+    assert.equal(ctorPollution.status, 400, "unknown fields are rejected");
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
+
+    // Wrong types are validation errors, never crashes.
+    const badName = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+      jar: probeJar,
+      body: { name: { $ne: null } },
+    });
+    assert.equal(badName.status, 400);
+
+    // SQL-shaped identifiers are bound as parameters, so they just do not match.
+    const injectedId = await apiRequest(
+      srv.baseUrl,
+      "GET",
+      `/api/classrooms/${encodeURIComponent("cr_x' OR '1'='1")}/events`,
+      { jar: probeJar }
+    );
+    assert.ok(
+      injectedId.status >= 400 && injectedId.status < 500,
+      `injected classroom id answered ${injectedId.status}`
+    );
+    assert.equal(injectedId.data.code === "INTERNAL_ERROR", false);
+    assert.equal(/sqlite|sql syntax/i.test(JSON.stringify(injectedId.data)), false);
+
+    const injectedSearch = await apiRequest(
+      srv.baseUrl,
+      "GET",
+      `/api/classrooms?search=${encodeURIComponent("' OR 1=1 --")}`,
+      { jar: probeJar }
+    );
+    assert.equal(injectedSearch.status, 200);
+    assert.ok(Array.isArray(injectedSearch.data));
+    assert.equal(
+      (injectedSearch.data as Array<{ id: string }>).every((room) => room.id === classroomId),
+      true,
+      "search must not widen the result set"
+    );
+  });
+
+  await runStep("Classroom creation, non-member isolation & invite joining", async () => {
       const createRes = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
         jar: ownerJar,
         headers: { Origin: srv.baseUrl },
@@ -5775,119 +5860,137 @@ async function runAllTests() {
       assert.ok(pngBase64.length > 50);
     });
 
-    await runStep("Birthday reminders reach group peers one week before, once per year", async () => {
-      const birthdayJar = new CookieJar();
-      const peerJar = new CookieJar();
-      const birthdayUser = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        jar: birthdayJar,
-        body: { username: "birthday_owner", password: "CorrectHorseBattery42!" },
+    await runStep("Birthday reminders are leap-aware, year-safe and idempotent", async () => {
+      // Own database: other steps also store birth dates, and a shared ledger
+      // would make these counts depend on the order of the suite.
+      const bdaySrv = await startTestServer(path.join(tmpDir, "birthday_schedule.sqlite"), {
+        enableRateLimit: false,
       });
-      assert.equal(birthdayUser.status, 201);
-      await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
-        jar: peerJar,
-        body: { username: "birthday_peer", password: "CorrectHorseBattery42!" },
-      });
+      try {
+        const pass = (at: Date, options: BirthdayNotificationOptions = {}) =>
+          runBirthdayNotifications(bdaySrv.db, at, { timeZone: "UTC", notifyHour: 0, ...options });
 
-      const now = new Date();
-      const target = new Date(
-        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 7)
-      );
-      const month = String(target.getUTCMonth() + 1).padStart(2, "0");
-      const day = String(target.getUTCDate()).padStart(2, "0");
-      const setBirthday = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
-        jar: birthdayJar,
-        body: { birth_date: `2000-${month}-${day}` },
-      });
-      assert.equal(setBirthday.status, 200);
-      assert.equal(setBirthday.data.birthday_visible, true);
+        const ledger = (userId: string, year: number) =>
+          (
+            bdaySrv.db
+              .prepare(
+                "SELECT COUNT(*) AS count FROM birthday_notifications WHERE birthday_user_id = ? AND year = ?"
+              )
+              .get(userId, year) as { count: number }
+          ).count;
 
-      const group = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
-        jar: birthdayJar,
-        body: { name: "Birthday group" },
-      });
-      assert.equal(group.status, 201);
-      const joined = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
-        jar: peerJar,
-        body: { invite_code: group.data.invite_code },
-      });
-      assert.equal(joined.status, 200);
+        // Owner with a birthday + one group peer who should be notified.
+        const createPair = async (name: string, birthDate: string) => {
+          const ownerJar = new CookieJar();
+          const peerJar = new CookieJar();
+          const owner = await apiRequest(bdaySrv.baseUrl, "POST", "/api/auth/register", {
+            jar: ownerJar,
+            body: { username: name, password: "CorrectHorseBattery42!" },
+          });
+          assert.equal(owner.status, 201);
+          const peer = await apiRequest(bdaySrv.baseUrl, "POST", "/api/auth/register", {
+            jar: peerJar,
+            body: { username: `${name}_peer`, password: "CorrectHorseBattery42!" },
+          });
+          assert.equal(peer.status, 201);
+          const patched = await apiRequest(bdaySrv.baseUrl, "PATCH", "/api/auth/me", {
+            jar: ownerJar,
+            body: { birth_date: birthDate },
+          });
+          assert.equal(patched.status, 200);
+          assert.equal(patched.data.birth_date, birthDate);
+          assert.equal(patched.data.birthday_visible, true);
+          const group = await apiRequest(bdaySrv.baseUrl, "POST", "/api/classrooms", {
+            jar: ownerJar,
+            body: { name: `${name} group` },
+          });
+          assert.equal(group.status, 201);
+          const joined = await apiRequest(bdaySrv.baseUrl, "POST", "/api/classrooms/join", {
+            jar: peerJar,
+            body: { invite_code: group.data.invite_code },
+          });
+          assert.equal(joined.status, 200);
+          return { ownerJar, peerJar, ownerId: owner.data.id as string };
+        };
 
-      // Before the local morning hour the scheduler must stay silent, even on
-      // the day exactly one week before the birthday.
-      const earlyPass = await runBirthdayNotifications(
-        srv.db,
-        new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 3)),
-        { timeZone: "UTC", notifyHour: 9 }
-      );
-      assert.equal(earlyPass.birthdays, 0);
-      assert.equal(earlyPass.recipients, 0);
+        // A. Exactly one week before, after the local morning hour, once per year.
+        const basic = await createPair("bday_basic", "2000-12-05");
+        const early = await pass(new Date(Date.UTC(2026, 10, 28, 3)), { notifyHour: 9 });
+        assert.equal(early.birthdays, 0, "before the local morning hour nothing is sent");
+        assert.equal(early.recipients, 0);
 
-      const firstPass = await runBirthdayNotifications(srv.db, now, {
-        timeZone: "UTC",
-        notifyHour: 0,
-      });
-      assert.equal(firstPass.birthdays, 1);
-      assert.equal(firstPass.recipients, 1);
-      assert.equal(
-        (
-          srv.db
-            .prepare(
-              "SELECT COUNT(*) AS count FROM birthday_notifications WHERE birthday_user_id = ?"
-            )
-            .get(birthdayUser.data.id) as { count: number }
-        ).count,
-        1
-      );
+        const first = await pass(new Date(Date.UTC(2026, 10, 28, 12)), { notifyHour: 9 });
+        assert.equal(first.birthdays, 1);
+        assert.equal(first.recipients, 1);
+        assert.equal(first.email, 0, "tests run without SMTP");
+        assert.equal(ledger(basic.ownerId, 2026), 1);
 
-      // The same day must not notify peers twice, even after a restart.
-      const secondPass = await runBirthdayNotifications(srv.db, now, {
-        timeZone: "UTC",
-        notifyHour: 0,
-      });
-      assert.equal(secondPass.birthdays, 0);
-      assert.equal(secondPass.recipients, 0);
-      assert.equal(
-        (
-          srv.db
-            .prepare(
-              "SELECT COUNT(*) AS count FROM birthday_notifications WHERE birthday_user_id = ?"
-            )
-            .get(birthdayUser.data.id) as { count: number }
-        ).count,
-        1
-      );
+        const repeated = await pass(new Date(Date.UTC(2026, 10, 28, 18)), { notifyHour: 9 });
+        assert.equal(repeated.birthdays, 0, "a restart on the same day must not notify twice");
+        assert.equal(repeated.recipients, 0);
+        assert.equal(ledger(basic.ownerId, 2026), 1);
 
-      // A Feb 29 birthday is observed on Feb 28 in a non-leap year; its
-      // reminder therefore goes out on Feb 21.
-      const leapBirthday = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
-        jar: birthdayJar,
-        body: { birth_date: "2000-02-29" },
-      });
-      assert.equal(leapBirthday.status, 200);
-      const tooEarlyForLeap = await runBirthdayNotifications(
-        srv.db,
-        new Date(Date.UTC(2027, 1, 20, 12)),
-        { timeZone: "UTC", notifyHour: 0 }
-      );
-      assert.equal(tooEarlyForLeap.birthdays, 0);
-      const fallbackPass = await runBirthdayNotifications(
-        srv.db,
-        new Date(Date.UTC(2027, 1, 21, 12)),
-        { timeZone: "UTC", notifyHour: 0 }
-      );
-      assert.equal(fallbackPass.birthdays, 1);
-      assert.equal(fallbackPass.recipients, 1);
-      assert.equal(fallbackPass.email, 0);
-      assert.equal(
-        (
-          srv.db
-            .prepare(
-              "SELECT COUNT(*) AS count FROM birthday_notifications WHERE birthday_user_id = ? AND year = 2027"
-            )
-            .get(birthdayUser.data.id) as { count: number }
-        ).count,
-        1
-      );
+        const tooLate = await pass(new Date(Date.UTC(2026, 10, 29, 12)));
+        assert.equal(tooLate.birthdays, 0, "the reminder window is a single day");
+
+        // B. Year boundary: a Jan 1 birthday is announced on Dec 25 of the year before.
+        const newYear = await createPair("bday_new_year", "2000-01-01");
+        const december = await pass(new Date(Date.UTC(2026, 11, 25, 12)));
+        assert.equal(december.birthdays, 1);
+        assert.equal(ledger(newYear.ownerId, 2027), 1, "the ledger stores the birthday year");
+        assert.equal(ledger(newYear.ownerId, 2026), 0);
+
+        // C. Feb 29 in a non-leap year is observed on Feb 28, so the reminder is Feb 21.
+        const leap = await createPair("bday_leap", "2000-02-29");
+        const tooEarlyForLeap = await pass(new Date(Date.UTC(2027, 1, 20, 12)));
+        assert.equal(tooEarlyForLeap.birthdays, 0);
+        const fallback = await pass(new Date(Date.UTC(2027, 1, 21, 12)));
+        assert.equal(fallback.birthdays, 1);
+        assert.equal(fallback.recipients, 1);
+        assert.equal(ledger(leap.ownerId, 2027), 1);
+        const fallbackRepeated = await pass(new Date(Date.UTC(2027, 1, 21, 20)));
+        assert.equal(fallbackRepeated.birthdays, 0);
+
+        // D. In a leap year the same birthday stays on Feb 29, so the reminder is Feb 22.
+        const leapYearEarly = await pass(new Date(Date.UTC(2028, 1, 21, 12)));
+        assert.equal(leapYearEarly.birthdays, 0, "Feb 29 must not be reminded on Feb 21 in 2028");
+        const leapYear = await pass(new Date(Date.UTC(2028, 1, 22, 12)));
+        assert.equal(leapYear.birthdays, 1);
+        assert.equal(ledger(leap.ownerId, 2028), 1);
+
+        // E. A hidden birthday and malformed legacy rows stay silent.
+        const hidden = await createPair("bday_hidden", "2000-03-10");
+        const hide = await apiRequest(bdaySrv.baseUrl, "PATCH", "/api/auth/me", {
+          jar: hidden.ownerJar,
+          body: { birthday_visible: false },
+        });
+        assert.equal(hide.status, 200);
+        assert.equal(hide.data.birthday_visible, false);
+        const hiddenPass = await pass(new Date(Date.UTC(2027, 2, 3, 12)));
+        assert.equal(hiddenPass.birthdays, 0, "a hidden birthday is never announced");
+
+        bdaySrv.db
+          .prepare("UPDATE users SET birth_date = ?, birthday_visible = 1 WHERE id = ?")
+          .run("2000-3-1", hidden.ownerId);
+        const malformed = await pass(new Date(Date.UTC(2027, 2, 3, 12)));
+        assert.equal(malformed.birthdays, 0, "only full ISO dates are considered");
+
+        // F. The notify hour is evaluated in the configured time zone.
+        const tz = await createPair("bday_tz", "2000-03-17");
+        const tzEarly = await pass(new Date(Date.UTC(2027, 2, 10, 6, 0)), {
+          timeZone: "Europe/Tallinn",
+          notifyHour: 9,
+        });
+        assert.equal(tzEarly.birthdays, 0, "08:00 in Tallinn is before the 09:00 window");
+        const tzOnTime = await pass(new Date(Date.UTC(2027, 2, 10, 7, 30)), {
+          timeZone: "Europe/Tallinn",
+          notifyHour: 9,
+        });
+        assert.equal(tzOnTime.birthdays, 1, "09:30 in Tallinn is inside the window");
+        assert.equal(ledger(tz.ownerId, 2027), 1);
+      } finally {
+        await bdaySrv.close();
+      }
     });
 
     await runStep("Chat photos and daily schedules are private, expiring and cleaned up", async () => {
