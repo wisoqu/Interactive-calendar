@@ -6,11 +6,11 @@
 
 | Параметр | Актуальное значение |
 | :--- | :--- |
-| Версия схемы SQLite | **18** (`GET /api/health/db` → `"schema_version": 18`) |
+| Версия схемы SQLite | **19** (`GET /api/health/db` → `"schema_version": 19`) |
 | Языки интерфейса | **7**: русский, английский, корейский, японский, китайский, французский, арабский (+ RTL) |
 | Ключей локализации | 712 на каждый язык; письма и API-ошибки — RU/EN |
-| Таблицы БД | 26 предметных + `schema_migrations` |
-| Автотесты | 79 прикладных + 33 DOM-проверки фронтенда (`npm test`) + 135 проверок установщика (`npm run test:install`) |
+| Таблицы БД | **37** (36 предметных + `schema_migrations`), 60 внешних ключей — см. [database-schema.md](database-schema.md) |
+| Автотесты | 81 прикладная + 33 DOM-проверки фронтенда (`npm test`) + 135 проверок установщика (`npm run test:install`) |
 | Runtime | Node.js 22+, production-образ на Node 24 LTS, Docker, SQLite WAL |
 | Обновление сервера | `bash /opt/interactive-calendar/update.sh` |
 
@@ -22,6 +22,7 @@
 | Обновить существующий сервер, откатить обновление | [UPDATING.md](UPDATING.md) |
 | Понять, как устроен код и слои приложения | [architecture.md](architecture.md) |
 | Разобраться в таблицах, ролях и инвариантах | [domain-model.md](domain-model.md) |
+| Посмотреть схему БД: таблицы, колонки, ключи, индексы, связи | [database-schema.md](database-schema.md) |
 | Вызвать REST API или проверить коды ошибок | [api.md](api.md) |
 | Понять личный календарь, пометки и импорт `.ics` | [personal-calendar.md](personal-calendar.md) |
 | Спроектировать двустороннюю синхронизацию с Google и Яндекс Календарём | [calendar-sync.md](calendar-sync.md) |

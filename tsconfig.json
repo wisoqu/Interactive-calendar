@@ -24,6 +24,7 @@
   "include": [
     "server.ts",
     "server",
+    "scripts",
     "src",
     "tests",
     "vite.config.ts"
