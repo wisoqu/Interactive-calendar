@@ -40,6 +40,8 @@ import {
   eventUid,
   loadEventExtras,
   missingRecipientIds,
+  allDayUtcRange,
+  normalizeAllDay,
   normalizeAudience,
   normalizeEventType,
   normalizeReminderChannels,
@@ -128,6 +130,7 @@ function formatEventResponse(
     color: e.color || "zinc",
     event_type: normalizeEventType(e.event_type) || "general",
     audience: e.audience === "subgroup" ? "subgroup" : "class",
+    all_day: Number(e.all_day) === 1,
     sequence: Number(e.sequence) || 0,
     reminder_minutes: e.reminder_minutes === null || e.reminder_minutes === undefined
       ? null
@@ -2289,6 +2292,7 @@ export function createClassroomRouter({
           "color",
           "event_type",
           "audience",
+          "all_day",
           "recipient_ids",
           "reminder_minutes",
           "reminder_channels",
@@ -2305,11 +2309,21 @@ export function createClassroomRouter({
         color,
         event_type,
         audience,
+        all_day,
         recipient_ids,
         reminder_minutes,
         reminder_channels,
         recurrence: rawRecurrence,
       } = req.body || {};
+
+      const allDay = normalizeAllDay(all_day);
+      if (allDay === null) {
+        res.status(400).json({
+          code: "INVALID_ALL_DAY",
+          detail: "Признак события на весь день задаётся true или false.",
+        });
+        return;
+      }
 
       let recurrence = null;
       if (rawRecurrence !== undefined && rawRecurrence !== null) {
@@ -2432,8 +2446,11 @@ export function createClassroomRouter({
         return;
       }
 
-      const utcStarts = startDate.toISOString();
-      const utcEnds = endDate.toISOString();
+      const range = allDay
+        ? allDayUtcRange(startDate, endDate)
+        : { starts_at: startDate.toISOString(), ends_at: endDate.toISOString() };
+      const utcStarts = range.starts_at;
+      const utcEnds = range.ends_at;
       const nowIso = new Date().toISOString();
       const seriesId = recurrence ? "ser_" + crypto.randomBytes(8).toString("hex") : null;
 
@@ -2441,7 +2458,10 @@ export function createClassroomRouter({
         { starts_at: utcStarts, ends_at: utcEnds },
       ];
       if (recurrence) {
-        const expanded = expandRecurrence(utcStarts, utcEnds, recurrence);
+        // An all-day series is a calendar-date series: repeating it in the
+        // author's zone would move a summer occurrence to the previous day.
+        const expansionInput = allDay ? { ...recurrence, timezone: "UTC" } : recurrence;
+        const expanded = expandRecurrence(utcStarts, utcEnds, expansionInput);
         if (!expanded.ok) {
           res.status(400).json({ code: expanded.code, detail: expanded.detail });
           return;
@@ -2460,6 +2480,7 @@ export function createClassroomRouter({
         color: eventColor,
         event_type: eventType,
         audience: eventAudience,
+        all_day: allDay ? 1 : 0,
         sequence: 0,
         reminder_minutes: reminderMinutes,
         reminder_channels: serializeReminderChannels(channels),
@@ -2472,9 +2493,9 @@ export function createClassroomRouter({
         const insert = db.prepare(
           `INSERT INTO events
              (id, classroom_id, creator_id, title, description, starts_at, ends_at,
-              color, event_type, audience, sequence, reminder_minutes, reminder_channels,
+              color, event_type, audience, all_day, sequence, reminder_minutes, reminder_channels,
               series_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`
         );
         for (const created of createdEvents) {
           insert.run(
@@ -2488,6 +2509,7 @@ export function createClassroomRouter({
             eventColor,
             eventType,
             eventAudience,
+            allDay ? 1 : 0,
             reminderMinutes,
             serializeReminderChannels(channels),
             seriesId,
@@ -2580,6 +2602,7 @@ export function createClassroomRouter({
           "color",
           "event_type",
           "audience",
+          "all_day",
           "recipient_ids",
           "reminder_minutes",
           "reminder_channels",
@@ -2596,6 +2619,7 @@ export function createClassroomRouter({
         color,
         event_type,
         audience,
+        all_day,
         recipient_ids,
         reminder_minutes,
         reminder_channels,
@@ -2604,6 +2628,15 @@ export function createClassroomRouter({
       const event = db
         .prepare("SELECT * FROM events WHERE id = ? AND classroom_id = ?")
         .get(event_id, classroomId) as EventRecord | undefined;
+
+      const nextAllDay = normalizeAllDay(all_day, Number(event?.all_day) === 1);
+      if (nextAllDay === null) {
+        res.status(400).json({
+          code: "INVALID_ALL_DAY",
+          detail: "Признак события на весь день задаётся true или false.",
+        });
+        return;
+      }
 
       if (!event) {
         res.status(404).json({
@@ -2758,8 +2791,11 @@ export function createClassroomRouter({
         return;
       }
 
-      const utcStarts = startDate.toISOString();
-      const utcEnds = endDate.toISOString();
+      const range = nextAllDay
+        ? allDayUtcRange(startDate, endDate)
+        : { starts_at: startDate.toISOString(), ends_at: endDate.toISOString() };
+      const utcStarts = range.starts_at;
+      const utcEnds = range.ends_at;
       const nowIso = new Date().toISOString();
       const nextSequence = Math.max(0, Number(event.sequence) || 0) + 1;
 
@@ -2767,7 +2803,7 @@ export function createClassroomRouter({
         db.prepare(
           `UPDATE events
            SET title = ?, description = ?, starts_at = ?, ends_at = ?, color = ?,
-               event_type = ?, audience = ?, sequence = ?, reminder_minutes = ?,
+               event_type = ?, audience = ?, all_day = ?, sequence = ?, reminder_minutes = ?,
                reminder_channels = ?, updated_at = ?
            WHERE id = ?`
         ).run(
@@ -2778,6 +2814,7 @@ export function createClassroomRouter({
           nextColor,
           nextType,
           nextAudience,
+          nextAllDay ? 1 : 0,
           nextSequence,
           nextReminder,
           serializeReminderChannels(nextChannels),
@@ -2808,6 +2845,7 @@ export function createClassroomRouter({
         color: nextColor,
         event_type: nextType,
         audience: nextAudience,
+        all_day: nextAllDay ? 1 : 0,
         sequence: nextSequence,
         reminder_minutes: nextReminder,
         reminder_channels: serializeReminderChannels(nextChannels),

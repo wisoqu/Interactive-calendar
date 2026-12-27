@@ -28,6 +28,36 @@ export function normalizeEventType(value: unknown, fallback: EventType = "genera
   return typeof value === "string" && EVENT_TYPE_SET.has(value) ? (value as EventType) : null;
 }
 
+/**
+ * Tri-state flag: `true`/`false` when the value means something, `null` when it
+ * does not. Accepts the shapes a browser and a test may send, nothing else.
+ */
+export function normalizeAllDay(value: unknown, fallback = false): boolean | null {
+  if (value === undefined) return fallback;
+  if (value === true || value === 1 || value === "1" || value === "true") return true;
+  if (value === false || value === 0 || value === "0" || value === "false" || value === null) {
+    return false;
+  }
+  return null;
+}
+
+/**
+ * All-day items live on whole calendar days: UTC midnight plus an exclusive end,
+ * the same convention as the ICS `VALUE=DATE` range and the personal calendar.
+ * A single-day item therefore ends on the next midnight, and any time of day the
+ * client sent is dropped instead of leaking into the day grid.
+ */
+export function allDayUtcRange(start: Date, end: Date): { starts_at: string; ends_at: string } {
+  const startKey = start.toISOString().slice(0, 10);
+  const starts_at = `${startKey}T00:00:00.000Z`;
+  const endKey = end.toISOString().slice(0, 10);
+  let ends_at = `${endKey}T00:00:00.000Z`;
+  if (Date.parse(ends_at) <= Date.parse(starts_at)) {
+    ends_at = new Date(Date.parse(starts_at) + 86_400_000).toISOString();
+  }
+  return { starts_at, ends_at };
+}
+
 export function normalizeAudience(value: unknown, fallback: EventAudience = "class"): EventAudience | null {
   if (value === undefined || value === null || value === "") return fallback;
   return value === "class" || value === "subgroup" ? value : null;

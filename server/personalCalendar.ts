@@ -78,6 +78,7 @@ interface ClassEventRow {
   color: string;
   event_type: string;
   audience: string;
+  all_day: number;
   role: string;
   reminder_minutes: number | null;
 }
@@ -145,7 +146,7 @@ export function listCalendarItems(
       `SELECT e.id, e.classroom_id, c.name AS classroom_name, e.creator_id,
               COALESCE(NULLIF(u.display_name, ''), u.username) AS creator_name,
               e.title, e.description, e.starts_at, e.ends_at, e.color,
-              e.event_type, e.audience, m.role, e.reminder_minutes
+              e.event_type, e.audience, e.all_day, m.role, e.reminder_minutes
        FROM events e
        JOIN classrooms c ON c.id = e.classroom_id
        JOIN members m ON m.classroom_id = e.classroom_id AND m.user_id = ?
@@ -207,7 +208,7 @@ export function listCalendarItems(
       location: row.classroom_name,
       starts_at: row.starts_at,
       ends_at: row.ends_at,
-      all_day: false,
+      all_day: Number(row.all_day) === 1,
       color: row.color || "zinc",
       source_name: row.classroom_name,
       classroom_id: row.classroom_id,

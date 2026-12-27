@@ -64,6 +64,7 @@ export interface EventRecord {
   color: string;
   event_type: string;
   audience: string;
+  all_day: number;
   sequence: number;
   reminder_minutes: number | null;
   reminder_channels: string;

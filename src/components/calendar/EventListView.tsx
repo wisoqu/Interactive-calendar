@@ -159,6 +159,8 @@ export const EventListView: React.FC<EventListViewProps> = ({
                               minute: "2-digit",
                             })}
                           </>
+                        ) : ev.all_day ? (
+                          <>{t.all_day}</>
                         ) : (
                           <>
                             {dateStarts.toLocaleTimeString([], {

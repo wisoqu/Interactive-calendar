@@ -43,6 +43,7 @@ interface EventEditorModalProps {
   initialRecipientIds: string[];
   initialReminderMinutes: number | null;
   initialReminderChannels: Array<"push" | "email">;
+  initialAllDay?: boolean;
   members: ClassMember[];
   existingEvents: CalendarEvent[];
   lang: Language;
@@ -59,7 +60,9 @@ interface EventEditorModalProps {
     recipientIds: string[];
     reminderMinutes: number | null;
     reminderChannels: Array<"push" | "email">;
+    allDay: boolean;
     recurrence?: {
+      frequency: "weekly" | "yearly";
       until: string;
       weekdays: number[];
       timezone: string;
@@ -120,6 +123,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   initialRecipientIds,
   initialReminderMinutes,
   initialReminderChannels,
+  initialAllDay = false,
   members,
   existingEvents,
   lang,
@@ -142,7 +146,9 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
   );
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [allDay, setAllDay] = useState(initialAllDay);
   const [repeatWeekly, setRepeatWeekly] = useState(false);
+  const [repeatYearly, setRepeatYearly] = useState(false);
   const [repeatWeekdays, setRepeatWeekdays] = useState<number[]>([]);
   const [repeatUntil, setRepeatUntil] = useState("");
 
@@ -171,7 +177,9 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     const base = initialStartsAt ? new Date(initialStartsAt) : new Date();
     const safeBase = Number.isNaN(base.getTime()) ? new Date() : base;
     setPickerMonth(safeBase);
+    setAllDay(initialAllDay);
     setRepeatWeekly(false);
+    setRepeatYearly(false);
     const isoWeekday = safeBase.getDay() === 0 ? 7 : safeBase.getDay();
     setRepeatWeekdays([isoWeekday]);
     const defaultUntil = new Date(safeBase);
@@ -190,6 +198,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
     initialRecipientIds,
     initialReminderMinutes,
     initialReminderChannels,
+    initialAllDay,
   ]);
 
   useEffect(() => {
@@ -352,14 +361,34 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
       return;
     }
 
-    if (ex <= s) {
+    if (!allDay && ex <= s) {
       setFormError(t.event_order_error);
       return;
     }
 
-    let recurrence: { until: string; weekdays: number[]; timezone: string } | undefined;
-    if (!editingEventId && repeatWeekly) {
-      if (repeatWeekdays.length === 0) {
+    // All-day items live on whole calendar days: UTC midnight plus an exclusive
+    // end, exactly what the server and the ICS export expect.
+    let startsAtIso = s.toISOString();
+    let endsAtIso = ex.toISOString();
+    if (allDay) {
+      const startMidnight = new Date(`${startParts.date}T00:00:00.000Z`);
+      let endMidnight = new Date(`${endParts.date}T00:00:00.000Z`);
+      if (Number.isNaN(startMidnight.getTime()) || Number.isNaN(endMidnight.getTime())) {
+        setFormError(t.event_datetime_error);
+        return;
+      }
+      if (endMidnight.getTime() <= startMidnight.getTime()) {
+        endMidnight = new Date(startMidnight.getTime() + 86_400_000);
+      }
+      startsAtIso = startMidnight.toISOString();
+      endsAtIso = endMidnight.toISOString();
+    }
+
+    let recurrence:
+      | { frequency: "weekly" | "yearly"; until: string; weekdays: number[]; timezone: string }
+      | undefined;
+    if (!editingEventId && (repeatWeekly || repeatYearly)) {
+      if (repeatWeekly && repeatWeekdays.length === 0) {
         setFormError(t.repeat_need_days);
         return;
       }
@@ -367,15 +396,21 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
         setFormError(t.repeat_until_error);
         return;
       }
-      const until = new Date(`${repeatUntil}T23:59:59`);
-      if (Number.isNaN(until.getTime()) || until < new Date(s.getFullYear(), s.getMonth(), s.getDate())) {
+      const until = new Date(`${repeatUntil}T00:00:00`);
+      const first = new Date(`${startParts.date}T00:00:00`);
+      if (Number.isNaN(until.getTime()) || Number.isNaN(first.getTime()) || until < first) {
         setFormError(t.repeat_until_error);
         return;
       }
       recurrence = {
+        frequency: repeatYearly ? "yearly" : "weekly",
         until: repeatUntil,
-        weekdays: repeatWeekdays,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+        // A yearly celebration has no weekdays; an all-day series is a
+        // calendar-date series, so its repetition does not depend on a zone.
+        weekdays: repeatYearly ? [] : repeatWeekdays,
+        timezone: allDay
+          ? "UTC"
+          : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
       };
     }
 
@@ -384,14 +419,15 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
       await onSave({
         title: cleanTitle,
         description: desc.trim(),
-        startsAtIso: s.toISOString(),
-        endsAtIso: ex.toISOString(),
+        startsAtIso,
+        endsAtIso,
         color,
         eventType,
         audience,
         recipientIds,
         reminderMinutes,
         reminderChannels,
+        allDay,
         recurrence,
       });
     } catch (err: any) {
@@ -423,9 +459,11 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
             />
             {label}
           </p>
-          <span className="rounded-full bg-white/70 px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-zinc-500 shadow-sm dark:bg-zinc-800/70 dark:text-zinc-400">
-            {parts.time}
-          </span>
+          {!allDay && (
+            <span className="rounded-full bg-white/70 px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-zinc-500 shadow-sm dark:bg-zinc-800/70 dark:text-zinc-400">
+              {parts.time}
+            </span>
+          )}
         </div>
 
         <button
@@ -441,6 +479,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
         </button>
 
+        {!allDay && (
         <button
           id={`event-${target}-time-btn`}
           type="button"
@@ -457,6 +496,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
             {t.clock_title}
           </span>
         </button>
+        )}
       </div>
     );
   };
@@ -756,11 +796,28 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
           </p>
 
 
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-zinc-200 bg-white/80 px-3 py-2.5 dark:border-zinc-700 dark:bg-zinc-800/70">
+            <input
+              id="event-all-day"
+              type="checkbox"
+              checked={allDay}
+              onChange={(event) => setAllDay(event.target.checked)}
+              className="h-4 w-4 accent-zinc-900 dark:accent-zinc-100"
+            />
+            <span className="text-xs font-extrabold text-zinc-800 dark:text-zinc-100">
+              {t.all_day}
+            </span>
+            <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500">
+              {t.all_day_hint}
+            </span>
+          </label>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {renderScheduleCard("start")}
             {renderScheduleCard("end")}
           </div>
 
+          {!allDay && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[10px] font-bold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
               {t.quick_picker}
@@ -777,27 +834,64 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
               </button>
             ))}
           </div>
+          )}
 
           {!editingEventId && (
             <div
               id="event-recurrence-card"
               className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-3.5 dark:border-zinc-700 dark:bg-zinc-900/40"
             >
-              <label className="flex cursor-pointer items-center gap-2.5">
-                <input
-                  id="event-repeat-weekly"
-                  type="checkbox"
-                  checked={repeatWeekly}
-                  onChange={(event) => setRepeatWeekly(event.target.checked)}
-                  className="h-4 w-4 accent-zinc-900 dark:accent-zinc-100"
-                />
-                <span className="text-xs font-extrabold text-zinc-800 dark:text-zinc-100">
-                  {t.repeat_weekly}
-                </span>
-              </label>
+              <div className="space-y-1.5">
+                <label className="flex cursor-pointer items-center gap-2.5">
+                  <input
+                    id="event-repeat-weekly"
+                    type="checkbox"
+                    checked={repeatWeekly}
+                    onChange={(event) => {
+                      setRepeatWeekly(event.target.checked);
+                      if (event.target.checked) setRepeatYearly(false);
+                    }}
+                    className="h-4 w-4 accent-zinc-900 dark:accent-zinc-100"
+                  />
+                  <span className="text-xs font-extrabold text-zinc-800 dark:text-zinc-100">
+                    {t.repeat_weekly}
+                  </span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2.5">
+                  <input
+                    id="event-repeat-yearly"
+                    type="checkbox"
+                    checked={repeatYearly}
+                    onChange={(event) => {
+                      setRepeatYearly(event.target.checked);
+                      if (event.target.checked) {
+                        setRepeatWeekly(false);
+                        // A celebration lives for years, so the default end date
+                        // must be far enough out to be useful.
+                        const start = new Date(`${startParts.date}T00:00:00`);
+                        const fallback = new Date(start);
+                        fallback.setFullYear(fallback.getFullYear() + 5);
+                        const current = new Date(`${repeatUntil}T00:00:00`);
+                        if (
+                          Number.isNaN(fallback.getTime()) ||
+                          Number.isNaN(current.getTime()) ||
+                          current < fallback
+                        ) {
+                          setRepeatUntil(formatLocalDatePart(fallback));
+                        }
+                      }
+                    }}
+                    className="h-4 w-4 accent-zinc-900 dark:accent-zinc-100"
+                  />
+                  <span className="text-xs font-extrabold text-zinc-800 dark:text-zinc-100">
+                    {t.repeat_yearly}
+                  </span>
+                </label>
+              </div>
 
-              {repeatWeekly && (
+              {(repeatWeekly || repeatYearly) && (
                 <div className="mt-3 space-y-3">
+                  {repeatWeekly && (
                   <div>
                     <span className="mb-1.5 block text-[11px] font-bold text-zinc-600 dark:text-zinc-300">
                       {t.repeat_weekdays}
@@ -830,6 +924,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                       })}
                     </div>
                   </div>
+                  )}
                   <div>
                     <label
                       htmlFor="event-repeat-until"
@@ -847,7 +942,7 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
                     />
                   </div>
                   <p className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                    {t.repeat_hint}
+                    {repeatYearly ? t.repeat_yearly_hint : t.repeat_hint}
                   </p>
                 </div>
               )}

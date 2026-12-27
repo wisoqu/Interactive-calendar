@@ -301,6 +301,7 @@ export interface Translations {
   delete_event_title: string;
   delete_event_desc: string;
   all_day: string;
+  all_day_hint: string;
   account_created: string;
   reset_code_sent: string;
   could_not_create_group: string;
@@ -434,6 +435,8 @@ export interface Translations {
   reminder_1h: string;
   reminder_1d: string;
   reminder_channels: string;
+  repeat_yearly: string;
+  repeat_yearly_hint: string;
   repeat_weekly: string;
   repeat_until: string;
   repeat_weekdays: string;

@@ -1,5 +1,5 @@
 /**
- * Weekly recurrence for classroom schedules.
+ * Weekly and yearly recurrence for classroom schedules.
  *
  * Series are materialised into ordinary events at creation time: every lesson
  * is a normal row with its own id, reminders, RSVP and ICS UID. That keeps the
@@ -8,10 +8,18 @@
  * on how far ahead a series is generated.
  */
 
+export type RecurrenceFrequency = "weekly" | "yearly";
+
 export interface RecurrenceInput {
+  /**
+   * `weekly` repeats on chosen weekdays, `yearly` on the same date every year
+   * (a celebration, a founding day, an anniversary). Missing means `weekly`, so
+   * every existing caller keeps its meaning.
+   */
+  frequency?: RecurrenceFrequency;
   /** Inclusive last calendar day, `YYYY-MM-DD`, in the creator's time zone. */
   until: string;
-  /** ISO weekdays: 1 = Monday … 7 = Sunday. */
+  /** ISO weekdays: 1 = Monday … 7 = Sunday. Unused (and may be empty) for yearly. */
   weekdays: number[];
   /** IANA zone of the author; keeps 09:00 at 09:00 across DST. */
   timezone: string;
@@ -24,6 +32,8 @@ export interface RecurrenceOccurrence {
 
 export const MAX_SERIES_DAYS = 190;
 export const MAX_SERIES_OCCURRENCES = 200;
+/** A yearly series may run this many years ahead — enough for any celebration. */
+export const MAX_YEARLY_YEARS = 30;
 
 interface WallClock {
   year: number;
@@ -108,7 +118,7 @@ export function parseRecurrence(
     return { ok: false, code: "INVALID_RECURRENCE", detail: "Некорректное правило повторения." };
   }
   const value = raw as Record<string, unknown>;
-  const allowed = new Set(["until", "weekdays", "timezone"]);
+  const allowed = new Set(["until", "weekdays", "timezone", "frequency"]);
   if (Object.keys(value).some((key) => !allowed.has(key))) {
     return { ok: false, code: "UNKNOWN_FIELD", detail: "Неизвестное поле в правиле повторения." };
   }
@@ -119,13 +129,43 @@ export function parseRecurrence(
       detail: "Укажите дату окончания повторения в формате ГГГГ-ММ-ДД.",
     };
   }
+  const frequencyRaw = value.frequency;
   if (
-    !Array.isArray(value.weekdays) ||
-    value.weekdays.length === 0 ||
-    value.weekdays.length > 7 ||
-    value.weekdays.some(
-      (day) => typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > 7
-    )
+    frequencyRaw !== undefined &&
+    frequencyRaw !== null &&
+    frequencyRaw !== "" &&
+    frequencyRaw !== "weekly" &&
+    frequencyRaw !== "yearly"
+  ) {
+    return {
+      ok: false,
+      code: "INVALID_RECURRENCE",
+      detail: "Повторение бывает еженедельным или ежегодным.",
+    };
+  }
+  const frequency: RecurrenceFrequency = frequencyRaw === "yearly" ? "yearly" : "weekly";
+
+  // Weekdays describe a weekly timetable. A yearly celebration has a date, so
+  // the field may be omitted — but a supplied value is still validated.
+  const weekdaysRaw = value.weekdays;
+  const weekdaysGiven = weekdaysRaw !== undefined && weekdaysRaw !== null;
+  if (
+    frequency === "weekly" &&
+    (!weekdaysGiven || !Array.isArray(weekdaysRaw) || weekdaysRaw.length === 0)
+  ) {
+    return {
+      ok: false,
+      code: "INVALID_RECURRENCE",
+      detail: "Выберите хотя бы один день недели (1 — понедельник, 7 — воскресенье).",
+    };
+  }
+  if (
+    weekdaysGiven &&
+    (!Array.isArray(weekdaysRaw) ||
+      weekdaysRaw.length > 7 ||
+      weekdaysRaw.some(
+        (day) => typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > 7
+      ))
   ) {
     return {
       ok: false,
@@ -141,8 +181,11 @@ export function parseRecurrence(
   return {
     ok: true,
     recurrence: {
+      frequency,
       until: value.until,
-      weekdays: Array.from(new Set(value.weekdays as number[])).sort((a, b) => a - b),
+      weekdays: Array.from(new Set((weekdaysRaw as number[] | undefined) ?? [])).sort(
+        (a, b) => a - b
+      ),
       timezone,
     },
   };
@@ -174,12 +217,25 @@ export function expandRecurrence(
       detail: "Дата окончания повторения должна быть не раньше первого события.",
     };
   }
-  if (untilKey - anchorKey > MAX_SERIES_DAYS * 86_400_000) {
+  const frequency = recurrence.frequency === "yearly" ? "yearly" : "weekly";
+  if (frequency === "yearly") {
+    if (untilKey - anchorKey > MAX_YEARLY_YEARS * 366 * 86_400_000) {
+      return {
+        ok: false,
+        code: "RECURRENCE_TOO_LONG",
+        detail: `Ежегодное повторение задаётся не дальше чем на ${MAX_YEARLY_YEARS} лет вперёд.`,
+      };
+    }
+  } else if (untilKey - anchorKey > MAX_SERIES_DAYS * 86_400_000) {
     return {
       ok: false,
       code: "RECURRENCE_TOO_LONG",
       detail: `Серия не может длиться дольше ${MAX_SERIES_DAYS} дней.`,
     };
+  }
+
+  if (frequency === "yearly") {
+    return expandYearly(start, durationMs, anchor, untilKey, recurrence.timezone);
   }
 
   const weekdays = new Set(recurrence.weekdays);
@@ -210,6 +266,55 @@ export function expandRecurrence(
       ok: false,
       code: "INVALID_RECURRENCE",
       detail: "В выбранном диапазоне нет ни одного дня недели для повторения.",
+    };
+  }
+  return { ok: true, occurrences };
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * One occurrence per year on the anchor date. A date that a year does not have
+ * (29 February) moves to the last day of that month: a birthday must stay
+ * visible, and "no event this year" is the report we were asked to fix.
+ */
+function expandYearly(
+  start: Date,
+  durationMs: number,
+  anchor: WallClock,
+  untilKey: number,
+  timeZone: string
+): { ok: true; occurrences: RecurrenceOccurrence[] } | { ok: false; code: string; detail: string } {
+  const occurrences: RecurrenceOccurrence[] = [];
+  for (let index = 0; index < MAX_YEARLY_YEARS; index += 1) {
+    const year = anchor.year + index;
+    const day = Math.min(anchor.day, daysInMonth(year, anchor.month));
+    const dateKey = Date.UTC(year, anchor.month - 1, day);
+    if (dateKey > untilKey) break;
+    const occurrenceStart = zonedTimeToUtc(
+      year,
+      anchor.month,
+      day,
+      anchor.hour,
+      anchor.minute,
+      timeZone
+    );
+    // The first occurrence keeps its exact original instant (including seconds).
+    const starts_at = index === 0 ? start.toISOString() : occurrenceStart.toISOString();
+    occurrences.push({
+      starts_at,
+      ends_at: new Date(new Date(starts_at).getTime() + durationMs).toISOString(),
+    });
+    if (occurrences.length >= MAX_SERIES_OCCURRENCES) break;
+  }
+
+  if (occurrences.length === 0) {
+    return {
+      ok: false,
+      code: "INVALID_RECURRENCE",
+      detail: "В выбранном диапазоне нет ни одного дня для повторения.",
     };
   }
   return { ok: true, occurrences };

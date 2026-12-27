@@ -132,10 +132,12 @@ export interface EventPayload {
   color?: string;
   event_type?: string;
   audience?: "class" | "subgroup";
+  all_day?: boolean;
   recipient_ids?: string[];
   reminder_minutes?: number | null;
   reminder_channels?: Array<"push" | "email">;
   recurrence?: {
+    frequency?: "weekly" | "yearly";
     until: string;
     weekdays: number[];
     timezone: string;

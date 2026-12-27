@@ -235,6 +235,8 @@ export interface CalendarEvent {
   color?: EventColor;
   event_type?: EventType;
   audience?: EventAudience;
+  /** The event fills whole days, stored as UTC midnight with an exclusive end. */
+  all_day?: boolean;
   recipient_ids?: string[];
   reminder_minutes?: number | null;
   reminder_channels?: Array<"push" | "email">;
@@ -242,7 +244,7 @@ export interface CalendarEvent {
   going_count?: number;
   not_going_count?: number;
   my_rsvp?: RsvpStatus | null;
-  /** Set when the event belongs to a materialised weekly series. */
+  /** Set when the event belongs to a materialised weekly or yearly series. */
   series_id?: string | null;
   created_at: string;
   updated_at: string;

@@ -11,12 +11,24 @@ export interface EventNotificationRow {
   ends_at: string;
   audience: string;
   creator_id: string;
+  all_day?: number;
 }
 
 function shortUtc(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/**
+ * An all-day item has no meaningful clock: "14.03 00:00 UTC" would read like a
+ * midnight lesson, so the push says "весь день" and names the date instead.
+ */
+function describeStart(event: EventNotificationRow): string {
+  if (Number(event.all_day) !== 1) return shortUtc(event.starts_at);
+  const date = new Date(event.starts_at);
+  if (Number.isNaN(date.getTime())) return `${event.starts_at} · весь день`;
+  return `${date.toISOString().slice(0, 10).split("-").reverse().join(".")} · весь день`;
 }
 
 function send(db: Database.Database, userIds: string[], event: EventNotificationRow, title: string, body: string): void {
@@ -48,7 +60,7 @@ export function notifyEventChanged(
   const changes: string[] = [];
   if (before.title !== event.title) changes.push(`«${before.title}» → «${event.title}»`);
   if (before.starts_at !== event.starts_at || before.ends_at !== event.ends_at) {
-    changes.push(`${shortUtc(before.starts_at)} → ${shortUtc(event.starts_at)}`);
+    changes.push(`${describeStart(before)} → ${describeStart(event)}`);
   }
   if ((before.description || "") !== (event.description || "")) changes.push("описание");
   if (before.audience !== event.audience || recipientsChanged) changes.push("адресаты");
@@ -73,7 +85,7 @@ export function notifyEventCanceled(
     recipientIds.filter((id) => id !== actorId),
     event,
     `Событие отменено: ${event.title}`,
-    `${shortUtc(event.starts_at)} · отменил(а) организатор`
+    `${describeStart(event)} · отменил(а) организатор`
   );
 }
 
@@ -88,6 +100,6 @@ export function notifyEventCreated(
     recipientIds.filter((id) => id !== actorId),
     event,
     `Новое событие: ${event.title}`,
-    `${shortUtc(event.starts_at)}`
+    `${describeStart(event)}`
   );
 }

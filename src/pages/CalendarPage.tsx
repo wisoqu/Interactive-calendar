@@ -63,6 +63,7 @@ interface EditorDraft {
   recipientIds: string[];
   reminderMinutes: number | null;
   reminderChannels: Array<"push" | "email">;
+  allDay: boolean;
 }
 
 type ViewMode = "grid" | "week" | "agenda" | "list";
@@ -80,6 +81,7 @@ function emptyDraft(startsAt: string, endsAt: string): EditorDraft {
     recipientIds: [],
     reminderMinutes: null,
     reminderChannels: ["push"],
+    allDay: false,
   };
 }
 
@@ -184,8 +186,10 @@ export const CalendarPage: React.FC = () => {
       editingEventId: ev.id,
       title: ev.title,
       desc: ev.description || "",
-      startsAt: formatLocalInput(ev.starts_at),
-      endsAt: formatLocalInput(ev.ends_at),
+      // An all-day event holds UTC midnight of its calendar day; converting it to
+      // local time would move the date west of UTC and edit the wrong day.
+      startsAt: ev.all_day ? `${ev.starts_at.slice(0, 10)}T00:00` : formatLocalInput(ev.starts_at),
+      endsAt: ev.all_day ? `${ev.ends_at.slice(0, 10)}T00:00` : formatLocalInput(ev.ends_at),
       color: ev.color ?? "zinc",
       eventType: ev.event_type ?? "general",
       audience: ev.audience ?? "class",
@@ -195,6 +199,7 @@ export const CalendarPage: React.FC = () => {
         ev.reminder_channels && ev.reminder_channels.length > 0
           ? ev.reminder_channels
           : ["push"],
+      allDay: Boolean(ev.all_day),
     });
   };
 
@@ -217,7 +222,9 @@ export const CalendarPage: React.FC = () => {
     recipientIds: string[];
     reminderMinutes: number | null;
     reminderChannels: Array<"push" | "email">;
+    allDay: boolean;
     recurrence?: {
+      frequency?: "weekly" | "yearly";
       until: string;
       weekdays: number[];
       timezone: string;
@@ -232,6 +239,7 @@ export const CalendarPage: React.FC = () => {
       color: payload.color,
       event_type: payload.eventType,
       audience: payload.audience,
+      all_day: payload.allDay,
       recipient_ids: payload.audience === "subgroup" ? payload.recipientIds : [],
       reminder_minutes: payload.reminderMinutes,
       reminder_channels: payload.reminderChannels,
@@ -819,6 +827,7 @@ export const CalendarPage: React.FC = () => {
         initialRecipientIds={editorDraft?.recipientIds ?? []}
         initialReminderMinutes={editorDraft?.reminderMinutes ?? null}
         initialReminderChannels={editorDraft?.reminderChannels ?? ["push"]}
+        initialAllDay={editorDraft?.allDay ?? false}
         members={members}
         existingEvents={events}
         lang={lang}

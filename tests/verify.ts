@@ -806,6 +806,94 @@ async function runAllTests() {
       assert.equal(tooLong.ok === false && tooLong.code, "RECURRENCE_TOO_LONG");
     });
 
+    await runStep("Yearly recurrence keeps the anchor date, leap days and its bounds", () => {
+      const parsed = parseRecurrence({
+        until: "2030-03-14",
+        weekdays: [],
+        timezone: "UTC",
+        frequency: "yearly",
+      });
+      assert.equal(parsed.ok, true, "a yearly rule needs no weekdays");
+      if (!parsed.ok) return;
+      assert.equal(parsed.recurrence.frequency, "yearly");
+
+      const expanded = expandRecurrence(
+        "2026-03-14T00:00:00.000Z",
+        "2026-03-15T00:00:00.000Z",
+        parsed.recurrence
+      );
+      assert.equal(expanded.ok, true);
+      if (!expanded.ok) return;
+      assert.deepEqual(
+        expanded.occurrences.map((occurrence) => occurrence.starts_at),
+        [
+          "2026-03-14T00:00:00.000Z",
+          "2027-03-14T00:00:00.000Z",
+          "2028-03-14T00:00:00.000Z",
+          "2029-03-14T00:00:00.000Z",
+          "2030-03-14T00:00:00.000Z",
+        ],
+        "the anchor year comes first and every year keeps 14 March"
+      );
+      assert.equal(
+        expanded.occurrences[1].ends_at,
+        "2027-03-15T00:00:00.000Z",
+        "the length of the first occurrence is reused"
+      );
+
+      // 29 February exists once every four years; the series must stay usable.
+      const leap = expandRecurrence(
+        "2028-02-29T00:00:00.000Z",
+        "2028-03-01T00:00:00.000Z",
+        { frequency: "yearly", until: "2032-02-29", weekdays: [], timezone: "UTC" }
+      );
+      assert.equal(leap.ok, true);
+      if (!leap.ok) return;
+      assert.deepEqual(
+        leap.occurrences.map((occurrence) => occurrence.starts_at.slice(0, 10)),
+        ["2028-02-29", "2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"],
+        "a leap-day celebration falls back to 28 February"
+      );
+
+      // Bounds: a yearly series may run for years, but not forever.
+      const backwards = expandRecurrence(
+        "2026-03-14T00:00:00.000Z",
+        "2026-03-15T00:00:00.000Z",
+        { frequency: "yearly", until: "2026-03-01", weekdays: [], timezone: "UTC" }
+      );
+      assert.equal(backwards.ok, false);
+      const forever = expandRecurrence(
+        "2026-03-14T00:00:00.000Z",
+        "2026-03-15T00:00:00.000Z",
+        { frequency: "yearly", until: "2126-03-14", weekdays: [], timezone: "UTC" }
+      );
+      assert.equal(forever.ok, false);
+      assert.equal(forever.ok === false && forever.code, "RECURRENCE_TOO_LONG");
+
+      // The weekly rules from before keep asking for weekdays.
+      assert.equal(
+        parseRecurrence({ until: "2026-04-01", weekdays: [], timezone: "UTC" }).ok,
+        false
+      );
+      assert.equal(
+        parseRecurrence({ until: "2026-04-01", weekdays: [1], timezone: "UTC", frequency: "monthly" })
+          .ok,
+        false,
+        "unknown frequencies are rejected instead of silently behaving like weekly"
+      );
+      assert.equal(
+        parseRecurrence({
+          until: "2026-04-01",
+          weekdays: [1],
+          timezone: "UTC",
+          frequency: "weekly",
+          interval: 2,
+        }).ok,
+        false,
+        "unknown recurrence fields are still refused"
+      );
+    });
+
     await runStep("Schedule CSV accepts RU headers, semicolons and quoted titles", () => {
       const parsed = parseScheduleCsv(
         [
@@ -972,7 +1060,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 717);
+      assert.equal(referenceKeys.length, 720);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -2089,6 +2177,160 @@ async function runAllTests() {
       );
       assert.equal(afterKick.status, 404);
       assert.equal(afterKick.data.code, "MEMBER_NOT_FOUND");
+    });
+
+    await runStep("All-day celebrations repeat every year and keep their dates", async () => {
+      const jar = new CookieJar();
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar,
+        body: { username: "allday_owner", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(registered.status, 201);
+      const group = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar,
+        body: { name: "All-day group" },
+      });
+      assert.equal(group.status, 201);
+      const classId = group.data.id as string;
+
+      const created = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classId}/events`, {
+        jar,
+        body: {
+          title: "День рождения группы",
+          description: "Торт и чай",
+          starts_at: "2026-03-14T00:00:00.000Z",
+          ends_at: "2026-03-15T00:00:00.000Z",
+          all_day: true,
+          // The browser sends its own zone; an all-day series must stay on the
+          // calendar day, so the server pins it to UTC.
+          recurrence: { frequency: "yearly", until: "2029-03-14", timezone: "Europe/Tallinn" },
+        },
+      });
+      assert.equal(created.status, 201);
+      assert.equal(created.data.all_day, true);
+      assert.equal(created.data.series_count, 4, "one occurrence per year");
+      assert.ok(created.data.series_id);
+      const seriesId = created.data.series_id as string;
+
+      const listed = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${classId}/events?from=2026-01-01T00:00:00.000Z&to=2030-12-31T00:00:00.000Z`,
+        { jar }
+      );
+      assert.equal(listed.status, 200);
+      const occurrences = (listed.data as Array<{ starts_at: string; all_day: boolean; series_id?: string }>)
+        .filter((event) => event.series_id === seriesId);
+      assert.deepEqual(
+        occurrences.map((event) => event.starts_at),
+        [
+          "2026-03-14T00:00:00.000Z",
+          "2027-03-14T00:00:00.000Z",
+          "2028-03-14T00:00:00.000Z",
+          "2029-03-14T00:00:00.000Z",
+        ],
+        "every year stays on 14 March at UTC midnight"
+      );
+      assert.equal(
+        occurrences.every((event) => event.all_day === true),
+        true,
+        "each occurrence of the series is all-day"
+      );
+
+      // A timed range with all_day is normalised to whole days, so a client
+      // cannot store an all-day event that starts at 15:00.
+      const normalised = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classId}/events`, {
+        jar,
+        body: {
+          title: "Праздник",
+          starts_at: "2026-05-01T15:00:00.000Z",
+          ends_at: "2026-05-01T18:00:00.000Z",
+          all_day: true,
+        },
+      });
+      assert.equal(normalised.status, 201);
+      assert.equal(normalised.data.starts_at, "2026-05-01T00:00:00.000Z");
+      assert.equal(normalised.data.ends_at, "2026-05-02T00:00:00.000Z", "the end is exclusive");
+      assert.equal(normalised.data.all_day, true);
+
+      const badFlag = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${classId}/events`, {
+        jar,
+        body: {
+          title: "Странный флаг",
+          starts_at: "2026-05-02T10:00:00.000Z",
+          ends_at: "2026-05-02T11:00:00.000Z",
+          all_day: "maybe",
+        },
+      });
+      assert.equal(badFlag.status, 400);
+      assert.equal(badFlag.data.code, "INVALID_ALL_DAY");
+
+      const timedEventId = normalised.data.id as string;
+      const toTimed = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classId}/events/${timedEventId}`,
+        {
+          jar,
+          body: {
+            all_day: false,
+            starts_at: "2026-05-01T15:00:00.000Z",
+            ends_at: "2026-05-01T18:00:00.000Z",
+          },
+        }
+      );
+      assert.equal(toTimed.status, 200);
+      assert.equal(toTimed.data.all_day, false);
+      assert.equal(toTimed.data.starts_at, "2026-05-01T15:00:00.000Z");
+
+      const backToAllDay = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/classrooms/${classId}/events/${timedEventId}`,
+        { jar, body: { all_day: true } }
+      );
+      assert.equal(backToAllDay.status, 200);
+      assert.equal(backToAllDay.data.all_day, true);
+      assert.equal(backToAllDay.data.starts_at, "2026-05-01T00:00:00.000Z");
+      assert.equal(backToAllDay.data.ends_at, "2026-05-02T00:00:00.000Z");
+
+      // The personal calendar is where most people look: the class event must
+      // arrive there as an all-day item, not as a timed one at midnight.
+      const myCalendar = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        "/api/my/events?from=2026-03-01T00:00:00.000Z&to=2026-04-01T00:00:00.000Z",
+        { jar }
+      );
+      assert.equal(myCalendar.status, 200);
+      const item = (myCalendar.data.items as Array<{ id: string; all_day: boolean; kind: string }>).find(
+        (entry) => entry.kind === "class" && entry.id === created.data.id
+      );
+      assert.ok(item, "the series is in the personal calendar");
+      assert.equal(item!.all_day, true, "an all-day class event is not shown as a timed one");
+
+      // The exported feed follows the ICS convention: VALUE=DATE without a time.
+      const feedCreated = await apiRequest(srv.baseUrl, "POST", "/api/calendar/feed", { jar });
+      assert.equal(feedCreated.status, 201);
+      const feed = await apiRequest(srv.baseUrl, "GET", feedCreated.data.path);
+      assert.equal(feed.status, 200);
+      assert.ok(feed.data.includes("DTSTART;VALUE=DATE:20260314"));
+      assert.ok(feed.data.includes("DTEND;VALUE=DATE:20260315"));
+      assert.ok(!feed.data.includes("DTSTART:20260314T000000Z"), "no midnight timestamp for all-day");
+
+      // ...and importing that feed back keeps the celebration all-day.
+      const reimported = parseIcsCalendar(feed.data as string);
+      const importedEvent = reimported.events.find((event) => event.summary.includes("День рождения группы"));
+      assert.ok(importedEvent, "the all-day series survives a round trip");
+      assert.equal(importedEvent!.allDay, true);
+      const reimportedDates = expandIcsEvent(
+        importedEvent!,
+        Date.parse("2026-01-01T00:00:00Z"),
+        Date.parse("2030-12-31T00:00:00Z")
+      ).map((occurrence) => occurrence.start.toISOString().slice(0, 10));
+      for (const date of reimportedDates) {
+        assert.equal(date.slice(5), "03-14", "the imported celebration keeps its day");
+      }
     });
 
     await runStep("Event validation, chronological SQL sorting & partial PATCH", async () => {
@@ -7440,7 +7682,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 20);
+        assert.equal(version, 21);
         // Migration 20 adds author-private member notes; a legacy database must
         // pick the table up without losing a row.
         const noteTable = oldSrv.db
@@ -7535,7 +7777,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          20
+          21
         );
       } finally {
         await oldSrvAgain.close();
