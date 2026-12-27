@@ -21,6 +21,7 @@ import {
   isPrivateAddress,
   parseIcsCalendar,
   validateCalendarSourceUrl,
+  wallParts,
 } from "../server/ics.ts";
 import { syncCalendarSource } from "../server/personalCalendar.ts";
 import { expandRecurrence, parseRecurrence } from "../server/recurrence.ts";
@@ -6084,6 +6085,26 @@ async function runAllTests() {
       assert.ok(birthdayFeed.data.includes("CATEGORIES:Birthday"));
       assert.ok(!birthdayFeed.data.includes("DTSTART;VALUE=DATE:20000229"));
 
+      // The feed says "every year", so importing our own export back must land
+      // on the same day of the year - a celebration is not a 1st of the month.
+      const reimported = parseIcsCalendar(birthdayFeed.data as string);
+      const birthdayEvent = reimported.events.find((event) => event.uid.startsWith("birthday-"));
+      assert.ok(birthdayEvent, "the feed carries the birthday event");
+      const reimportedOccurrences = expandIcsEvent(
+        birthdayEvent!,
+        Date.parse("2026-01-01T00:00:00Z"),
+        Date.parse("2030-12-31T00:00:00Z")
+      );
+      assert.ok(reimportedOccurrences.length >= 4, "one occurrence per year");
+      const firstMonthDay = reimportedOccurrences[0].start.toISOString().slice(5, 10);
+      for (const occurrence of reimportedOccurrences) {
+        assert.equal(
+          occurrence.start.toISOString().slice(5, 10),
+          firstMonthDay,
+          "every re-imported birthday stays on its own day"
+        );
+      }
+
       const hiddenBirthday = await apiRequest(srv.baseUrl, "PATCH", "/api/auth/me", {
         jar,
         body: { birthday_visible: false },
@@ -7618,6 +7639,216 @@ async function runAllTests() {
         moscow!.start.toISOString(),
         "2026-03-01T07:00:00.000Z",
         "TZID wall time is converted to UTC (MSK = UTC+3)"
+      );
+    });
+
+    await runStep("Annual celebrations keep their own day, not the first of the month", () => {
+      const expand = (lines: string[], from: string, to: string) => {
+        const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", ...lines, "END:VCALENDAR"].join("\r\n");
+        const parsed = parseIcsCalendar(ics);
+        assert.equal(parsed.events.length, 1, "one VEVENT is parsed");
+        return expandIcsEvent(parsed.events[0], Date.parse(from), Date.parse(to)).map((occurrence) =>
+          occurrence.start.toISOString()
+        );
+      };
+
+      // The reported bug: a plain FREQ=YEARLY shifted every date to the 1st and
+      // silently dropped the current year.
+      assert.deepEqual(
+        expand(
+          [
+            "BEGIN:VEVENT",
+            "UID:anniversary-1",
+            "DTSTART;VALUE=DATE:20260314",
+            "DTEND;VALUE=DATE:20260315",
+            "SUMMARY:Годовщина",
+            "RRULE:FREQ=YEARLY",
+            "END:VEVENT",
+          ],
+          "2026-01-01T00:00:00Z",
+          "2030-12-31T00:00:00Z"
+        ),
+        [
+          "2026-03-14T00:00:00.000Z",
+          "2027-03-14T00:00:00.000Z",
+          "2028-03-14T00:00:00.000Z",
+          "2029-03-14T00:00:00.000Z",
+          "2030-03-14T00:00:00.000Z",
+        ],
+        "every year keeps the day of the first occurrence, starting with it"
+      );
+
+      assert.deepEqual(
+        expand(
+          [
+            "BEGIN:VEVENT",
+            "UID:anniversary-count",
+            "DTSTART;VALUE=DATE:20261225",
+            "DTEND;VALUE=DATE:20261226",
+            "SUMMARY:Праздник",
+            "RRULE:FREQ=YEARLY;COUNT=3",
+            "END:VEVENT",
+          ],
+          "2026-01-01T00:00:00Z",
+          "2035-12-31T00:00:00Z"
+        ),
+        [
+          "2026-12-25T00:00:00.000Z",
+          "2027-12-25T00:00:00.000Z",
+          "2028-12-25T00:00:00.000Z",
+        ],
+        "COUNT counts the anchor year too"
+      );
+
+      assert.deepEqual(
+        expand(
+          [
+            "BEGIN:VEVENT",
+            "UID:anniversary-until",
+            "DTSTART;VALUE=DATE:20260509",
+            "DTEND;VALUE=DATE:20260510",
+            "SUMMARY:День Победы",
+            "RRULE:FREQ=YEARLY;UNTIL=20280509T000000Z",
+            "END:VEVENT",
+          ],
+          "2026-01-01T00:00:00Z",
+          "2035-12-31T00:00:00Z"
+        ),
+        [
+          "2026-05-09T00:00:00.000Z",
+          "2027-05-09T00:00:00.000Z",
+          "2028-05-09T00:00:00.000Z",
+        ],
+        "UNTIL is inclusive of its own instant"
+      );
+
+      assert.deepEqual(
+        expand(
+          [
+            "BEGIN:VEVENT",
+            "UID:anniversary-interval",
+            "DTSTART;VALUE=DATE:20260210",
+            "DTEND;VALUE=DATE:20260211",
+            "SUMMARY:Раз в два года",
+            "RRULE:FREQ=YEARLY;INTERVAL=2",
+            "END:VEVENT",
+          ],
+          "2026-01-01T00:00:00Z",
+          "2032-12-31T00:00:00Z"
+        ),
+        [
+          "2026-02-10T00:00:00.000Z",
+          "2028-02-10T00:00:00.000Z",
+          "2030-02-10T00:00:00.000Z",
+          "2032-02-10T00:00:00.000Z",
+        ],
+        "INTERVAL=2 skips every other year"
+      );
+
+      // 29 February exists only every fourth year; a celebration must still be
+      // visible, so the last day of the month stands in (28 February).
+      assert.deepEqual(
+        expand(
+          [
+            "BEGIN:VEVENT",
+            "UID:leap-1",
+            "DTSTART;VALUE=DATE:20280229",
+            "DTEND;VALUE=DATE:20280301",
+            "SUMMARY:Редкий день",
+            "RRULE:FREQ=YEARLY",
+            "END:VEVENT",
+          ],
+          "2028-01-01T00:00:00Z",
+          "2032-12-31T00:00:00Z"
+        ),
+        [
+          "2028-02-29T00:00:00.000Z",
+          "2029-02-28T00:00:00.000Z",
+          "2030-02-28T00:00:00.000Z",
+          "2031-02-28T00:00:00.000Z",
+          "2032-02-29T00:00:00.000Z",
+        ],
+        "29 February falls back to the last day of February"
+      );
+
+      // The same off-by-a-month bug hit MONTHLY: the anchor day must survive,
+      // while a day that a short month does not have is skipped, not clamped.
+      assert.deepEqual(
+        expand(
+          [
+            "BEGIN:VEVENT",
+            "UID:monthly-14",
+            "DTSTART:20260314T180000Z",
+            "DTEND:20260314T190000Z",
+            "SUMMARY:Ежемесячное",
+            "RRULE:FREQ=MONTHLY;COUNT=4",
+            "END:VEVENT",
+          ],
+          "2026-01-01T00:00:00Z",
+          "2027-01-01T00:00:00Z"
+        ),
+        [
+          "2026-03-14T18:00:00.000Z",
+          "2026-04-14T18:00:00.000Z",
+          "2026-05-14T18:00:00.000Z",
+          "2026-06-14T18:00:00.000Z",
+        ],
+        "monthly occurrences keep the day and the hour"
+      );
+
+      assert.deepEqual(
+        expand(
+          [
+            "BEGIN:VEVENT",
+            "UID:monthly-31",
+            "DTSTART:20260131T090000Z",
+            "DTEND:20260131T100000Z",
+            "SUMMARY:Конец месяца",
+            "RRULE:FREQ=MONTHLY",
+            "END:VEVENT",
+          ],
+          "2026-01-01T00:00:00Z",
+          "2026-06-30T00:00:00Z"
+        ),
+        [
+          "2026-01-31T09:00:00.000Z",
+          "2026-03-31T09:00:00.000Z",
+          "2026-05-31T09:00:00.000Z",
+        ],
+        "a 31st does not slide to the 28th of February"
+      );
+
+      // A yearly series written in a time zone keeps its wall clock across the
+      // summer-time switch.
+      const ics = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "BEGIN:VEVENT",
+        "UID:tz-yearly",
+        "DTSTART;TZID=Europe/Berlin:20260704T090000",
+        "DTEND;TZID=Europe/Berlin:20260704T100000",
+        "SUMMARY:Берлин",
+        "RRULE:FREQ=YEARLY",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n");
+      const parsed = parseIcsCalendar(ics);
+      const occurrences = expandIcsEvent(
+        parsed.events[0],
+        Date.parse("2026-01-01T00:00:00Z"),
+        Date.parse("2029-12-31T00:00:00Z")
+      );
+      assert.equal(occurrences.length, 4);
+      for (const occurrence of occurrences) {
+        const wall = wallParts(occurrence.start, "Europe/Berlin");
+        assert.equal(wall.month, 7);
+        assert.equal(wall.day, 4);
+        assert.equal(wall.hours, 9, "09:00 local stays 09:00 local");
+      }
+      assert.equal(
+        new Set(occurrences.map((occurrence) => occurrence.start.toISOString())).size,
+        4,
+        "summer and winter offsets differ, the instants do not collide"
       );
     });
 

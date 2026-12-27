@@ -518,7 +518,7 @@ export function parseIcsCalendar(raw: string): ParsedIcs {
 /* Recurrence expansion                                                       */
 /* -------------------------------------------------------------------------- */
 
-function monthCandidates(rrule: ParsedRRule, wall: WallTime): number[] {
+function monthCandidates(rrule: ParsedRRule, wall: WallTime, clamp = false): number[] {
   const lastDay = daysInMonth(wall.year, wall.month);
   if (rrule.byMonthDay.length > 0) {
     const days = rrule.byMonthDay
@@ -548,7 +548,8 @@ function monthCandidates(rrule: ParsedRRule, wall: WallTime): number[] {
     }
     return Array.from(new Set(days)).sort((a, b) => a - b);
   }
-  return wall.day <= lastDay ? [wall.day] : [];
+  if (wall.day <= lastDay) return [wall.day];
+  return clamp ? [lastDay] : [];
 }
 
 /**
@@ -620,8 +621,14 @@ export function expandIcsEvent(
       }
       if (!anyFuture && step > 0) break;
     } else if (rrule.freq === "MONTHLY") {
-      const monthWall = addWallMonths({ ...baseWall, day: 1 }, step * rrule.interval);
-      const days = monthCandidates(rrule, monthWall);
+      // Month arithmetic runs from the 1st so that a 31st never sticks to the
+      // 28th of February, but the anchor day comes back before the candidates
+      // are computed: otherwise every occurrence would land on the 1st.
+      const monthWall = {
+        ...addWallMonths({ ...baseWall, day: 1 }, step * rrule.interval),
+        day: baseWall.day,
+      };
+      const days = monthCandidates(rrule, monthWall, false);
       let anyFuture = false;
       for (const day of days) {
         const wall = { ...monthWall, day };
@@ -637,8 +644,10 @@ export function expandIcsEvent(
       const months = rrule.byMonth.length > 0 ? rrule.byMonth : [baseWall.month];
       let anyFuture = false;
       for (const month of months) {
-        const monthWall: WallTime = { ...baseWall, year, month, day: 1 };
-        const days = monthCandidates(rrule, monthWall);
+        const monthWall: WallTime = { ...baseWall, year, month, day: baseWall.day };
+        // An annual celebration on 29 February has no date in three years out
+        // of four; it moves to the last day of February instead of vanishing.
+        const days = monthCandidates(rrule, monthWall, true);
         for (const day of days) {
           const wall = { ...monthWall, day };
           const instant = wallTimeToUtc(wall, event.tzid).getTime();
