@@ -12,6 +12,9 @@
 # Прямой HTTP на порту 80, без Nginx (контейнер остаётся на 3000):
 #   bash install.sh --yes --no-ssl --port 80
 #
+# Сразу со свежим Nginx из официального репозитория nginx.org:
+#   bash install.sh --yes --domain calendar.example.ru --email admin@example.ru --nginx-stable
+#
 # Требуется bash 4+ (ассоциативные изменения строк, массивы). Даём понятную ошибку
 # вместо синтаксической, если скрипт случайно запустили через sh.
 if [ -z "${BASH_VERSION:-}" ]; then
@@ -59,6 +62,10 @@ ASSUME_YES="${ASSUME_YES:-0}"
 CONFIGURE_SWAP="${CONFIGURE_SWAP:-ask}"
 SKIP_SSL="${SKIP_SSL:-0}"
 RECONFIGURE_ENV="${RECONFIGURE_ENV:-ask}"
+# Стабильная ветка nginx.org вместо пакета дистрибутива (1.18 на Ubuntu 22.04).
+# По умолчанию выключено: сначала ставим то, что даёт apt, и только по флагу
+# подключаем вендорский репозиторий.
+NGINX_STABLE="${NGINX_STABLE:-0}"
 
 SMTP_HOST_IN="${SMTP_HOST:-}"
 SMTP_PORT_IN="${SMTP_PORT:-}"
@@ -93,6 +100,7 @@ usage() {
       --app-port ПОРТ       Внутренний порт контейнера (по умолчанию 3000)
       --ref ВЕТКА           Ветка или тег репозитория (по умолчанию main)
       --no-ssl              Не настраивать домен, Nginx и HTTPS (прямой HTTP)
+      --nginx-stable        Обновить Nginx до стабильной ветки nginx.org
       --no-swap             Не предлагать создание файла подкачки
       --smtp-host ХОСТ      SMTP-сервер для писем восстановления пароля
       --smtp-port ПОРТ      Порт SMTP (по умолчанию 587, либо 465 для SSL)
@@ -130,6 +138,7 @@ while [ $# -gt 0 ]; do
     --app-port) need_arg "$@"; APP_PORT="$2"; APP_PORT_FLAG=1; shift 2 ;;
     --ref) need_arg "$@"; INSTALL_REF="$2"; shift 2 ;;
     --no-ssl) SKIP_SSL=1; shift ;;
+    --nginx-stable) NGINX_STABLE=1; shift ;;
     --no-swap) CONFIGURE_SWAP=0; shift ;;
     --reconfigure-env) RECONFIGURE_ENV=1; shift ;;
     --smtp-host) need_arg "$@"; SMTP_HOST_IN="$2"; shift 2 ;;
@@ -1257,6 +1266,33 @@ EOF
   if [ "$CERT_OK" = "1" ]; then
     FINAL_URL="https://${DOMAIN_NAME}"
     log_ok "HTTPS (порт 443) настроен для ${FINAL_URL}."
+
+    # Nginx из репозитория дистрибутива может быть очень старым (Ubuntu 22.04
+    # ставит 1.18). Обновление — отдельный скрипт с бэкапом и откатом; здесь
+    # либо запускаем его по флагу, либо просто подсказываем команду.
+    NGINX_UPGRADE_SCRIPT="${INSTALL_DIR}/scripts/nginx-upgrade.sh"
+    if [ -f "$NGINX_UPGRADE_SCRIPT" ]; then
+      if [ "$NGINX_STABLE" = "1" ]; then
+        if "${SUDO[@]}" env SITE_DOMAIN="$DOMAIN_NAME" ASSUME_YES=1 \
+            bash "$NGINX_UPGRADE_SCRIPT" --apply --yes; then
+          log_ok "Nginx обновлён до стабильной ветки nginx.org."
+        else
+          log_warn "Обновление Nginx не удалось; HTTPS уже работает на прежней версии."
+        fi
+      else
+        NGINX_HINT="$("${SUDO[@]}" bash "$NGINX_UPGRADE_SCRIPT" --check 2>/dev/null \
+          | sed -n 's/.*Текущий Nginx: //p' | head -n 1)"
+        if [ -n "$NGINX_HINT" ]; then
+          case "$NGINX_HINT" in
+            1.1[0-9].*|1.2[0-3].*)
+              log_warn "Системный Nginx ${NGINX_HINT} — старее стабильной ветки nginx.org."
+              echo "    Обновить: sudo bash ${NGINX_UPGRADE_SCRIPT} --apply"
+              echo "    Или сразу при установке: --nginx-stable"
+              ;;
+          esac
+        fi
+      fi
+    fi
     # Проверяем цепочку Nginx -> приложение локально через SNI (без зависимости от DNS).
     if curl -fsS --max-time 10 --resolve "${DOMAIN_NAME}:443:127.0.0.1" \
       "https://${DOMAIN_NAME}/api/health" >/dev/null 2>&1; then

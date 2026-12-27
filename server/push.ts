@@ -1,6 +1,11 @@
 import type Database from "better-sqlite3";
 import crypto from "crypto";
-import webpush from "web-push";
+// web-push 4 is a native ES module and exposes named functions only.
+import {
+  generateVAPIDKeys,
+  sendNotification,
+  setVapidDetails,
+} from "web-push";
 
 export interface VapidConfig {
   publicKey: string;
@@ -58,7 +63,7 @@ export function getVapidConfig(db: Database.Database): VapidConfig | null {
     if (storedPublic && storedPrivate) {
       cachedVapid = { publicKey: storedPublic, privateKey: storedPrivate, subject: storedSubject || subject };
     } else {
-      const generated = webpush.generateVAPIDKeys();
+      const generated = generateVAPIDKeys();
       writeSetting(db, "vapid_public_key", generated.publicKey);
       writeSetting(db, "vapid_private_key", generated.privateKey);
       writeSetting(db, "vapid_subject", subject);
@@ -68,7 +73,7 @@ export function getVapidConfig(db: Database.Database): VapidConfig | null {
 
   if (!vapidConfigured) {
     try {
-      webpush.setVapidDetails(cachedVapid.subject, cachedVapid.publicKey, cachedVapid.privateKey);
+      setVapidDetails(cachedVapid.subject, cachedVapid.publicKey, cachedVapid.privateKey);
       vapidConfigured = true;
     } catch (error) {
       // Invalid operator-provided keys must not crash the whole server.
@@ -235,7 +240,7 @@ export async function sendPushToUsers(
       const subscription = queue.shift();
       if (!subscription) return;
       try {
-        await webpush.sendNotification(
+        await sendNotification(
           {
             endpoint: subscription.endpoint,
             keys: { p256dh: subscription.p256dh, auth: subscription.auth },

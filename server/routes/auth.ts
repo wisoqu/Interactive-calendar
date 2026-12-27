@@ -462,7 +462,7 @@ export function createAuthRouter({
 
   /** Session lookup without failing the request: used for "is this mine?". */
   const optionalUserId = (req: express.Request): string | null => {
-    const token = extractSessionCookie(req);
+    const token = extractSessionCookie(req as AppRequest);
     if (!token) return null;
     const session = db
       .prepare("SELECT user_id, expires_at FROM sessions WHERE session_id = ? AND revoked_at IS NULL")

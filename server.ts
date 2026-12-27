@@ -391,7 +391,9 @@ export async function createServerApp(options: ServerOptions = {}) {
           },
         })
       );
-      app.get("*", (_req, res) => {
+      // Express 5 dropped the bare "*" path; "{*splat}" matches every route,
+      // including "/", and hands the client-side router its deep link.
+      app.get("/{*splat}", (_req, res) => {
         if (!fs.existsSync(indexPath)) {
           res.status(503).send("Frontend build (dist/index.html) not found. Run `npm run build`.");
           return;

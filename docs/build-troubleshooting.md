@@ -52,7 +52,7 @@ BuildKit сохраняет в кэш **только полностью заве
 ## 3. Способ A (основной): зеркало Alpine через `.env`
 
 Зеркало меняет только хост загрузки пакетов. Ветка (`v3.22`, `v3.23`, ...)
-остаётся той, что использует базовый образ `node:24-alpine`, поэтому подписи
+остаётся той, что использует базовый образ `node:26-alpine`, поэтому подписи
 пакетов проверяются как обычно.
 
 В репозитории это уже поддержано:
@@ -84,7 +84,7 @@ done
 bash scripts/alpine-mirror-speed.sh
 ```
 
-Скрипт сам определит ветку Alpine из образа `node:24-alpine`, замерит 5 зеркал
+Скрипт сам определит ветку Alpine из образа `node:26-alpine`, замерит 5 зеркал
 и напечатает готовую строку для `.env`.
 
 ### Шаг 2. Прописать зеркало в `.env`
@@ -200,7 +200,7 @@ echo "принято за 30 с: $(( (RX2-RX1)/1024 )) КБ"
 time curl -s -o /dev/null https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64/APKINDEX.tar.gz
 
 # в контейнере, та же сеть, тот же файл
-sudo docker run --rm node:24-alpine sh -c \
+sudo docker run --rm node:26-alpine sh -c \
   'time wget -q -O /dev/null https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64/APKINDEX.tar.gz'
 ```
 
@@ -326,5 +326,5 @@ git diff --stat 270ef5d..HEAD -- Dockerfile docker-compose.yml package.json pack
 
 ```bash
 npm ci --ignore-scripts
-npm run check     # lint + 79 API + 33 DOM + 135 installer + build
+npm run check     # lint + 92 API + 41 DOM + 161 installer + build
 ```

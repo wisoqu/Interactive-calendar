@@ -125,7 +125,10 @@ export interface AuthenticatedUser {
   onboarding_completed?: boolean;
 }
 
-export interface AppRequest extends Request {
+// Express 5 types every route parameter as `string | string[]` (a name can
+// repeat in a path). The routers here never declare such a path, so the request
+// keeps plain strings and handlers stay readable.
+export interface AppRequest extends Request<Record<string, string>> {
   cookies: Record<string, string>;
   sessionId?: string;
   user?: AuthenticatedUser;

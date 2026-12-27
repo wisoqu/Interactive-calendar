@@ -537,6 +537,183 @@ check "dpkg repair: HTTPS is configured" \
 check "dpkg repair: apt install retried after the repair" \
   [ "$(grep -c 'install -y -qq nginx' "$WORK/apt-s11.log")" -eq 2 ]
 
+# --- Scenario 12: обновление системного Nginx ---------------------------------
+# Nginx живёт на хосте, а не в контейнере, поэтому обновляется отдельным
+# скриптом. Здесь проверяется его логика: версия, бэкап, репозиторий, откат и
+# починка включения сайта — всё на заглушках.
+echo "12. host Nginx upgrade: version gate, backup, rollback and site repair"
+UP="$WORK/nginx-upgrade"
+UBIN="$UP/bin"
+mkdir -p "$UBIN" "$UP/etc/sites-available" "$UP/etc/sites-enabled" "$UP/etc/conf.d"
+
+cat > "$UBIN/nginx" <<'MOCK'
+#!/usr/bin/env bash
+echo "nginx $*" >> "$SIM_UPGRADE_LOG/nginx-calls.log"
+case "${1:-}" in
+  -v) printf 'nginx version: nginx/%s\n' "$(cat "$SIM_NGINX_VERSION" 2>/dev/null || echo 1.18.0)" >&2; exit 0 ;;
+  -t)
+    # Провал относится только к новой версии: откат возвращает старый пакет,
+    # и тот же конфиг снова должен приниматься.
+    if [ -f "$SIM_NGINX_T_FAIL" ] && [ "$(cat "$SIM_NGINX_VERSION" 2>/dev/null)" = "1.28.0" ]; then
+      echo "nginx: [emerg] unexpected end of file" >&2
+      exit 1
+    fi
+    exit 0
+    ;;
+  -T)
+    if [ -f "$SIM_NGINX_NO_SITE" ]; then
+      printf '# configuration file /etc/nginx/nginx.conf:\nhttp { include /etc/nginx/conf.d/*.conf; }\n'
+    else
+      printf '# configuration file /etc/nginx/nginx.conf:\n# configuration file /etc/nginx/sites-enabled/interactive-calendar:\nserver { listen 80; }\n'
+    fi
+    exit 0
+    ;;
+  -s) exit 0 ;;
+esac
+exit 0
+MOCK
+
+cat > "$UBIN/apt-get" <<'MOCK'
+#!/usr/bin/env bash
+echo "apt-get $*" >> "$SIM_UPGRADE_LOG/apt-calls.log"
+case "$*" in
+  *install*nginx*)
+    if [ "${1:-}" = "install" ] || [[ "$*" == *" install "* ]]; then
+      case "$*" in
+        *"nginx="*) printf '%s' "$(cat "$SIM_NGINX_OLD_VERSION" 2>/dev/null || echo 1.18.0)" > "$SIM_NGINX_VERSION" ;;
+        *) printf '1.28.0' > "$SIM_NGINX_VERSION"; [ -f "$SIM_NGINX_T_FAIL_ON_INSTALL" ] && : > "$SIM_NGINX_T_FAIL" ;;
+      esac
+    fi
+    ;;
+esac
+exit 0
+MOCK
+
+cat > "$UBIN/dpkg-query" <<'MOCK'
+#!/usr/bin/env bash
+case "$1" in
+  -S) echo "nginx: /usr/sbin/nginx" ;;
+  -W) printf '1.18.0-0ubuntu1.7' ;;
+esac
+exit 0
+MOCK
+
+cat > "$UBIN/gpg" <<'MOCK'
+#!/usr/bin/env bash
+cat >/dev/null
+printf 'FAKE-ARMORED-KEY'
+MOCK
+
+cat > "$UBIN/curl" <<'MOCK'
+#!/usr/bin/env bash
+target=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-o" ]; then target="$arg"; fi
+  prev="$arg"
+done
+if [ -n "$target" ]; then printf 'FAKE-KEY' > "$target"; else printf 'FAKE-KEY'; fi
+exit 0
+MOCK
+chmod +x "$UBIN"/*
+
+printf 'server {\n    listen 80;\n    server_name calendar.test;\n    location / { proxy_pass http://127.0.0.1:3000; }\n}\n' \
+  > "$UP/etc/sites-available/interactive-calendar"
+ln -sf "$UP/etc/sites-available/interactive-calendar" "$UP/etc/sites-enabled/interactive-calendar"
+
+printf '1.18.0' > "$UP/version"
+printf '1.18.0' > "$UP/old-version"
+
+upgrade_env() {
+  printf '%s\n' \
+    "SIM_UPGRADE_LOG=$UP" \
+    "SIM_NGINX_VERSION=$UP/version" \
+    "SIM_NGINX_OLD_VERSION=$UP/old-version" \
+    "SIM_NGINX_T_FAIL=$UP/nginx-t-fail" \
+    "SIM_NGINX_T_FAIL_ON_INSTALL=$UP/nginx-t-fail-on-install" \
+    "SIM_NGINX_NO_SITE=$UP/nginx-no-site"
+}
+
+run_upgrade() {
+  local name="$1"
+  shift
+  env $(upgrade_env) \
+    APT_GET="$UBIN/apt-get" DPKG_QUERY="$UBIN/dpkg-query" NGINX_BIN="$UBIN/nginx" \
+    CURL_BIN="$UBIN/curl" GPG_BIN="$UBIN/gpg" \
+    NGINX_ETC="$UP/etc" BACKUP_ROOT="$UP" \
+    NGINX_KEYRING="$UP/keyring.gpg" NGINX_APT_SOURCE="$UP/nginx.list" \
+    NGINX_APT_PIN="$UP/pin" SKIP_HTTP_CHECK=1 REQUIRE_ROOT=0 \
+    DISTRO_ID=ubuntu DISTRO_CODENAME=jammy \
+    bash "$REPO_ROOT/scripts/nginx-upgrade.sh" "$@" > "$UP/out-$name" 2>&1
+}
+
+run_upgrade check >/dev/null || true
+check "nginx upgrade: check mode leaves apt alone" test ! -f "$UP/apt-calls.log"
+check "nginx upgrade: check mode explains the plan" grep -q "План обновления" "$UP/out-check"
+check "nginx upgrade: check mode says nothing was changed" grep -q "ничего не изменено" "$UP/out-check"
+
+run_upgrade apply --apply --yes >/dev/null || true
+check "nginx upgrade: applies without a terminal" grep -q "Готово: Nginx 1.18.0 → 1.28.0" "$UP/out-apply"
+check "nginx upgrade: backs up the whole config directory" \
+  bash -c 'ls -d "$1"/nginx.backup-* >/dev/null 2>&1' _ "$UP"
+check "nginx upgrade: backup keeps the site vhost" \
+  bash -c 'grep -q "server_name calendar.test;" "$1"/nginx.backup-*/sites-available/interactive-calendar' _ "$UP"
+check "nginx upgrade: adds the vendor repository" \
+  grep -q "nginx.org/packages/ubuntu" "$UP/nginx.list"
+check "nginx upgrade: pins the vendor repository" grep -q "Pin: origin nginx.org" "$UP/pin"
+check "nginx upgrade: stores the signing key" test -s "$UP/keyring.gpg"
+check "nginx upgrade: keeps local config on package upgrade" grep -q -- "--force-confold" "$UP/apt-calls.log"
+check "nginx upgrade: validates the config" grep -q -- "-t" "$UP/nginx-calls.log"
+check "nginx upgrade: leaves the site file untouched" \
+  grep -q "server_name calendar.test;" "$UP/etc/sites-available/interactive-calendar"
+
+# Сайт перестал попадать в конфиг: новый Nginx не читает sites-enabled.
+printf '1.18.0' > "$UP/version"
+: > "$UP/nginx-no-site"
+rm -f "$UP/etc/conf.d/interactive-calendar.conf"
+run_upgrade confd --apply --yes >/dev/null || true
+check "nginx upgrade: copies the vhost into conf.d when sites-enabled is ignored" \
+  grep -q "server_name calendar.test;" "$UP/etc/conf.d/interactive-calendar.conf"
+check "nginx upgrade: removes the duplicate sites-enabled link" \
+  test ! -e "$UP/etc/sites-enabled/interactive-calendar"
+check "nginx upgrade: reports the repaired include" grep -q "скопирован в conf.d" "$UP/out-confd"
+rm -f "$UP/nginx-no-site"
+
+# Конфиг после обновления не принимается: бэкап возвращается, пакет откатывается.
+printf '1.18.0' > "$UP/version"
+: > "$UP/nginx-t-fail-on-install"
+rm -f "$UP/apt-calls.log"
+set +e
+run_upgrade rollback --apply --yes
+upgrade_rc=$?
+set -e
+check "nginx upgrade: failed config fails the run" test "$upgrade_rc" -ne 0
+check "nginx upgrade: failed config is rolled back" \
+  grep -q "Конфигурация возвращена из бэкапа" "$UP/out-rollback"
+check "nginx upgrade: reports the rollback result" grep -q "Вернулся на Nginx 1.18.0" "$UP/out-rollback"
+check "nginx upgrade: restores the site file after rollback" \
+  grep -q "server_name calendar.test;" "$UP/etc/sites-available/interactive-calendar"
+check "nginx upgrade: tries the distribution package back" \
+  grep -q "nginx=1.18.0" "$UP/apt-calls.log"
+rm -f "$UP/nginx-t-fail" "$UP/nginx-t-fail-on-install"
+
+# Уже свежая версия: ничего не трогаем.
+printf '1.28.0' > "$UP/version"
+rm -f "$UP/apt-calls.log"
+run_upgrade fresh --apply --yes >/dev/null || true
+check "nginx upgrade: a fresh version is left alone" test ! -f "$UP/apt-calls.log"
+check "nginx upgrade: says the version is fresh" grep -q "уже свежая" "$UP/out-fresh"
+
+check "install.sh offers the stable Nginx switch" \
+  grep -q -- "--nginx-stable" "$REPO_ROOT/install.sh"
+check "install.sh reuses the shared Nginx upgrade script" \
+  grep -q "scripts/nginx-upgrade.sh" "$REPO_ROOT/install.sh"
+
+check "update.sh can upgrade the host Nginx on demand" \
+  grep -q -- "--upgrade-nginx" "$REPO_ROOT/update.sh"
+check "update.sh keeps the positional directory when a flag is used" \
+  grep -q "ARGS\[0\]" "$REPO_ROOT/update.sh"
+
 check "compose drops new privileges inside the app container" \
   grep -q "no-new-privileges:true" "$REPO_ROOT/docker-compose.yml"
 check "compose maps PUBLIC_PORT to the internal PORT" \

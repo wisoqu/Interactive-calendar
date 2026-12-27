@@ -15,7 +15,7 @@
 # See docs/build-troubleshooting.md. This argument changes nothing at runtime.
 ARG ALPINE_MIRROR=""
 
-FROM node:24-alpine AS builder
+FROM node:26-alpine AS builder
 
 # Re-declare the argument inside the stage to make it available to RUN
 ARG ALPINE_MIRROR=""
@@ -58,7 +58,7 @@ COPY . .
 RUN npm run build && npm prune --omit=dev
 
 # Minimal production runtime image
-FROM node:24-alpine AS runner
+FROM node:26-alpine AS runner
 
 # Same optional mirror switch for the runtime stage (su-exec is tiny, but the
 # rewrite keeps both stages consistent and costs nothing when unset)
