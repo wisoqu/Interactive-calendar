@@ -123,7 +123,7 @@ erDiagram
 
 | Таблица | Что это | Колонок | Связей |
 | :--- | :--- | ---: | ---: |
-| [`events`](#events) | Событие: время, тип, аудитория, автор, правила повтора | 17 | 2 |
+| [`events`](#events) | Событие: время, тип, аудитория, автор, правила повтора | 18 | 2 |
 | [`event_recipients`](#event_recipients) | Точечные адресаты события вместо «весь класс» | 3 | 2 |
 | [`event_rsvps`](#event_rsvps) | Ответы участников «буду / не буду» | 4 | 2 |
 | [`event_cancellations`](#event_cancellations) | Отменённые вхождения серии, не задевая остальные | 9 | 1 |
@@ -135,7 +135,7 @@ erDiagram
 
 | Таблица | Что это | Колонок | Связей |
 | :--- | :--- | ---: | ---: |
-| [`personal_events`](#personal_events) | Приватные события личного календаря | 12 | 1 |
+| [`personal_events`](#personal_events) | Приватные события личного календаря | 14 | 1 |
 | [`personal_reminder_deliveries`](#personal_reminder_deliveries) | Журнал напоминаний по личным событиям | 5 | 2 |
 | [`calendar_item_state`](#calendar_item_state) | «Скрыть у себя» и локальные пометки поверх чужих событий | 8 | 1 |
 | [`calendar_sources`](#calendar_sources) | Подписки на внешние `.ics`; URL не покидает сервер | 11 | 1 |
@@ -559,6 +559,10 @@ erDiagram
 | `reminder_channels` | TEXT | да | 'push' | — |
 | `series_id` | TEXT | — | — | — |
 | `all_day` | INTEGER | да | 0 | — |
+| `timezone` | TEXT | — | — | — |
+
+`timezone` — часовой пояс дня события (IANA). Для события на весь день напоминание
+отсчитывается от 09:00 в этом поясе; `NULL` означает UTC.
 
 Связи: `creator_id` → `users.id` (CASCADE), `classroom_id` → `classrooms.id` (CASCADE)
 
@@ -651,12 +655,18 @@ erDiagram
 | `all_day` | INTEGER | да | 0 | — |
 | `color` | TEXT | да | 'zinc' | — |
 | `reminder_minutes` | INTEGER | — | — | — |
+| `timezone` | TEXT | — | — | — |
+| `series_id` | TEXT | — | — | — |
 | `created_at` | TEXT | да | — | — |
 | `updated_at` | TEXT | да | — | — |
 
+`series_id` связывает годовые вхождения одной личной серии: они остаются обычными
+строками, но удаляются одним действием. `timezone` задаёт пояс дня для события
+на весь день.
+
 Связи: `user_id` → `users.id` (CASCADE)
 
-Индексы: `idx_personal_events_user_range` (user_id, starts_at)
+Индексы: `idx_personal_events_user_range` (user_id, starts_at), `idx_personal_events_series` (user_id, series_id)
 
 ### personal_reminder_deliveries
 
@@ -824,5 +834,6 @@ erDiagram
 | 19 | email_verification |
 | 20 | member_notes |
 | 21 | event_all_day |
+| 22 | personal_series_and_event_timezone |
 
 Новая миграция — это новый элемент массива `MIGRATIONS` в `server/migrations.ts`; при старте сервер применяет недостающие версии по порядку и записывает их сюда.

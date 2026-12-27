@@ -190,6 +190,11 @@ export const PersonalEventEditor: React.FC<PersonalEventEditorProps> = ({
         ends_at: endsAt.toISOString(),
         all_day: form.allDay,
         color: form.color,
+        // The browser knows where the person lives; storing it lets a whole-day
+        // reminder arrive at 09:00 their time instead of midnight UTC.
+        timezone: form.allDay
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+          : undefined,
         reminder_minutes: form.reminder,
         recurrence,
       });

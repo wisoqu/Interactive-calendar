@@ -564,9 +564,9 @@ is never written into a classroom and never visible to group members.
 | --- | --- | --- |
 | `GET` | `/api/my/events?from=&to=` | every visible item in the window: class events addressed to me, my private events and imported occurrences, each with `hidden`, `pinned`, `note`, `my_rsvp` |
 | `GET` | `/api/my/items/:item_type/:item_id` | one item for a deep link (`item_type` = `class`, `personal`, `external`) |
-| `POST` | `/api/my/events` | create a private event (`title`, `starts_at`, `ends_at`, optional `description`, `location`, `all_day`, `color`, `reminder_minutes`; a reminder is a push, `1…10080` minutes before the start) |
+| `POST` | `/api/my/events` | create a private event (`title`, `starts_at`, `ends_at`, optional `description`, `location`, `all_day`, `timezone`, `color`, `reminder_minutes`; a reminder is a push, `1…10080` minutes before the start) |
 | `PATCH` | `/api/my/events/:id` | partial update of a private event |
-| `DELETE` | `/api/my/events/:id` | delete a private event (its overlay row is removed too) |
+| `DELETE` | `/api/my/events/:id` | delete a private event (its overlay row is removed too); `?scope=series` removes every year of a repeated celebration and answers `{ success, deleted }` |
 | `PATCH` | `/api/my/state/:item_type/:item_id` | per-user overlay: `{ "hidden"?: boolean, "pinned"?: boolean, "note"?: string \| null }` |
 | `GET` | `/api/my/sources` | subscriptions with `event_count`, `last_synced_at`, `last_sync_status`, `last_error` |
 | `POST` | `/api/my/sources` | subscribe to a secret `.ics` URL; syncs immediately and auto-refreshes every 30 min |

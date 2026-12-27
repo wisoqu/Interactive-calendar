@@ -237,6 +237,8 @@ export interface CalendarEvent {
   audience?: EventAudience;
   /** The event fills whole days, stored as UTC midnight with an exclusive end. */
   all_day?: boolean;
+  /** IANA zone of the event's own day; `null` means UTC. */
+  timezone?: string | null;
   recipient_ids?: string[];
   reminder_minutes?: number | null;
   reminder_channels?: Array<"push" | "email">;
@@ -263,6 +265,10 @@ export interface CalendarItem {
   ends_at: string;
   all_day: boolean;
   color: EventColor;
+  /** IANA zone of the event's own day; `null` means UTC. */
+  timezone?: string | null;
+  /** Shared id of a yearly personal series, `null` for a one-off item. */
+  series_id?: string | null;
   source_name: string;
   classroom_id?: string | null;
   classroom_name?: string | null;

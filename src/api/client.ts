@@ -152,6 +152,8 @@ export interface PersonalEventPayload {
   ends_at: string;
   all_day?: boolean;
   color?: string;
+  /** IANA zone of the day; a whole-day reminder is anchored at 09:00 there. */
+  timezone?: string | null;
   reminder_minutes?: number | null;
   /** Repeats the celebration on the same date every year. */
   recurrence?: {
@@ -1086,8 +1088,14 @@ export const apiClient = {
     });
   },
 
-  async deletePersonalEvent(eventId: string): Promise<ApiMessageResponse> {
-    return request<ApiMessageResponse>(`/my/events/${eventId}`, { method: "DELETE" });
+  async deletePersonalEvent(
+    eventId: string,
+    options: { series?: boolean } = {}
+  ): Promise<ApiMessageResponse> {
+    // One yearly occurrence is a day of its own; `series` removes every year of
+    // the same celebration in a single request.
+    const query = options.series ? "?scope=series" : "";
+    return request<ApiMessageResponse>(`/my/events/${eventId}${query}`, { method: "DELETE" });
   },
 
   async setCalendarItemState(

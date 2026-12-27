@@ -27,6 +27,8 @@ interface CalendarItemSheetProps {
   onRsvp: (status: RsvpStatus | null) => void;
   onEdit?: (item: CalendarItem) => void;
   onDelete?: (item: CalendarItem) => void;
+  /** Removes every year of a repeated personal celebration at once. */
+  onDeleteSeries?: (item: CalendarItem) => void;
   onOpenGroup?: (item: CalendarItem) => void;
 }
 
@@ -49,6 +51,7 @@ export const CalendarItemSheet: React.FC<CalendarItemSheetProps> = ({
   onRsvp,
   onEdit,
   onDelete,
+  onDeleteSeries,
   onOpenGroup,
 }) => {
   const [note, setNote] = useState(item?.note ?? "");
@@ -320,6 +323,16 @@ export const CalendarItemSheet: React.FC<CalendarItemSheetProps> = ({
             >
               <Trash2 className="h-3.5 w-3.5" />
               {t.delete}
+            </button>
+          )}
+          {item.kind === "personal" && item.series_id && onDeleteSeries && (
+            <button
+              type="button"
+              onClick={() => onDeleteSeries(item)}
+              className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/60 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {t.series_delete}
             </button>
           )}
         </div>

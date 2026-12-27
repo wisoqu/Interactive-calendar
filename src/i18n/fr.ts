@@ -432,6 +432,7 @@ export const fr: Translations = {
   series_badge: 'Série',
   series_delete: 'Supprimer toute la série',
   series_delete_desc: 'Toutes les séances de cette série seront retirées du calendrier du groupe.',
+  series_delete_personal_desc: 'Toutes les années de cette série disparaîtront de votre calendrier personnel.',
   repeat_need_days: 'Choisissez au moins un jour.',
   repeat_until_error: 'La date de fin ne peut pas précéder la première séance.',
   telegram_digest: 'Digest Telegram',

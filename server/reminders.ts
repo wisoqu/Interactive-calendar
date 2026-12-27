@@ -4,6 +4,7 @@ import {
   describeEventStart,
   eventRecipientUserIds,
   parseReminderChannels,
+  reminderAnchorMs,
   type ReminderChannel,
 } from "./events.ts";
 import { sendPushToUsers } from "./push.ts";
@@ -12,6 +13,12 @@ import { loadSuppressedReminderUserIds } from "./personalCalendar.ts";
 
 const REMINDER_LOOKBACK_MS = 10 * 60 * 1000;
 const REMINDER_LOOKAHEAD_MS = 8 * 24 * 60 * 60 * 1000;
+/**
+ * A whole-day event is stored at 00:00 UTC but its reminder waits for 09:00 in
+ * the event's own zone, which can pull the anchor into the neighbouring UTC day.
+ * The SQL window is widened by a day so the row is still fetched for that pass.
+ */
+const ANCHOR_SLACK_MS = 24 * 60 * 60 * 1000;
 
 type ReminderEvent = EventRecord & { classroom_name: string };
 
@@ -98,8 +105,8 @@ export async function runDueReminders(
        ORDER BY e.starts_at ASC`
     )
     .all(
-      new Date(now - REMINDER_LOOKBACK_MS).toISOString(),
-      new Date(now + REMINDER_LOOKAHEAD_MS).toISOString()
+      new Date(now - REMINDER_LOOKBACK_MS - ANCHOR_SLACK_MS).toISOString(),
+      new Date(now + REMINDER_LOOKAHEAD_MS + ANCHOR_SLACK_MS).toISOString()
     ) as ReminderEvent[];
 
   let sentEvents = 0;
@@ -109,11 +116,18 @@ export async function runDueReminders(
   for (const event of events) {
     const offset = Number(event.reminder_minutes);
     if (!Number.isFinite(offset) || offset < 1) continue;
-    const startsAt = new Date(event.starts_at).getTime();
-    if (!Number.isFinite(startsAt)) continue;
-    const reminderAt = startsAt - offset * 60_000;
+    const anchorMs = reminderAnchorMs(
+      event.starts_at,
+      event.all_day,
+      event.timezone
+    );
+    if (!Number.isFinite(anchorMs)) continue;
+    const reminderAt = anchorMs - offset * 60_000;
     if (reminderAt > now) continue;
-    if (startsAt <= now - REMINDER_LOOKBACK_MS) continue;
+    // The anchor, not the stored midnight, decides whether the moment has
+    // passed: a 09:00 reminder for today's celebration is still on time at
+    // 09:05 even though the row itself starts at 00:00.
+    if (anchorMs <= now - REMINDER_LOOKBACK_MS) continue;
 
     const channels = parseReminderChannels(event.reminder_channels);
     if (channels.length === 0) continue;
@@ -180,8 +194,8 @@ export async function runDueReminders(
   // the only thing that can silence them — there is no RSVP and no audience.
   const personal = db
     .prepare(
-      `SELECT p.id, p.user_id, p.title, p.starts_at, p.all_day, p.reminder_minutes,
-              COALESCE(s.hidden, 0) AS hidden
+      `SELECT p.id, p.user_id, p.title, p.starts_at, p.all_day, p.timezone,
+              p.reminder_minutes, COALESCE(s.hidden, 0) AS hidden
        FROM personal_events p
        LEFT JOIN calendar_item_state s
          ON s.user_id = p.user_id AND s.item_type = 'personal' AND s.item_id = p.id
@@ -190,14 +204,15 @@ export async function runDueReminders(
        ORDER BY p.starts_at ASC`
     )
     .all(
-      new Date(now - REMINDER_LOOKBACK_MS).toISOString(),
-      new Date(now + REMINDER_LOOKAHEAD_MS).toISOString()
+      new Date(now - REMINDER_LOOKBACK_MS - ANCHOR_SLACK_MS).toISOString(),
+      new Date(now + REMINDER_LOOKAHEAD_MS + ANCHOR_SLACK_MS).toISOString()
     ) as Array<{
     id: string;
     user_id: string;
     title: string;
     starts_at: string;
     all_day: number;
+    timezone: string | null;
     reminder_minutes: number;
     hidden: number;
   }>;
@@ -206,10 +221,10 @@ export async function runDueReminders(
     if (Number(event.hidden) === 1) continue;
     const offset = Number(event.reminder_minutes);
     if (!Number.isFinite(offset) || offset < 1) continue;
-    const startsAt = new Date(event.starts_at).getTime();
-    if (!Number.isFinite(startsAt)) continue;
-    if (startsAt - offset * 60_000 > now) continue;
-    if (startsAt <= now - REMINDER_LOOKBACK_MS) continue;
+    const anchorMs = reminderAnchorMs(event.starts_at, event.all_day, event.timezone);
+    if (!Number.isFinite(anchorMs)) continue;
+    if (anchorMs - offset * 60_000 > now) continue;
+    if (anchorMs <= now - REMINDER_LOOKBACK_MS) continue;
     if (personalReminderDelivered(db, event.id, event.user_id, offset)) continue;
 
     await sendPushToUsers(db, [event.user_id], {

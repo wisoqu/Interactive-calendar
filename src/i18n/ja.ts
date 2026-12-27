@@ -432,6 +432,7 @@ export const ja: Translations = {
   series_badge: 'シリーズ',
   series_delete: 'シリーズ全体を削除',
   series_delete_desc: 'このシリーズのすべての授業がグループのカレンダーから削除されます。',
+  series_delete_personal_desc: 'このシリーズのすべての年が個人カレンダーから削除されます。',
   repeat_need_days: '曜日を1つ以上選んでください。',
   repeat_until_error: '終了日は最初の授業より前にできません。',
   telegram_digest: 'Telegram ダイジェスト',

@@ -29,6 +29,10 @@ export interface CalendarItem {
   ends_at: string;
   all_day: boolean;
   color: string;
+  /** IANA zone of the event's own day; `null` means UTC. */
+  timezone: string | null;
+  /** Shared id of a yearly personal series, `null` for a one-off item. */
+  series_id: string | null;
   source_name: string;
   classroom_id: string | null;
   classroom_name: string | null;
@@ -79,6 +83,7 @@ interface ClassEventRow {
   event_type: string;
   audience: string;
   all_day: number;
+  timezone: string | null;
   role: string;
   reminder_minutes: number | null;
 }
@@ -92,6 +97,8 @@ interface PersonalEventRow {
   ends_at: string;
   all_day: number;
   color: string;
+  timezone: string | null;
+  series_id: string | null;
   reminder_minutes: number | null;
 }
 
@@ -146,7 +153,7 @@ export function listCalendarItems(
       `SELECT e.id, e.classroom_id, c.name AS classroom_name, e.creator_id,
               COALESCE(NULLIF(u.display_name, ''), u.username) AS creator_name,
               e.title, e.description, e.starts_at, e.ends_at, e.color,
-              e.event_type, e.audience, e.all_day, m.role, e.reminder_minutes
+              e.event_type, e.audience, e.all_day, e.timezone, m.role, e.reminder_minutes
        FROM events e
        JOIN classrooms c ON c.id = e.classroom_id
        JOIN members m ON m.classroom_id = e.classroom_id AND m.user_id = ?
@@ -174,7 +181,7 @@ export function listCalendarItems(
   const personalRows = db
     .prepare(
       `SELECT id, title, description, location, starts_at, ends_at, all_day, color,
-              reminder_minutes
+              timezone, series_id, reminder_minutes
        FROM personal_events
        WHERE user_id = ? AND ends_at >= ? AND starts_at <= ?
        ORDER BY starts_at ASC
@@ -210,6 +217,8 @@ export function listCalendarItems(
       ends_at: row.ends_at,
       all_day: Number(row.all_day) === 1,
       color: row.color || "zinc",
+      timezone: row.timezone || null,
+      series_id: null,
       source_name: row.classroom_name,
       classroom_id: row.classroom_id,
       classroom_name: row.classroom_name,
@@ -239,6 +248,8 @@ export function listCalendarItems(
       ends_at: row.ends_at,
       all_day: Number(row.all_day) === 1,
       color: row.color || "zinc",
+      timezone: row.timezone || null,
+      series_id: row.series_id || null,
       source_name: "",
       classroom_id: null,
       classroom_name: null,
@@ -268,6 +279,8 @@ export function listCalendarItems(
       ends_at: row.ends_at,
       all_day: Number(row.all_day) === 1,
       color: row.source_color || "violet",
+      timezone: null,
+      series_id: null,
       source_name: row.source_name,
       classroom_id: null,
       classroom_name: null,

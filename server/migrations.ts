@@ -919,6 +919,24 @@ const migrations: Migration[] = [
       addColumnIfMissing(db, "events", "all_day", "INTEGER NOT NULL DEFAULT 0");
     },
   },
+  {
+    version: 22,
+    name: "personal_series_and_event_timezone",
+    up: (db) => {
+      // A yearly personal celebration is materialised into one row per year;
+      // the shared series id lets one request delete them all again.
+      addColumnIfMissing(db, "personal_events", "series_id", "TEXT");
+      db.exec(
+        `CREATE INDEX IF NOT EXISTS idx_personal_events_series
+           ON personal_events(user_id, series_id)`
+      );
+      // The zone of the event's own day. An all-day reminder is anchored to
+      // 09:00 there instead of 00:00 UTC, which used to push at night or on the
+      // previous day for anyone not living in Greenwich.
+      addColumnIfMissing(db, "events", "timezone", "TEXT");
+      addColumnIfMissing(db, "personal_events", "timezone", "TEXT");
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

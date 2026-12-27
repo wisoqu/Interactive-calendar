@@ -47,6 +47,7 @@ async function main() {
   const { DayTimeline } = await import("../src/components/calendar/DayTimeline.tsx");
   const { WeekTimeline } = await import("../src/components/calendar/WeekTimeline.tsx");
   const { CalendarItemSheet } = await import("../src/components/calendar/CalendarItemSheet.tsx");
+  const { DayEventsSheet } = await import("../src/components/calendar/DayEventsSheet.tsx");
   const { findConflicts } = await import("../src/utils/myCalendar.ts");
   const { BoardItemEditor } = await import("../src/components/board/BoardItemEditor.tsx");
   const { SchedulePhotoBar } = await import("../src/components/calendar/SchedulePhotoBar.tsx");
@@ -1341,6 +1342,160 @@ async function main() {
   });
 
 
+  await step("A repeated celebration can be dropped whole from its card", async () => {
+    const deleted: string[] = [];
+    const single: string[] = [];
+    const makeItem = (seriesId: string | null): CalendarItem => ({
+      kind: "personal",
+      id: "pe_birthday",
+      title: "День рождения",
+      starts_at: new Date(2027, 3, 18, 0, 0, 0).toISOString(),
+      ends_at: new Date(2027, 3, 19, 0, 0, 0).toISOString(),
+      all_day: true,
+      color: "amber",
+      source_name: "",
+      hidden: false,
+      pinned: false,
+      note: null,
+      editable: true,
+      can_rsvp: false,
+      series_id: seriesId,
+    });
+
+    const oneOff = await render(
+      <CalendarItemSheet
+        item={makeItem(null)}
+        lang="en"
+        t={en}
+        onClose={() => undefined}
+        onToggleState={() => undefined}
+        onRsvp={() => undefined}
+        onEdit={() => undefined}
+        onDelete={(item) => single.push(item.id)}
+        onDeleteSeries={(item) => deleted.push(item.id)}
+      />
+    );
+    assert.equal(
+      Array.from(container.querySelectorAll("button")).some(
+        (button) => (button.textContent || "").trim() === "Delete the whole series"
+      ),
+      false,
+      "a one-off event offers no series action"
+    );
+    await oneOff.unmount();
+
+    const repeated = await render(
+      <CalendarItemSheet
+        item={makeItem("ps_1")}
+        lang="en"
+        t={en}
+        onClose={() => undefined}
+        onToggleState={() => undefined}
+        onRsvp={() => undefined}
+        onEdit={() => undefined}
+        onDelete={(item) => single.push(item.id)}
+        onDeleteSeries={(item) => deleted.push(item.id)}
+      />
+    );
+    const seriesButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => (button.textContent || "").trim() === "Delete the whole series"
+    );
+    assert.ok(seriesButton, "a repeated event offers the whole-series action");
+    await act(async () => {
+      seriesButton!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.deepEqual(deleted, ["pe_birthday"], "the series action is the one that fires");
+    assert.deepEqual(single, [], "a single occurrence is not removed by accident");
+    await repeated.unmount();
+  });
+
+  await step("The day sheet keeps whole-day items in their own band", async () => {
+    const day = new Date(2026, 4, 12);
+    const items: CalendarEvent[] = [
+      {
+        id: "ev_timed",
+        classroom_id: "cr_1",
+        creator_id: "u1",
+        creator_username: "teacher",
+        title: "Контрольная",
+        starts_at: new Date(2026, 4, 12, 9, 0, 0).toISOString(),
+        ends_at: new Date(2026, 4, 12, 10, 0, 0).toISOString(),
+        all_day: false,
+        color: "blue",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      {
+        id: "ev_allday",
+        classroom_id: "cr_1",
+        creator_id: "u1",
+        creator_username: "teacher",
+        title: "День здоровья",
+        starts_at: new Date(Date.UTC(2026, 4, 12)).toISOString(),
+        ends_at: new Date(Date.UTC(2026, 4, 13)).toISOString(),
+        all_day: true,
+        color: "emerald",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+    ];
+    const selected: string[] = [];
+    const view = await render(
+      <DayEventsSheet
+        date={day}
+        events={items}
+        birthdays={[
+          {
+            user_id: "u2",
+            display_name: "Анна",
+            date_at: "05-12",
+            classroom_id: "cr_1",
+          } as never,
+        ]}
+        canManage={false}
+        lang="en"
+        t={en}
+        onCreate={() => undefined}
+        onSelectEvent={(event) => selected.push(event.id)}
+        onClose={() => undefined}
+      />
+    );
+    const band = container.querySelector('[data-testid="day-sheet-all-day"]');
+    assert.ok(band, "whole-day items get their own band");
+    assert.match(band!.textContent || "", /День здоровья/);
+    assert.match(band!.textContent || "", /all day/i, "the band is labelled as a whole day");
+    const bandTitle = band!.querySelector("button") as HTMLElement;
+    assert.equal(
+      bandTitle.querySelector("span[class*='font-mono']"),
+      null,
+      "a whole-day item shows no clock"
+    );
+    const timed = Array.from(container.querySelectorAll("button")).filter(
+      (button) => (button.textContent || "").includes("Контрольная")
+    );
+    assert.equal(timed.length, 1, "a timed event stays in the hour list");
+    assert.ok(
+      (timed[0].textContent || "").match(/09:00/),
+      "the timed event keeps its clock"
+    );
+    assert.equal(
+      (container.textContent || "").indexOf("День здоровья") <
+        (container.textContent || "").indexOf("Контрольная"),
+      true,
+      "the whole-day band comes before the hour list"
+    );
+    assert.ok(
+      (container.textContent || "").indexOf("Анна") <
+        (container.textContent || "").indexOf("Контрольная"),
+      "birthdays keep their own place above the hour list"
+    );
+    await act(async () => {
+      bandTitle.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.deepEqual(selected, ["ev_allday"], "tapping the band opens the event");
+    await view.unmount();
+  });
+
   await step("Dark event surfaces, one-tap ICS download and phone bottom navigation", async () => {
     const read = (file: string) =>
       fs.readFileSync(path.join(process.cwd(), file), "utf8");
@@ -2449,8 +2604,8 @@ async function main() {
     await editView.unmount();
   });
 
-  assert.equal(passed, 39);
-  console.log("\nALL 39 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+  assert.equal(passed, 41);
+  console.log("\nALL 41 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

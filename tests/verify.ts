@@ -13,7 +13,11 @@ import { runBirthdayNotifications, type BirthdayNotificationOptions } from "../s
 import { birthdayDateForYear, isLeapYear, nextCalendarDate } from "../server/birthdayDates.ts";
 import { cleanupExpiredImages } from "../server/images.ts";
 import { filterProfanity } from "../server/profanity.ts";
-import { describeEventStart } from "../server/events.ts";
+import {
+  describeEventStart,
+  normalizeEventTimezone,
+  reminderAnchorMs,
+} from "../server/events.ts";
 import type { RateLimitConfig } from "../server/types.ts";
 import { isAllowedPushEndpoint } from "../server/push.ts";
 import {
@@ -807,6 +811,47 @@ async function runAllTests() {
       assert.equal(tooLong.ok === false && tooLong.code, "RECURRENCE_TOO_LONG");
     });
 
+    await runStep("All-day reminders are anchored to the morning of the event's zone", () => {
+      assert.equal(
+        reminderAnchorMs("2027-03-14T00:00:00.000Z", 0),
+        Date.parse("2027-03-14T00:00:00.000Z"),
+        "a timed event keeps its own instant"
+      );
+      assert.equal(
+        reminderAnchorMs("2027-03-14T00:00:00.000Z", 1),
+        Date.parse("2027-03-14T09:00:00.000Z"),
+        "without a zone an all-day item is anchored at 09:00 UTC"
+      );
+      assert.equal(
+        reminderAnchorMs("2027-03-14T00:00:00.000Z", 1, "Europe/Tallinn"),
+        Date.parse("2027-03-14T07:00:00.000Z"),
+        "winter time in Tallinn is UTC+2"
+      );
+      assert.equal(
+        reminderAnchorMs("2027-07-14T00:00:00.000Z", 1, "Europe/Tallinn"),
+        Date.parse("2027-07-14T06:00:00.000Z"),
+        "summer time in Tallinn is UTC+3, and the reminder follows it"
+      );
+      assert.equal(
+        reminderAnchorMs("2027-03-14T00:00:00.000Z", true, "Not/AZone"),
+        Date.parse("2027-03-14T09:00:00.000Z"),
+        "an unknown zone falls back to UTC instead of throwing"
+      );
+      assert.equal(
+        reminderAnchorMs("2027-03-14T00:00:00.000Z", 1, "America/Los_Angeles"),
+        Date.parse("2027-03-14T16:00:00.000Z"),
+        "a zone west of UTC moves the anchor later, not to the previous day"
+      );
+      assert.equal(
+        normalizeEventTimezone("Europe/Tallinn"),
+        "Europe/Tallinn",
+        "a valid zone is kept"
+      );
+      assert.equal(normalizeEventTimezone("Not/AZone"), null, "an invalid zone is rejected");
+      assert.equal(normalizeEventTimezone(undefined), undefined, "missing means unchanged");
+      assert.equal(normalizeEventTimezone("   "), null, "a blank zone is not a zone");
+    });
+
     await runStep("Pushes describe an all-day item without a midnight clock", () => {
       assert.equal(
         describeEventStart("2026-03-14T00:00:00.000Z", 1),
@@ -1083,7 +1128,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 720);
+      assert.equal(referenceKeys.length, 721);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -2557,6 +2602,221 @@ async function runAllTests() {
       });
       assert.equal(weeklyImport.status, 201);
       assert.equal(weeklyImport.data.imported, 1, "a weekly import stays one row");
+    });
+
+    await runStep("An all-day reminder fires in the morning of the event's own zone", async () => {
+      const jar = new CookieJar();
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar,
+        body: { username: "zone_owner", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(registered.status, 201);
+      const group = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar,
+        body: { name: "Zone group" },
+      });
+      assert.equal(group.status, 201);
+
+      const tallinn = await apiRequest(
+        srv.baseUrl,
+        "POST",
+        `/api/classrooms/${group.data.id}/events`,
+        {
+          jar,
+          body: {
+            title: "Праздник в Таллинне",
+            starts_at: "2027-03-14T00:00:00.000Z",
+            ends_at: "2027-03-15T00:00:00.000Z",
+            all_day: true,
+            timezone: "Europe/Tallinn",
+            reminder_minutes: 1440,
+            reminder_channels: ["push"],
+          },
+        }
+      );
+      assert.equal(tallinn.status, 201);
+      assert.equal(tallinn.data.timezone, "Europe/Tallinn", "the zone is stored and echoed");
+      assert.equal(tallinn.data.all_day, true);
+
+      const utc = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${group.data.id}/events`, {
+        jar,
+        body: {
+          title: "Праздник по UTC",
+          starts_at: "2027-03-14T00:00:00.000Z",
+          ends_at: "2027-03-15T00:00:00.000Z",
+          all_day: true,
+          reminder_minutes: 1440,
+          reminder_channels: ["push"],
+        },
+      });
+      assert.equal(utc.status, 201);
+      assert.equal(utc.data.timezone, null, "no zone means UTC");
+
+      const deliveries = (eventId: string) =>
+        (
+          srv.db
+            .prepare("SELECT COUNT(*) AS c FROM event_reminder_deliveries WHERE event_id = ?")
+            .get(eventId) as { c: number }
+        ).c;
+
+      // 08:59 in Tallinn on the day before: nothing is due yet.
+      await runDueReminders(srv.db, Date.parse("2027-03-13T06:59:00.000Z"));
+      assert.equal(deliveries(tallinn.data.id), 0, "a day early in the morning is too soon");
+
+      // 09:00 in Tallinn (07:00 UTC): the Tallinn reminder fires, the UTC one
+      // is still waiting for its own 09:00.
+      await runDueReminders(srv.db, Date.parse("2027-03-13T07:00:00.000Z"));
+      assert.ok(deliveries(tallinn.data.id) >= 1, "09:00 local delivers");
+      assert.equal(deliveries(utc.data.id), 0, "the UTC event keeps waiting for 09:00 UTC");
+
+      await runDueReminders(srv.db, Date.parse("2027-03-13T09:00:00.000Z"));
+      assert.ok(deliveries(utc.data.id) >= 1, "the UTC event fires at 09:00 UTC");
+
+      // A timed event ignores the zone entirely.
+      const timed = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${group.data.id}/events`, {
+        jar,
+        body: {
+          title: "Созвон",
+          starts_at: "2027-03-14T12:00:00.000Z",
+          ends_at: "2027-03-14T13:00:00.000Z",
+          timezone: "Europe/Tallinn",
+          reminder_minutes: 60,
+          reminder_channels: ["push"],
+        },
+      });
+      assert.equal(timed.status, 201);
+      await runDueReminders(srv.db, Date.parse("2027-03-14T10:59:00.000Z"));
+      assert.equal(deliveries(timed.data.id), 0, "11:59 UTC is too early for a 12:00 event");
+      await runDueReminders(srv.db, Date.parse("2027-03-14T11:00:00.000Z"));
+      assert.ok(deliveries(timed.data.id) >= 1, "a timed reminder uses the event instant");
+
+      const badZone = await apiRequest(srv.baseUrl, "POST", `/api/classrooms/${group.data.id}/events`, {
+        jar,
+        body: {
+          title: "Кривой пояс",
+          starts_at: "2027-03-14T12:00:00.000Z",
+          ends_at: "2027-03-14T13:00:00.000Z",
+          timezone: "Not/AZone",
+        },
+      });
+      assert.equal(badZone.status, 400);
+      assert.equal(badZone.data.code, "INVALID_TIMEZONE");
+    });
+
+    await runStep("A yearly personal series can be deleted in one go", async () => {
+      const jar = new CookieJar();
+      const outsiderJar = new CookieJar();
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar,
+        body: { username: "series_owner", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(registered.status, 201);
+      const outsider = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: outsiderJar,
+        body: { username: "series_outsider", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(outsider.status, 201);
+
+      const createSeries = () =>
+        apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+          jar,
+          body: {
+            title: "Семейный праздник",
+            all_day: true,
+            starts_at: "2027-04-18T00:00:00.000Z",
+            ends_at: "2027-04-19T00:00:00.000Z",
+            timezone: "Europe/Tallinn",
+            recurrence: { frequency: "yearly", until: "2030-04-18", timezone: "UTC" },
+          },
+        });
+      const occurrencesIn = async (year: number) => {
+        const listed = await apiRequest(
+          srv.baseUrl,
+          "GET",
+          `/api/my/events?from=${year}-04-01T00:00:00.000Z&to=${year}-04-30T00:00:00.000Z`,
+          { jar }
+        );
+        assert.equal(listed.status, 200);
+        return (
+          listed.data.items as Array<{ id: string; series_id?: string | null; kind: string }>
+        ).filter((item) => item.kind === "personal" && item.series_id);
+      };
+
+      const created = await createSeries();
+      assert.equal(created.status, 201);
+      assert.equal(created.data.series_count, 4);
+      assert.ok(created.data.series_id, "the occurrences share a series id");
+      const seriesId = (created.data.series_id ?? created.data.id) as string;
+
+      const first = (await occurrencesIn(2027))[0];
+      const second = (await occurrencesIn(2028))[0];
+      assert.ok(first && second, "the list exposes the series id of an occurrence");
+      assert.equal(first.series_id, seriesId);
+      assert.equal(second.series_id, seriesId);
+
+      // Deleting one occurrence is still a per-day decision.
+      const single = await apiRequest(srv.baseUrl, "DELETE", `/api/my/events/${first.id}`, { jar });
+      assert.equal(single.status, 200);
+      assert.equal((await occurrencesIn(2027)).length, 0, "the 2027 row is gone");
+      assert.equal((await occurrencesIn(2028)).length, 1, "the rest of the series survives");
+
+      // The user hides an occurrence; the overlay row must disappear with it.
+      const hidden = await apiRequest(
+        srv.baseUrl,
+        "PATCH",
+        `/api/my/state/personal/${second.id}`,
+        { jar, body: { hidden: true } }
+      );
+      assert.equal(hidden.status, 200);
+      assert.equal(
+        (
+          srv.db
+            .prepare(
+              "SELECT COUNT(*) AS c FROM calendar_item_state WHERE user_id = ? AND item_type = 'personal'"
+            )
+            .get(registered.data.id) as { c: number }
+        ).c,
+        1
+      );
+
+      // Nobody else can wipe a series they do not own.
+      const foreign = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/my/events/${second.id}?scope=series`,
+        { jar: outsiderJar }
+      );
+      assert.equal(foreign.status, 404);
+      assert.equal((await occurrencesIn(2028)).length, 1, "a stranger changed nothing");
+
+      // One request removes the whole series, overlay rows included.
+      const series = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/my/events/${second.id}?scope=series`,
+        { jar }
+      );
+      assert.equal(series.status, 200);
+      assert.equal(series.data.deleted, 3, "2028, 2029 and 2030 go together");
+      for (const year of [2028, 2029, 2030]) {
+        assert.equal((await occurrencesIn(year)).length, 0, `no ${year} leftover`);
+      }
+      assert.equal(
+        (
+          srv.db
+            .prepare(
+              "SELECT COUNT(*) AS c FROM calendar_item_state WHERE user_id = ? AND item_type = 'personal'"
+            )
+            .get(registered.data.id) as { c: number }
+        ).c,
+        0,
+        "the overlay rows go with the series"
+      );
+
+      // A brand new series can still be created after the deletion.
+      const again = await createSeries();
+      assert.equal(again.status, 201);
+      assert.equal(again.data.series_count, 4);
     });
 
     await runStep("Event validation, chronological SQL sorting & partial PATCH", async () => {
@@ -7908,7 +8168,7 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 21);
+        assert.equal(version, 22);
         // Migration 20 adds author-private member notes; a legacy database must
         // pick the table up without losing a row.
         const noteTable = oldSrv.db
@@ -7960,6 +8220,14 @@ async function runAllTests() {
         assert.ok(eventColumns.includes("sequence"));
         assert.ok(eventColumns.includes("reminder_minutes"));
         assert.ok(eventColumns.includes("reminder_channels"));
+        // Migration 22 keeps the zone of the event's own day and lets a yearly
+        // personal series be deleted in one go.
+        assert.ok(eventColumns.includes("timezone"));
+        const personalColumns = (
+          oldSrv.db.prepare("PRAGMA table_info(personal_events)").all() as Array<{ name: string }>
+        ).map((column) => column.name);
+        assert.ok(personalColumns.includes("timezone"));
+        assert.ok(personalColumns.includes("series_id"));
         const boardColumns = (
           oldSrv.db.prepare("PRAGMA table_info(class_board_items)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -8003,7 +8271,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          21
+          22
         );
       } finally {
         await oldSrvAgain.close();
