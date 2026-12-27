@@ -879,6 +879,36 @@ const migrations: Migration[] = [
       ).run();
     },
   },
+  {
+    version: 20,
+    name: "member_notes",
+    up: (db) => {
+      // Private notes about a group member. A note belongs to its author only:
+      // there is no endpoint that returns someone else's note, and the unique
+      // index keeps exactly one note per author, classroom and target, so
+      // saving twice updates the same row instead of piling up history.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS member_notes (
+          id TEXT PRIMARY KEY,
+          classroom_id TEXT NOT NULL,
+          author_id TEXT NOT NULL,
+          target_user_id TEXT NOT NULL,
+          body TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+          FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_member_notes_author_target
+          ON member_notes(author_id, classroom_id, target_user_id);
+
+        CREATE INDEX IF NOT EXISTS idx_member_notes_target
+          ON member_notes(target_user_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

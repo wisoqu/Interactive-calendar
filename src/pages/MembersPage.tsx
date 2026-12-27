@@ -9,7 +9,15 @@ import { getLocalizedApiError } from "../utils/errorMessages.ts";
 import { localeFor } from "../i18n/languages.ts";
 import { ArrowRight, Ban, Cake, ShieldAlert, UserPlus, Users, X } from "lucide-react";
 import { Avatar } from "../components/Avatar.tsx";
+import { MemberHoverCard, type HoverAnchor } from "../components/profile/MemberHoverCard.tsx";
+import { MemberProfileModal } from "../components/profile/MemberProfileModal.tsx";
 import { displayNameOf } from "../utils/displayName.ts";
+
+/** Screen position of an element, used to pin the hover card under its avatar. */
+const anchorOf = (element: HTMLElement): HoverAnchor => {
+  const rect = element.getBoundingClientRect();
+  return { top: rect.top, left: rect.left, bottom: rect.bottom };
+};
 
 const isBirthdayToday = (monthDay: string): boolean => {
   const now = new Date();
@@ -33,6 +41,13 @@ export const MembersPage: React.FC = () => {
   const [bans, setBans] = useState<ClassroomBan[]>([]);
   const [banUsername, setBanUsername] = useState("");
   const [loadingBans, setLoadingBans] = useState(false);
+
+  // Hover card (avatar preview) and the full profile with private notes.
+  const [hovered, setHovered] = useState<{ member: ClassMember; anchor: HoverAnchor } | null>(null);
+  const [profileMember, setProfileMember] = useState<ClassMember | null>(null);
+  const [profileNote, setProfileNote] = useState<string | null>(null);
+  const [noteLoading, setNoteLoading] = useState(false);
+  const [noteSaving, setNoteSaving] = useState(false);
 
   const fetchMembers = useCallback(
     async (signal?: AbortSignal) => {
@@ -292,6 +307,67 @@ export const MembersPage: React.FC = () => {
     return false;
   };
 
+  const openMemberProfile = useCallback(
+    async (member: ClassMember) => {
+      setHovered(null);
+      setProfileMember(member);
+      setProfileNote(null);
+      if (!currentClassroom) return;
+      setNoteLoading(true);
+      try {
+        const result = await apiClient.getMemberNote(currentClassroom.id, member.id);
+        setProfileNote(result.note);
+      } catch (err: unknown) {
+        if (!(err instanceof ApiError && err.status === 404)) {
+          setNotice({
+            variant: "error",
+            title: t.failed_load_members,
+            message: getLocalizedApiError(err, lang, t.error_generic),
+          });
+        }
+      } finally {
+        setNoteLoading(false);
+      }
+    },
+    [currentClassroom?.id, lang, t]
+  );
+
+  const saveMemberNote = async (text: string) => {
+    if (!currentClassroom || !profileMember) return;
+    setNoteSaving(true);
+    try {
+      const result = await apiClient.saveMemberNote(currentClassroom.id, profileMember.id, text);
+      setProfileNote(result.note);
+      setMessage(t.saved);
+    } catch (err: unknown) {
+      setNotice({
+        variant: "error",
+        title: t.error_generic,
+        message: getLocalizedApiError(err, lang, t.error_generic),
+      });
+    } finally {
+      setNoteSaving(false);
+    }
+  };
+
+  const deleteMemberNote = async () => {
+    if (!currentClassroom || !profileMember) return;
+    setNoteSaving(true);
+    try {
+      await apiClient.deleteMemberNote(currentClassroom.id, profileMember.id);
+      setProfileNote(null);
+      setMessage(t.saved);
+    } catch (err: unknown) {
+      setNotice({
+        variant: "error",
+        title: t.error_generic,
+        message: getLocalizedApiError(err, lang, t.error_generic),
+      });
+    } finally {
+      setNoteSaving(false);
+    }
+  };
+
   const getRoleLabel = (r: ClassMemberRole) => {
     if (r === "owner") return t.owner;
     if (r === "admin") return t.admin_role;
@@ -369,12 +445,35 @@ export const MembersPage: React.FC = () => {
                     className="flex flex-col gap-3 p-4 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/50 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                   >
                     <div className="flex w-full min-w-0 items-center gap-3">
-                      <Avatar username={displayNameOf(m)} url={m.avatar_url} size="md" />
+                      <button
+                        type="button"
+                        id={`member-avatar-${m.id}`}
+                        aria-label={`${t.member_profile_title}: ${displayNameOf(m)}`}
+                        onClick={() => void openMemberProfile(m)}
+                        onMouseEnter={(event) => {
+                          const node = event.currentTarget;
+                          setHovered({ member: m, anchor: anchorOf(node) });
+                        }}
+                        onMouseLeave={() => setHovered(null)}
+                        onFocus={(event) => {
+                          const node = event.currentTarget;
+                          setHovered({ member: m, anchor: anchorOf(node) });
+                        }}
+                        onBlur={() => setHovered(null)}
+                        className="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                      >
+                        <Avatar username={displayNameOf(m)} url={m.avatar_url} size="md" />
+                      </button>
                       <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span dir="auto" className="text-sm font-bold text-zinc-900 dark:text-zinc-50 truncate">
+                        <button
+                          type="button"
+                          dir="auto"
+                          onClick={() => void openMemberProfile(m)}
+                          className="max-w-full truncate text-left text-sm font-bold text-zinc-900 hover:underline dark:text-zinc-50"
+                        >
                           {displayNameOf(m)}
-                        </span>
+                        </button>
                         {isTargetSelf && (
                           <span className="text-xs text-zinc-500 dark:text-zinc-400">({t.you})</span>
                         )}
@@ -661,6 +760,34 @@ export const MembersPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {hovered && (
+        <MemberHoverCard
+          member={hovered.member}
+          anchor={hovered.anchor}
+          roleLabel={getRoleLabel(hovered.member.role)}
+          t={t}
+        />
+      )}
+
+      {profileMember && (
+        <MemberProfileModal
+          member={profileMember}
+          roleLabel={getRoleLabel(profileMember.role)}
+          t={t}
+          lang={lang}
+          isSelf={profileMember.user_id === user?.id}
+          note={profileNote}
+          noteLoading={noteLoading}
+          saving={noteSaving}
+          onSaveNote={(text) => void saveMemberNote(text)}
+          onDeleteNote={() => void deleteMemberNote()}
+          onClose={() => {
+            setProfileMember(null);
+            setProfileNote(null);
+          }}
+        />
+      )}
 
       <ConfirmModal
         id="members-confirm-modal"

@@ -280,6 +280,11 @@ export interface Translations {
   open_for_joining: string;
   limit_reached: string;
   joined_on: string;
+  member_card_open: string;
+  member_profile_title: string;
+  member_notes_title: string;
+  member_notes_hint: string;
+  member_notes_placeholder: string;
   leave: string;
   copy_code: string;
   copied: string;
