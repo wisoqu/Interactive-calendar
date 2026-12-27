@@ -27,6 +27,7 @@ import {
   type ParsedIcsEvent,
 } from "../ics.ts";
 import { expandRecurrence, parseRecurrence } from "../recurrence.ts";
+import { normalizeEventTimezone } from "../events.ts";
 
 interface MyCalendarRouterDeps {
   db: Database.Database;
@@ -96,6 +97,7 @@ function personalEventPayload(body: Record<string, unknown>, partial: boolean) {
     ends_at?: string;
     all_day?: number;
     color?: string;
+    timezone?: string | null;
     reminder_minutes?: number | null;
     error?: string;
   } = {};
@@ -149,6 +151,14 @@ function personalEventPayload(body: Record<string, unknown>, partial: boolean) {
       return { error: `Недопустимый цвет. Допустимые значения: ${COLORS.join(", ")}.` };
     }
     result.color = color;
+  }
+
+  // A whole-day celebration belongs to a day in the owner's zone, so the push
+  // can land at 09:00 there instead of midnight UTC.
+  if (body.timezone !== undefined) {
+    const timezone = normalizeEventTimezone(body.timezone);
+    if (timezone === null) return { error: "Неизвестный часовой пояс события." };
+    result.timezone = timezone ?? null;
   }
 
   if (body.reminder_minutes !== undefined) {
@@ -261,6 +271,7 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
         "ends_at",
         "all_day",
         "color",
+        "timezone",
         "reminder_minutes",
         "recurrence",
       ])
@@ -314,11 +325,15 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
 
     const now = new Date().toISOString();
     const ids: string[] = [];
+    // A repeated celebration gets one shared id, so the owner can drop the whole
+    // series later without hunting for every year by hand.
+    const seriesId =
+      occurrences.length > 1 ? `ps_${crypto.randomBytes(8).toString("hex")}` : null;
     const insert = db.prepare(
       `INSERT INTO personal_events
          (id, user_id, title, description, location, starts_at, ends_at, all_day, color,
-          reminder_minutes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          timezone, series_id, reminder_minutes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     db.transaction(() => {
       for (const occurrence of occurrences) {
@@ -334,6 +349,8 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
           occurrence.ends_at,
           value.all_day ?? 0,
           value.color ?? "zinc",
+          value.timezone ?? null,
+          seriesId,
           value.reminder_minutes ?? null,
           now,
           now
@@ -346,7 +363,11 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
       from: new Date(new Date(value.starts_at!).getTime() - 86_400_000).toISOString(),
       to: new Date(new Date(value.ends_at!).getTime() + 86_400_000).toISOString(),
     }).find((entry) => entry.kind === "personal" && entry.id === id);
-    res.status(201).json({ ...(item ?? { id }), series_count: ids.length });
+    res.status(201).json({
+      ...(item ?? { id }),
+      series_id: seriesId,
+      series_count: ids.length,
+    });
   });
 
   /**
@@ -451,6 +472,7 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
         "ends_at",
         "all_day",
         "color",
+        "timezone",
         "reminder_minutes",
       ])
     ) {
@@ -468,6 +490,7 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
           ends_at: string;
           all_day: number;
           color: string;
+          timezone: string | null;
           reminder_minutes: number | null;
         }
       | undefined;
@@ -493,7 +516,7 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
     db.prepare(
       `UPDATE personal_events SET
          title = ?, description = ?, location = ?, starts_at = ?, ends_at = ?,
-         all_day = ?, color = ?, reminder_minutes = ?, updated_at = ?
+         all_day = ?, color = ?, timezone = ?, reminder_minutes = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`
     ).run(
       value.title ?? existing.title,
@@ -503,6 +526,7 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
       endsAt,
       value.all_day ?? existing.all_day,
       value.color ?? existing.color,
+      value.timezone === undefined ? existing.timezone : value.timezone,
       value.reminder_minutes !== undefined ? value.reminder_minutes : existing.reminder_minutes,
       new Date().toISOString(),
       existing.id,
@@ -517,21 +541,53 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
 
   router.delete("/events/:event_id", authenticateUser, (rawReq, res) => {
     const req = rawReq as AppRequest;
-    const changes = db.transaction(() => {
-      const result = db
-        .prepare("DELETE FROM personal_events WHERE id = ? AND user_id = ?")
-        .run(req.params.event_id, req.user!.id);
-      if (result.changes === 0) return 0;
-      // The overlay row has no foreign key, so it is removed in the same
-      // transaction as the event it points at.
-      forgetItemState(db, "personal", [req.params.event_id]);
-      return result.changes;
+    const scope = req.query.scope;
+    if (scope !== undefined && scope !== "" && scope !== "series") {
+      res.status(400).json({
+        code: "INVALID_DELETE_SCOPE",
+        detail: "Удалить можно одно событие или всю серию.",
+      });
+      return;
+    }
+    const wholeSeries = scope === "series";
+    const outcome = db.transaction((): { deleted: number; ids: string[] } => {
+      const row = db
+        .prepare("SELECT id, series_id FROM personal_events WHERE id = ? AND user_id = ?")
+        .get(req.params.event_id, req.user!.id) as
+        | { id: string; series_id: string | null }
+        | undefined;
+      if (!row) return { deleted: 0, ids: [] };
+      // An event that was never repeated is its own series: asking for the
+      // series still removes exactly the one row the person sees.
+      const targetSeries = wholeSeries ? row.series_id : null;
+      const rows = (
+        targetSeries
+          ? db
+              .prepare("SELECT id FROM personal_events WHERE user_id = ? AND series_id = ?")
+              .all(req.user!.id, targetSeries)
+          : [{ id: row.id }]
+      ) as Array<{ id: string }>;
+      const ids = rows.map((entry) => entry.id);
+      const remove = db.prepare("DELETE FROM personal_events WHERE id = ? AND user_id = ?");
+      for (const id of ids) remove.run(id, req.user!.id);
+      // The overlay rows have no foreign key, so they are removed in the same
+      // transaction as the events they point at.
+      forgetItemState(db, "personal", ids);
+      return { deleted: ids.length, ids };
     })();
-    if (changes === 0) {
+    if (outcome.deleted === 0) {
       res.status(404).json({ code: "EVENT_NOT_FOUND", detail: "Событие не найдено." });
       return;
     }
-    res.json({ success: true, message: "Событие удалено." });
+    if (wholeSeries) {
+      res.json({
+        success: true,
+        deleted: outcome.deleted,
+        message: `Удалена серия: ${outcome.deleted} событий.`,
+      });
+      return;
+    }
+    res.json({ success: true, deleted: outcome.deleted, message: "Событие удалено." });
   });
 
   router.patch("/state/:item_type/:item_id", authenticateUser, (rawReq, res) => {

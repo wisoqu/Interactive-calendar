@@ -1,5 +1,7 @@
 import type Database from "better-sqlite3";
 
+import { isValidTimeZone, zonedTimeToUtc } from "./recurrence.ts";
+
 export const EVENT_TYPES = ["general", "test", "deadline", "meeting"] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 const EVENT_TYPE_SET = new Set<string>(EVENT_TYPES);
@@ -26,6 +28,50 @@ export interface EventExtras {
 export function normalizeEventType(value: unknown, fallback: EventType = "general"): EventType | null {
   if (value === undefined || value === null || value === "") return fallback;
   return typeof value === "string" && EVENT_TYPE_SET.has(value) ? (value as EventType) : null;
+}
+
+/** All-day reminders are anchored to the morning, not to 00:00 UTC. */
+export const ALL_DAY_REMINDER_HOUR = 9;
+
+/**
+ * Validates an optional event time zone. `undefined` means "nothing was sent",
+ * `null` means "sent, but not a usable IANA zone".
+ */
+export function normalizeEventTimezone(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return isValidTimeZone(trimmed) ? trimmed : null;
+}
+
+/**
+ * When a reminder for this event becomes due. A timed event is its own instant;
+ * an all-day event is anchored to 09:00 in its own zone, because "14 March
+ * 00:00 UTC" is 02:00 in Tallinn and 16:00 of the previous day in California.
+ * An unknown or missing zone falls back to UTC.
+ */
+export function reminderAnchorMs(
+  startsAtIso: string,
+  allDay: unknown,
+  timeZone?: string | null
+): number {
+  const instant = Date.parse(startsAtIso);
+  const wholeDay = Number(allDay) === 1 || allDay === true;
+  if (!wholeDay || Number.isNaN(instant)) return instant;
+  const zone =
+    typeof timeZone === "string" && timeZone.trim() && isValidTimeZone(timeZone.trim())
+      ? timeZone.trim()
+      : "UTC";
+  const day = new Date(instant);
+  return zonedTimeToUtc(
+    day.getUTCFullYear(),
+    day.getUTCMonth() + 1,
+    day.getUTCDate(),
+    ALL_DAY_REMINDER_HOUR,
+    0,
+    zone
+  ).getTime();
 }
 
 /**

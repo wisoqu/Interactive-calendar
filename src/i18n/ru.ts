@@ -432,6 +432,7 @@ export const ru: Translations = {
   series_badge: 'Серия',
   series_delete: 'Удалить всю серию',
   series_delete_desc: 'Все занятия этой серии исчезнут из календаря группы.',
+  series_delete_personal_desc: 'Все годы этой серии исчезнут из личного календаря.',
   repeat_need_days: 'Выберите хотя бы один день недели.',
   repeat_until_error: 'Дата окончания не может быть раньше первого занятия.',
   telegram_digest: 'Дайджест в Telegram',

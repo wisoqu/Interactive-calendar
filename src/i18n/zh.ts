@@ -432,6 +432,7 @@ export const zh: Translations = {
   series_badge: '系列',
   series_delete: '删除整个系列',
   series_delete_desc: '该系列的所有课程将从群组日历中移除。',
+  series_delete_personal_desc: '该系列的所有年份都将从个人日历中移除。',
   repeat_need_days: '请至少选择一个星期。',
   repeat_until_error: '结束日期不能早于第一节课。',
   telegram_digest: 'Telegram 摘要',

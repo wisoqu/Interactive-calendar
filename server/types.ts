@@ -65,6 +65,8 @@ export interface EventRecord {
   event_type: string;
   audience: string;
   all_day: number;
+  /** IANA zone of the event's day; `null` means UTC. */
+  timezone: string | null;
   sequence: number;
   reminder_minutes: number | null;
   reminder_channels: string;

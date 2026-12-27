@@ -61,6 +61,8 @@ interface EventEditorModalProps {
     reminderMinutes: number | null;
     reminderChannels: Array<"push" | "email">;
     allDay: boolean;
+    /** IANA zone of the day; a whole-day reminder is anchored at 09:00 there. */
+    timezone?: string;
     recurrence?: {
       frequency: "weekly" | "yearly";
       until: string;
@@ -428,6 +430,9 @@ export const EventEditorModal: React.FC<EventEditorModalProps> = ({
         reminderMinutes,
         reminderChannels,
         allDay,
+        timezone: allDay
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+          : undefined,
         recurrence,
       });
     } catch (err: any) {

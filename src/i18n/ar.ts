@@ -432,6 +432,7 @@ export const ar: Translations = {
   series_badge: 'سلسلة',
   series_delete: 'حذف السلسلة كاملة',
   series_delete_desc: 'ستُحذف كل الحصص في هذه السلسلة من تقويم المجموعة.',
+  series_delete_personal_desc: 'ستُحذف كل سنوات هذه السلسلة من تقويمك الشخصي.',
   repeat_need_days: 'اختر يوماً واحداً على الأقل.',
   repeat_until_error: 'لا يمكن أن يسبق تاريخ الانتهاء الحصة الأولى.',
   telegram_digest: 'ملخص Telegram',

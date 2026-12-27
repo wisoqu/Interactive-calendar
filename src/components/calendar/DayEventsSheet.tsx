@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { Cake, ChevronRight, Clock3, Plus, X } from "lucide-react";
+import { Cake, ChevronRight, Clock3, Plus, Sun, X } from "lucide-react";
 import type { BirthdayOccurrence, CalendarEvent } from "../../types.ts";
 import type { Language, Translations } from "../../store/ThemeLanguageContext.tsx";
 import { localeFor } from "../../i18n/languages.ts";
@@ -62,6 +62,10 @@ export const DayEventsSheet: React.FC<DayEventsSheetProps> = ({
   const sorted = [...events].sort(
     (a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()
   );
+  // A celebration or a day off has no clock, so it lives in its own band above
+  // the hour-by-hour list instead of posing as a 00:00–24:00 slot.
+  const allDayEvents = sorted.filter((event) => event.all_day);
+  const timedEvents = sorted.filter((event) => !event.all_day);
   const dateLabel = date.toLocaleDateString(locale, {
     weekday: "long",
     day: "numeric",
@@ -102,6 +106,41 @@ export const DayEventsSheet: React.FC<DayEventsSheetProps> = ({
           </button>
         </div>
 
+        {allDayEvents.length > 0 && (
+          <div className="mt-4 space-y-1.5" data-testid="day-sheet-all-day">
+            <p className="px-1 text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-400 dark:text-zinc-500">
+              {t.all_day}
+            </p>
+            {allDayEvents.map((event) => {
+              const color = eventColorOption(event.color);
+              return (
+                <button
+                  key={event.id}
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onSelectEvent(event);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-2xl border border-zinc-200/80 px-3 py-2.5 text-left shadow-sm transition active:scale-[0.99] dark:border-zinc-700/70"
+                  style={{
+                    borderLeft: `4px solid ${color.hex}`,
+                    background: `linear-gradient(90deg, ${color.hex}1f, transparent 70%)`,
+                  }}
+                >
+                  <Sun className="h-4 w-4 shrink-0" style={{ color: color.hex }} />
+                  <span
+                    dir="auto"
+                    className="min-w-0 flex-1 truncate text-sm font-extrabold text-zinc-900 dark:text-zinc-50"
+                  >
+                    {event.title}
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {birthdays.length > 0 && (
           <div className="mt-4 space-y-2">
             {birthdays.map((birthday) => (
@@ -120,12 +159,12 @@ export const DayEventsSheet: React.FC<DayEventsSheetProps> = ({
         )}
 
         <div className="mt-4 space-y-2">
-          {sorted.length === 0 ? (
+          {timedEvents.length === 0 ? (
             <p className="rounded-2xl border border-dashed border-zinc-300 bg-zinc-50/70 px-4 py-7 text-center text-xs font-semibold text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800/40 dark:text-zinc-400">
               {t.agenda_day_empty}
             </p>
           ) : (
-            sorted.map((event) => {
+            timedEvents.map((event) => {
               const color = eventColorOption(event.color);
               const time = timeParts(event, locale);
               return (

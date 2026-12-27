@@ -162,3 +162,15 @@ This document records the key engineering decisions behind the Interactive Calen
 * **Context**: teachers asked for a Telegram digest, but Russian school notifications must go through official channels (MAX/Сферум under 41-ФЗ). A bot is also a new public endpoint and a place where private data could leak.
 * **Decision**: the bot mirrors only `listCalendarItems` for the linked user, sends a deterministic title/time digest for tomorrow, and is disabled unless token, username and webhook secret are configured. Linking uses a 10-minute one-time code; `/stop` and the UI unlink immediately.
 * **Consequence**: no LLM and no descriptions/notes in messages; the webhook is guarded by the secret header and mounted outside the browser rate limiter. Digest idempotency is a `last_digest_on` marker written after Telegram accepts the message. Uploading a schedule file and LLM summaries remain out of scope until a preview/audit flow exists.
+
+## 2026-12-12 — A whole-day reminder rings at 09:00 in the event's own zone (v22)
+
+* **Context**: an all-day item is stored as UTC midnight, so `reminder_minutes = 1440` used to fire at midnight UTC — in the evening before, or two days early, for anyone living east of Greenwich.
+* **Decision**: add a nullable IANA `timezone` to `events` and `personal_events`. The reminder anchor of a whole-day item is 09:00 in that zone (`reminderAnchorMs`, `normalizeEventTimezone`); without a zone it stays 09:00 UTC. Timed events ignore the field, and an unknown zone is rejected with `400 INVALID_TIMEZONE`. The browser sends its own zone when a whole-day item is saved.
+* **Consequence**: the SQL lookback window grows by a day, because the anchor may sit in the neighbouring UTC day; the delivery ledger still guarantees one push per person. Fixing the same zone helper uncovered a DST bug: a wall clock on the day the clocks move was converted with the offset from the wrong side of the change, so `America/Los_Angeles` 09:00 on a spring-forward Sunday came out an hour late. `zonedTimeToUtc` now re-reads the offset at the guessed instant.
+
+## 2026-12-12 — A yearly personal series is deleted in one request (v22)
+
+* **Context**: a repeated celebration is materialised as one row per year, which made “delete this birthday” a year-by-year chore and left the per-user overlay rows behind.
+* **Decision**: materialised personal occurrences share `personal_events.series_id`, exposed as `series_id` in the calendar item. `DELETE /api/my/events/:id?scope=series` removes every occurrence of that id and their `calendar_item_state` rows inside one transaction and answers `{ success, deleted }`; the card offers the action only for an item that has a series.
+* **Consequence**: the single-occurrence delete is unchanged, a stranger still receives `404`, and a one-off event answers the series request with exactly one deleted row. The series id is generated on create and is not editable, so moving one year to another date keeps it inside the same series.

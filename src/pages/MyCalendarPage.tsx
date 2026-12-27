@@ -291,14 +291,14 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
     await load();
   };
 
-  const handleDeletePersonalEvent = (item: CalendarItem) => {
+  const removePersonalEvent = (item: CalendarItem, series: boolean) => {
     setConfirmState({
-      title: t.delete_event_title,
-      message: t.delete_event_desc,
+      title: series ? t.series_delete : t.delete_event_title,
+      message: series ? t.series_delete_personal_desc : t.delete_event_desc,
       confirmLabel: t.delete,
       onConfirm: async () => {
         try {
-          await apiClient.deletePersonalEvent(item.id);
+          await apiClient.deletePersonalEvent(item.id, { series });
           setSelected(null);
           await load();
         } catch (err) {
@@ -307,6 +307,10 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
       },
     });
   };
+
+  const handleDeletePersonalEvent = (item: CalendarItem) => removePersonalEvent(item, false);
+
+  const handleDeletePersonalSeries = (item: CalendarItem) => removePersonalEvent(item, true);
 
   const toggleSourceFilter = (key: string) => {
     setSourceFilter((previous) => {
@@ -808,6 +812,7 @@ export const MyCalendarPage: React.FC<MyCalendarPageProps> = ({
           openEditor(new Date(item.starts_at), new Date(item.starts_at).getHours(), item);
         }}
         onDelete={handleDeletePersonalEvent}
+        onDeleteSeries={handleDeletePersonalSeries}
         onOpenGroup={(item) => {
           if (item.classroom_id) onOpenClassroom?.(item.classroom_id);
         }}

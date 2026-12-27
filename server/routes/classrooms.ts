@@ -43,6 +43,7 @@ import {
   allDayUtcRange,
   normalizeAllDay,
   normalizeAudience,
+  normalizeEventTimezone,
   normalizeEventType,
   normalizeReminderChannels,
   normalizeReminderMinutes,
@@ -131,6 +132,7 @@ function formatEventResponse(
     event_type: normalizeEventType(e.event_type) || "general",
     audience: e.audience === "subgroup" ? "subgroup" : "class",
     all_day: Number(e.all_day) === 1,
+    timezone: e.timezone || null,
     sequence: Number(e.sequence) || 0,
     reminder_minutes: e.reminder_minutes === null || e.reminder_minutes === undefined
       ? null
@@ -2293,6 +2295,7 @@ export function createClassroomRouter({
           "event_type",
           "audience",
           "all_day",
+          "timezone",
           "recipient_ids",
           "reminder_minutes",
           "reminder_channels",
@@ -2310,6 +2313,7 @@ export function createClassroomRouter({
         event_type,
         audience,
         all_day,
+        timezone: rawTimezone,
         recipient_ids,
         reminder_minutes,
         reminder_channels,
@@ -2321,6 +2325,14 @@ export function createClassroomRouter({
         res.status(400).json({
           code: "INVALID_ALL_DAY",
           detail: "Признак события на весь день задаётся true или false.",
+        });
+        return;
+      }
+      const eventTimezone = normalizeEventTimezone(rawTimezone);
+      if (eventTimezone === null) {
+        res.status(400).json({
+          code: "INVALID_TIMEZONE",
+          detail: "Неизвестный часовой пояс события.",
         });
         return;
       }
@@ -2481,6 +2493,7 @@ export function createClassroomRouter({
         event_type: eventType,
         audience: eventAudience,
         all_day: allDay ? 1 : 0,
+        timezone: eventTimezone ?? null,
         sequence: 0,
         reminder_minutes: reminderMinutes,
         reminder_channels: serializeReminderChannels(channels),
@@ -2493,9 +2506,9 @@ export function createClassroomRouter({
         const insert = db.prepare(
           `INSERT INTO events
              (id, classroom_id, creator_id, title, description, starts_at, ends_at,
-              color, event_type, audience, all_day, sequence, reminder_minutes, reminder_channels,
-              series_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`
+              color, event_type, audience, all_day, timezone, sequence, reminder_minutes,
+              reminder_channels, series_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`
         );
         for (const created of createdEvents) {
           insert.run(
@@ -2510,6 +2523,7 @@ export function createClassroomRouter({
             eventType,
             eventAudience,
             allDay ? 1 : 0,
+            eventTimezone ?? null,
             reminderMinutes,
             serializeReminderChannels(channels),
             seriesId,
@@ -2603,6 +2617,7 @@ export function createClassroomRouter({
           "event_type",
           "audience",
           "all_day",
+          "timezone",
           "recipient_ids",
           "reminder_minutes",
           "reminder_channels",
@@ -2620,6 +2635,7 @@ export function createClassroomRouter({
         event_type,
         audience,
         all_day,
+        timezone: rawTimezone,
         recipient_ids,
         reminder_minutes,
         reminder_channels,
@@ -2628,6 +2644,15 @@ export function createClassroomRouter({
       const event = db
         .prepare("SELECT * FROM events WHERE id = ? AND classroom_id = ?")
         .get(event_id, classroomId) as EventRecord | undefined;
+
+      const nextTimezone = normalizeEventTimezone(rawTimezone);
+      if (nextTimezone === null) {
+        res.status(400).json({
+          code: "INVALID_TIMEZONE",
+          detail: "Неизвестный часовой пояс события.",
+        });
+        return;
+      }
 
       const nextAllDay = normalizeAllDay(all_day, Number(event?.all_day) === 1);
       if (nextAllDay === null) {
@@ -2803,7 +2828,7 @@ export function createClassroomRouter({
         db.prepare(
           `UPDATE events
            SET title = ?, description = ?, starts_at = ?, ends_at = ?, color = ?,
-               event_type = ?, audience = ?, all_day = ?, sequence = ?, reminder_minutes = ?,
+               event_type = ?, audience = ?, all_day = ?, timezone = ?, sequence = ?, reminder_minutes = ?,
                reminder_channels = ?, updated_at = ?
            WHERE id = ?`
         ).run(
@@ -2815,6 +2840,7 @@ export function createClassroomRouter({
           nextType,
           nextAudience,
           nextAllDay ? 1 : 0,
+          nextTimezone === undefined ? event.timezone ?? null : nextTimezone,
           nextSequence,
           nextReminder,
           serializeReminderChannels(nextChannels),
@@ -2846,6 +2872,7 @@ export function createClassroomRouter({
         event_type: nextType,
         audience: nextAudience,
         all_day: nextAllDay ? 1 : 0,
+        timezone: nextTimezone === undefined ? event.timezone ?? null : nextTimezone,
         sequence: nextSequence,
         reminder_minutes: nextReminder,
         reminder_channels: serializeReminderChannels(nextChannels),

@@ -83,10 +83,17 @@ export function zonedTimeToUtc(
 ): Date {
   const guess = Date.UTC(year, month - 1, day, hour, minute, 0);
   const offset = zoneOffsetMs(new Date(guess), timeZone);
-  return new Date(guess - offset);
+  let instant = guess - offset;
+  // The first guess is itself a UTC instant, so on a day the clocks move it can
+  // still sit on the other side of the change. Re-reading the offset at the
+  // guessed instant lands on the right wall clock; a third pass changes nothing
+  // for every real zone, so two are enough.
+  const settled = zoneOffsetMs(new Date(instant), timeZone);
+  if (settled !== offset) instant = guess - settled;
+  return new Date(instant);
 }
 
-function isValidTimeZone(timeZone: string): boolean {
+export function isValidTimeZone(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone }).format(new Date());
     return true;

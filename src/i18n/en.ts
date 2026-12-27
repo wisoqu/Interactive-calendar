@@ -432,6 +432,7 @@ export const en: Translations = {
   series_badge: 'Series',
   series_delete: 'Delete the whole series',
   series_delete_desc: 'Every lesson in this series will be removed from the group calendar.',
+  series_delete_personal_desc: 'Every year of this series will disappear from your personal calendar.',
   repeat_need_days: 'Pick at least one weekday.',
   repeat_until_error: 'The end date cannot be earlier than the first lesson.',
   telegram_digest: 'Telegram digest',

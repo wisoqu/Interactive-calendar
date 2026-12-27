@@ -223,6 +223,8 @@ export const CalendarPage: React.FC = () => {
     reminderMinutes: number | null;
     reminderChannels: Array<"push" | "email">;
     allDay: boolean;
+    /** IANA zone of the day; a whole-day reminder is anchored at 09:00 there. */
+    timezone?: string;
     recurrence?: {
       frequency?: "weekly" | "yearly";
       until: string;
@@ -240,6 +242,7 @@ export const CalendarPage: React.FC = () => {
       event_type: payload.eventType,
       audience: payload.audience,
       all_day: payload.allDay,
+      ...(payload.timezone ? { timezone: payload.timezone } : {}),
       recipient_ids: payload.audience === "subgroup" ? payload.recipientIds : [],
       reminder_minutes: payload.reminderMinutes,
       reminder_channels: payload.reminderChannels,

@@ -432,6 +432,7 @@ export const ko: Translations = {
   series_badge: '시리즈',
   series_delete: '시리즈 전체 삭제',
   series_delete_desc: '이 시리즈의 모든 수업이 그룹 캘린더에서 삭제됩니다.',
+  series_delete_personal_desc: '이 시리즈의 모든 연도가 개인 캘린더에서 삭제됩니다.',
   repeat_need_days: '요일을 하나 이상 선택하세요.',
   repeat_until_error: '종료일은 첫 수업보다 빠를 수 없습니다.',
   telegram_digest: 'Telegram 다이제스트',

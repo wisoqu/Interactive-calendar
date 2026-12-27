@@ -444,6 +444,7 @@ export interface Translations {
   series_badge: string;
   series_delete: string;
   series_delete_desc: string;
+  series_delete_personal_desc: string;
   repeat_need_days: string;
   repeat_until_error: string;
   telegram_digest: string;
