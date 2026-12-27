@@ -12,7 +12,30 @@
 #
 set -Eeuo pipefail
 
-PROJECT_DIR="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+# Флаги разбираются до каталога: `bash update.sh /opt/app --upgrade-nginx`
+# работает так же, как `bash update.sh --upgrade-nginx /opt/app`.
+UPGRADE_NGINX="${CALENDAR_UPGRADE_NGINX:-0}"
+ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --upgrade-nginx) UPGRADE_NGINX=1 ;;
+    --help|-h)
+      cat <<'USAGE'
+Обновление календаря.
+
+  bash update.sh [каталог] [--upgrade-nginx]
+
+  --upgrade-nginx   дополнительно обновить системный Nginx до стабильной
+                    ветки nginx.org (с бэкапом конфигурации и откатом)
+USAGE
+      exit 0
+      ;;
+    --*) printf 'Неизвестный флаг: %s\n' "$arg" >&2; exit 2 ;;
+    *) ARGS+=("$arg") ;;
+  esac
+done
+
+PROJECT_DIR="${ARGS[0]:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 BACKUP_FILE="${BACKUP_FILE:-$HOME/calendar-backup-update-$(date +%Y-%m-%d_%H%M%S).tgz}"
 
 HEALTH_TMP=""
@@ -100,6 +123,13 @@ generate_webhook_secret() {
 
 [ -d "$PROJECT_DIR" ] || fail "Каталог не найден: $PROJECT_DIR"
 cd "$PROJECT_DIR"
+
+# Сетевые пакеты (Nginx) ставятся от root; сам update.sh часто запускают из
+# обычного аккаунта с sudo, поэтому команду поднимаем так же, как install.sh.
+SUDO_FOR_NGINX=()
+if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+  SUDO_FOR_NGINX=(sudo)
+fi
 
 [ -f docker-compose.yml ] || fail "В $PROJECT_DIR нет docker-compose.yml"
 [ -f .env ] || fail "В $PROJECT_DIR нет .env (запустите install.sh)"
@@ -244,6 +274,38 @@ if [ -n "$TELEGRAM_TOKEN_VALUE" ]; then
     fi
   else
     warn "Вебхук Telegram не обновлён: нужен HTTPS (PUBLIC_ORIGIN или Nginx с сертификатом)."
+  fi
+fi
+
+# Nginx живёт на хосте, а не в контейнере, поэтому обновляется отдельно и
+# только по явной просьбе: подмена пакета — операция уровня ОС, её не стоит
+# делать молча при каждом обновлении приложения.
+if [ "$UPGRADE_NGINX" = "1" ]; then
+  log "Обновляю системный Nginx до стабильной ветки nginx.org..."
+  NGINX_UPGRADE_ARGS=(--apply --yes)
+  NGINX_SITE_DOMAIN="$(awk '/^[[:space:]]*server_name/ {print $2; exit}' \
+    /etc/nginx/sites-available/interactive-calendar 2>/dev/null | tr -d ';' || true)"
+  if [ -n "$NGINX_SITE_DOMAIN" ]; then
+    NGINX_UPGRADE_ARGS+=(--domain "$NGINX_SITE_DOMAIN")
+  fi
+  if SITE_DOMAIN="$NGINX_SITE_DOMAIN" ASSUME_YES=1 \
+      "${SUDO_FOR_NGINX[@]}" bash "$PROJECT_DIR/scripts/nginx-upgrade.sh" "${NGINX_UPGRADE_ARGS[@]}"; then
+    ok "Nginx обновлён."
+  else
+    warn "Обновление Nginx не завершилось. Приложение уже обновлено и работает;"
+    warn "конфигурация Nginx возвращена из бэкапа. Подробности выше."
+    warn "Повторить отдельно: sudo bash $PROJECT_DIR/scripts/nginx-upgrade.sh --apply"
+  fi
+else
+  if command -v nginx >/dev/null 2>&1; then
+    NGINX_HOST_VERSION="$(nginx -v 2>&1 | sed -n 's#.*nginx/\([0-9][0-9.]*\).*#\1#p' | head -n 1)"
+    case "$NGINX_HOST_VERSION" in
+      1.1[0-9].*|1.2[0-3].*)
+        warn "Системный Nginx ${NGINX_HOST_VERSION} старше стабильной ветки nginx.org."
+        echo "    Обновить одной командой: sudo bash $PROJECT_DIR/scripts/nginx-upgrade.sh --apply"
+        echo "    Или вместе со следующим обновлением: bash update.sh --upgrade-nginx"
+        ;;
+    esac
   fi
 fi
 

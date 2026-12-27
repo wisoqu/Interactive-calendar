@@ -4,7 +4,7 @@
 
 > **Документация:** [оглавление](docs/README.md) · [обновление сервера](docs/UPDATING.md) · [архитектура](docs/architecture.md) · [API](docs/api.md) · [модель данных](docs/domain-model.md) · [чат](docs/chat.md)
 >
-> **Текущее состояние:** схема БД **v19** · интерфейс на **7 языках** (включая RTL) · **112** автотестов (79 API + 33 DOM) и **135** проверок установщика.
+> **Текущее состояние:** схема БД **v22** · интерфейс на **7 языках** (включая RTL) · **133** автотеста (92 API + 41 DOM) и **161** проверка установщика.
 
 <details>
 <summary><b>Содержание</b></summary>
@@ -98,12 +98,12 @@
 
 | Уровень | Технологии | Назначение в проекте |
 | :--- | :--- | :--- |
-| **Клиентская часть (Frontend)** | **React 19**, **TypeScript (`strict: true`)**, **Vite 6** | Одностраничное приложение (SPA), строгая типизация, модульные представления календаря |
+| **Клиентская часть (Frontend)** | **React 19**, **TypeScript 7 (`strict: true`)**, **Vite 8** | Одностраничное приложение (SPA), строгая типизация, модульные представления календаря |
 | **Стилизация и UI** | **Tailwind CSS 4**, **Lucide React** | Высококонтрастный интерфейс без визуального шума, светлая/темная тема, векторные иконки |
-| **Серверная часть (Backend)** | **Node.js 22+** (Docker-образ на Node 24 LTS), **Express**, **esbuild / tsx** | Модульный REST API (`server/`), RBAC, защита от CSRF и перебора, раздача статики |
+| **Серверная часть (Backend)** | **Node.js 24+** (Docker-образ на Node 26 LTS), **Express 5**, **esbuild / tsx** | Модульный REST API (`server/`), RBAC, защита от CSRF и перебора, раздача статики |
 | **База данных** | **SQLite (`better-sqlite3`)** в режиме **WAL** | Встраиваемая реляционная СУБД (`./data/calendar_db.sqlite`) с `FOREIGN KEY ... ON DELETE CASCADE` и регистронезависимыми уникальными индексами |
 | **Почтовый модуль** | **Nodemailer (SMTP)** | Письма с подтверждением адреса (код + одноразовая ссылка) и одноразовыми 6-значными кодами восстановления пароля (RU/EN шаблоны, таймауты соединений) |
-| **Инфраструктура** | **Docker (non-root `node`)**, **Docker Compose**, **Nginx + Certbot** | Многоэтапный production-образ без dev-зависимостей, healthcheck, обратный прокси и автоматический HTTPS |
+| **Инфраструктура** | **Docker (non-root `node`)**, **Docker Compose**, **Nginx (стабильная ветка nginx.org) + Certbot** | Многоэтапный production-образ без dev-зависимостей, healthcheck, обратный прокси и автоматический HTTPS |
 
 ### Модель данных (SQLite)
 В базе данных включены внешние ключи (`PRAGMA foreign_keys = ON`) и используются 24 предметные таблицы плюс служебная `schema_migrations`, все — с индексами:
@@ -243,7 +243,7 @@ git pull --ff-only
 docker compose up -d --build
 curl -fsS http://127.0.0.1:3000/api/health/db
 ```
-После этого `update.sh` появится в репозитории, и дальше можно обновляться одной командой. Ожидаемый `schema_version` после обновления — **18**.
+После этого `update.sh` появится в репозитории, и дальше можно обновляться одной командой. Ожидаемый `schema_version` после обновления — **22**.
 
 **Когда всё-таки нужен `install.sh`:**
 
@@ -489,14 +489,14 @@ bash /opt/interactive-calendar/install.sh --domain calendar.example.ru --email a
 ```bash
 curl -fsS https://ваш-домен/api/health
 curl -fsS https://ваш-домен/api/health/db
-# ожидается "status":"healthy" и "schema_version":18
+# ожидается "status":"healthy" и "schema_version":22
 ```
 
 ---
 
 ## Локальный запуск для разработки и проверки
 
-Требуется установленный **Node.js 22+** (Node 20 снят с поддержки в апреле 2026).
+Требуется установленный **Node.js 24.15+** (Node 22 снят с поддержки вместе с `jsdom 31`); в Docker используется Node 26 LTS.
 
 ```bash
 # 1. Клонирование репозитория и установка пакетов
@@ -518,7 +518,7 @@ npm run lint
 #    фото чата/расписания и сроки хранения, прокси, чат и mute/block, 7 языков, часы)
 npm test
 
-# 6. 135 офлайн-проверок установщика (заглушки Docker/Nginx/Certbot, без сети и root)
+# 6. 161 офлайн-проверка установщика (заглушки Docker/Nginx/Certbot, без сети и root)
 npm run test:install
 
 # 7. Полная проверка: типы + тесты + установщик + production-сборка
@@ -540,7 +540,7 @@ npm start
 | Документ | Для кого и о чём |
 | :--- | :--- |
 | [`docs/README.md`](docs/README.md) | Оглавление, актуальное состояние проекта и быстрые команды |
-| [`docs/UPDATING.md`](docs/UPDATING.md) | Обновление сервера, миграции v1→v19, откат кода и данных |
+| [`docs/UPDATING.md`](docs/UPDATING.md) | Обновление сервера, миграции v1→v22, откат кода и данных |
 | [`docs/personal-calendar.md`](docs/personal-calendar.md) | Личный календарь, пометки, накладки и подписка на внешние `.ics` |
 | [`docs/calendar-sync.md`](docs/calendar-sync.md) | Проект двусторонней синхронизации с Google и Яндекс Календарём: OAuth, токены, очередь, вебхуки |
 | [`docs/moving-to-another-server.md`](docs/moving-to-another-server.md) | Пошаговый перенос базы, `.env` и домена на другой сервер |
@@ -552,7 +552,8 @@ npm start
 | [`docs/security.md`](docs/security.md) | Модель безопасности, CORS/same-origin, брутфорс, cookie и аудит статики |
 | [`docs/security-audit-2026-12-06.md`](docs/security-audit-2026-12-06.md) | Аудит кода и живой площадки 06.12.2026: находки, приоритеты и проверки |
 | [`docs/code-review.md`](docs/code-review.md) | Полное ревью кода 28 ноября 2026: исправленные дефекты, репро и оставшиеся рекомендации |
-| [`docs/decisions.md`](docs/decisions.md) | ADR: почему выбраны SQLite, cookie-сессии, RBAC, Node 24 и polling |
+| [`docs/decisions.md`](docs/decisions.md) | ADR: почему выбраны SQLite, cookie-сессии, RBAC, Node 26 и polling |
+| [`docs/dependencies.md`](docs/dependencies.md) | Версии зависимостей, зачем они такие и как обновлять Nginx и npm-пакеты |
 | [`docs/mobile-ui-2026-11-28.md`](docs/mobile-ui-2026-11-28.md) | Нижняя навигация Android, контраст событий и мобильная полировка |
 | [`docs/sso-checklist.md`](docs/sso-checklist.md) | Внешний вход (OIDC/SSO): вопросы администратору IdP, проверки и объём работ |
 | [`docs/roadmap.md`](docs/roadmap.md) | Идеи развития проекта с оценками и порядком работ |
@@ -589,7 +590,7 @@ Interactive-calendar/
 │   ├── types.ts                       # Общие типы запросов/ответов и ролей
 │   ├── crypto.ts                      # Асинхронный PBKDF2-SHA256, OTP-хеширование, генераторы ID
 │   ├── db.ts                          # Инициализация SQLite (WAL, FK ON DELETE CASCADE), очистка
-│   ├── migrations.ts                  # Версионированные миграции до schema_version 18
+│   ├── migrations.ts                  # Версионированные миграции до schema_version 22
 │   ├── mailer.ts                      # Отправка SMTP-писем (RU/EN) с таймаутами
 │   ├── middleware.ts                  # Сессии (HttpOnly + SameSite=Strict), same-origin policy, rate limit, RBAC
 │   ├── presence.ts                    # Присутствие с записью last_seen_at не чаще раза в 30 с

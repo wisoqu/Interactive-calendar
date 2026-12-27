@@ -352,7 +352,7 @@ export function createIcsRouter({ db, enableRateLimit, rateLimits }: CalendarRou
   );
 
   router.get("/:token", feedLimiter, (req, res) => {
-    const raw = req.params.token.replace(/\.ics$/i, "");
+    const raw = String(req.params.token).replace(/\.ics$/i, "");
     if (!/^[A-Za-z0-9_-]{20,80}$/.test(raw)) {
       res.status(404).type("text/plain").send("Not found");
       return;

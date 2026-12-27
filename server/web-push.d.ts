@@ -1,3 +1,5 @@
+// web-push 4 ships no type declarations; this file describes only what the
+// push sender uses. It mirrors the named exports of the ES module.
 declare module "web-push" {
   export interface PushSubscription {
     endpoint: string;
@@ -9,15 +11,16 @@ declare module "web-push" {
     body: string;
     endpoint: string;
   }
-  interface WebPush {
-    generateVAPIDKeys(): { publicKey: string; privateKey: string };
-    setVapidDetails(subject: string, publicKey: string, privateKey: string): void;
-    sendNotification(
-      subscription: PushSubscription,
-      payload?: string | Buffer | null,
-      options?: Record<string, unknown>
-    ): Promise<{ statusCode: number; body: string; headers: Record<string, string> }>;
+  export interface SendResult {
+    statusCode: number;
+    body: string;
+    headers: Record<string, string>;
   }
-  const webpush: WebPush;
-  export default webpush;
+  export function generateVAPIDKeys(): { publicKey: string; privateKey: string };
+  export function setVapidDetails(subject: string, publicKey: string, privateKey: string): void;
+  export function sendNotification(
+    subscription: PushSubscription,
+    payload?: string | Buffer | null,
+    options?: Record<string, unknown>
+  ): Promise<SendResult>;
 }

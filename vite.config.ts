@@ -8,7 +8,9 @@ export default defineConfig(() => {
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
-        "@": path.resolve(__dirname, "."),
+        // `import.meta.dirname` is the loader-native way; `__dirname` is on its
+        // way out in the next Vite major and warns today.
+        "@": path.resolve(import.meta.dirname, "."),
       },
     },
     server: {

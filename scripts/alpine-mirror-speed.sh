@@ -30,7 +30,7 @@ MIRRORS=(
 
 BRANCH=""
 if command -v docker >/dev/null 2>&1; then
-  BRANCH="$(docker run --rm --entrypoint sh node:24-alpine -c \
+  BRANCH="$(docker run --rm --entrypoint sh node:26-alpine -c \
     'sed -n "s|.*/alpine/\(v[0-9][0-9.]*\)/.*|\1|p" /etc/apk/repositories | head -n 1' \
     2>/dev/null | tr -d '\r' || true)"
 fi
