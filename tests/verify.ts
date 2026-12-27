@@ -59,6 +59,7 @@ import {
   shiftCalendarPeriod,
 } from "../src/utils/calendarDate.ts";
 import { periodDirection, swipeDirection } from "../src/utils/swipe.ts";
+import { memberCardInfo, presenceLabelOf } from "../src/utils/memberCard.ts";
 import { getLocalizedApiError } from "../src/utils/errorMessages.ts";
 import { subscriptionErrorText } from "../src/utils/subscriptionError.ts";
 import {
@@ -309,6 +310,53 @@ async function runAllTests() {
 
     assert.equal(nextCalendarDate("2027-02-28"), "2027-03-01", "exclusive DTEND crosses the month");
     assert.equal(nextCalendarDate("2027-12-31"), "2028-01-01", "exclusive DTEND crosses the year");
+  });
+
+  await runStep("Member hover facts: presence buckets, status trimming, birthday today", () => {
+    const now = new Date(2026, 11, 25, 12, 0, 0);
+    const base = {
+      id: "mem_hover",
+      user_id: "usr_hover",
+      username: "hover",
+      display_name: "Hover Person",
+      role: "member" as const,
+      created_at: "2026-01-10T09:00:00.000Z",
+      birthday: "12-25",
+      status_label: "  у окна  ",
+    };
+
+    const online = memberCardInfo(
+      { ...base, last_seen_at: new Date(now.getTime() - 30_000).toISOString() },
+      now
+    );
+    assert.equal(online.presence, "online");
+    assert.equal(online.statusLabel, "у окна", "status is trimmed");
+    assert.equal(online.birthdayToday, true, "day and month only, no year");
+    assert.equal(online.lastSeenMinutes, 0);
+
+    const recent = memberCardInfo(
+      { ...base, birthday: "12-24", last_seen_at: new Date(now.getTime() - 5 * 60_000).toISOString() },
+      now
+    );
+    assert.equal(recent.presence, "recent");
+    assert.equal(recent.lastSeenMinutes, 5);
+    assert.equal(recent.birthdayToday, false);
+
+    const away = memberCardInfo(
+      { ...base, last_seen_at: new Date(now.getTime() - 3 * 60 * 60_000).toISOString() },
+      now
+    );
+    assert.equal(away.presence, "away");
+
+    const never = memberCardInfo({ ...base, last_seen_at: null, status_label: "   " }, now);
+    assert.equal(never.presence, "unknown");
+    assert.equal(never.lastSeenMinutes, null);
+    assert.equal(never.statusLabel, null, "a blank status is no status");
+
+    assert.equal(presenceLabelOf(online, translationDict.en), "Online");
+    assert.equal(presenceLabelOf(recent, translationDict.en), "Last seen 5 min ago");
+    assert.equal(presenceLabelOf(never, translationDict.en), "Offline");
+    assert.equal(presenceLabelOf(away, translationDict.en), "Last seen 180 min ago");
   });
 
   await runStep("Multi-day event overlap, dynamic week hour expansion & conflict check", () => {
@@ -923,7 +971,7 @@ async function runAllTests() {
 
     await runStep("All seven languages ship complete, distinct dictionaries", async () => {
       const referenceKeys = Object.keys(translationDict.ru).sort();
-      assert.equal(referenceKeys.length, 712);
+      assert.equal(referenceKeys.length, 717);
 
       for (const code of LANGUAGE_CODES) {
         const dict = translationDict[code];
@@ -1835,6 +1883,212 @@ async function runAllTests() {
 
     let ev1Id = "";
     let ev2Id = "";
+
+    await runStep("Private member notes stay with their author", async () => {
+      const notesOwnerJar = new CookieJar();
+      const notesPeerJar = new CookieJar();
+      const notesOutsiderJar = new CookieJar();
+
+      const notesOwner = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: notesOwnerJar,
+        body: { username: "notes_owner", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(notesOwner.status, 201);
+      const notesPeer = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: notesPeerJar,
+        body: { username: "notes_peer", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(notesPeer.status, 201);
+      const notesOutsider = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar: notesOutsiderJar,
+        body: { username: "notes_outsider", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(notesOutsider.status, 201);
+
+      const notesGroup = await apiRequest(srv.baseUrl, "POST", "/api/classrooms", {
+        jar: notesOwnerJar,
+        body: { name: "Notes group" },
+      });
+      assert.equal(notesGroup.status, 201);
+      const notesClassId = notesGroup.data.id as string;
+
+      const joinedNotes = await apiRequest(srv.baseUrl, "POST", "/api/classrooms/join", {
+        jar: notesPeerJar,
+        body: { invite_code: notesGroup.data.invite_code },
+      });
+      assert.equal(joinedNotes.status, 200);
+
+      const roster = await apiRequest(srv.baseUrl, "GET", `/api/classrooms/${notesClassId}/members`, {
+        jar: notesOwnerJar,
+      });
+      assert.equal(roster.status, 200);
+      const peerMember = (roster.data as Array<{ id: string; user_id: string; username: string }>).find(
+        (member) => member.username === "notes_peer"
+      );
+      const ownerMember = (roster.data as Array<{ id: string; user_id: string; username: string }>).find(
+        (member) => member.username === "notes_owner"
+      );
+      assert.ok(peerMember && ownerMember, "both members are in the roster");
+
+      // 1. Nothing is stored before the first save.
+      const emptyNote = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar }
+      );
+      assert.equal(emptyNote.status, 200);
+      assert.equal(emptyNote.data.note, null);
+      assert.equal(emptyNote.data.updated_at, null);
+
+      // 2. The author saves a note and reads exactly that text back.
+      const savedNote = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar, body: { note: "  Сидит у окна, помогает с олимпиадами  " } }
+      );
+      assert.equal(savedNote.status, 200);
+      assert.equal(savedNote.data.note, "Сидит у окна, помогает с олимпиадами", "note is trimmed");
+      assert.ok(savedNote.data.updated_at);
+
+      const readBack = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar }
+      );
+      assert.equal(readBack.data.note, "Сидит у окна, помогает с олимпиадами");
+
+      // 3. The target of the note sees nothing: his own note about the owner is
+      //    a separate row, and the owner's text never leaks into it.
+      const peerReadsAboutSelf = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesPeerJar }
+      );
+      assert.equal(peerReadsAboutSelf.status, 200);
+      assert.equal(peerReadsAboutSelf.data.note, null, "a note belongs to its author only");
+
+      const peerWritesAboutOwner = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${notesClassId}/members/${ownerMember!.id}/notes`,
+        { jar: notesPeerJar, body: { note: "Владелец группы" } }
+      );
+      assert.equal(peerWritesAboutOwner.status, 200);
+      assert.equal(peerWritesAboutOwner.data.note, "Владелец группы");
+
+      const ownerStillSeesOwnNote = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar }
+      );
+      assert.equal(ownerStillSeesOwnNote.data.note, "Сидит у окна, помогает с олимпиадами");
+
+      const rowsInDb = (
+        srv.db.prepare("SELECT COUNT(*) AS c FROM member_notes WHERE classroom_id = ?").get(notesClassId) as {
+          c: number;
+        }
+      ).c;
+      assert.equal(rowsInDb, 2, "one row per author and target");
+
+      // 4. Outsiders never reach the classroom at all.
+      const outsiderRead = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOutsiderJar }
+      );
+      assert.ok(
+        outsiderRead.status === 403 || outsiderRead.status === 404,
+        `outsider got ${outsiderRead.status}`
+      );
+      assert.equal(
+        outsiderRead.data.note,
+        undefined,
+        "no note text is returned to a non-member"
+      );
+
+      // 5. Validation: unknown fields, wrong types and oversized notes.
+      const unknownField = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar, body: { note: "ok", visible_to_target: true } }
+      );
+      assert.equal(unknownField.status, 400);
+
+      const wrongType = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar, body: { note: { text: "нет" } } }
+      );
+      assert.equal(wrongType.status, 400);
+
+      const tooLong = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar, body: { note: "я".repeat(2001) } }
+      );
+      assert.equal(tooLong.status, 400);
+      assert.equal(tooLong.data.code, "NOTE_TOO_LONG");
+
+      // 6. Clearing the field deletes the row; DELETE does the same.
+      const cleared = await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar, body: { note: "   " } }
+      );
+      assert.equal(cleared.status, 200);
+      assert.equal(cleared.data.note, null);
+
+      await apiRequest(
+        srv.baseUrl,
+        "PUT",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar, body: { note: "снова" } }
+      );
+      const removed = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar }
+      );
+      assert.equal(removed.status, 200);
+      assert.equal(removed.data.note, null);
+      assert.equal(
+        (
+          srv.db
+            .prepare("SELECT COUNT(*) AS c FROM member_notes WHERE classroom_id = ?")
+            .get(notesClassId) as { c: number }
+        ).c,
+        1,
+        "only the peer's own note about the owner remains"
+      );
+
+      // 7. A removed member is no longer a valid target.
+      const kick = await apiRequest(
+        srv.baseUrl,
+        "DELETE",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}`,
+        { jar: notesOwnerJar }
+      );
+      assert.equal(kick.status, 200);
+      const afterKick = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        `/api/classrooms/${notesClassId}/members/${peerMember!.id}/notes`,
+        { jar: notesOwnerJar }
+      );
+      assert.equal(afterKick.status, 404);
+      assert.equal(afterKick.data.code, "MEMBER_NOT_FOUND");
+    });
 
     await runStep("Event validation, chronological SQL sorting & partial PATCH", async () => {
       // Invalid range (ends_at <= starts_at)
@@ -7165,7 +7419,17 @@ async function runAllTests() {
         const version =  (oldSrv.db
           .prepare("SELECT MAX(version) AS version FROM schema_migrations")
           .get() as { version: number }).version;
-        assert.equal(version, 19);
+        assert.equal(version, 20);
+        // Migration 20 adds author-private member notes; a legacy database must
+        // pick the table up without losing a row.
+        const noteTable = oldSrv.db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'member_notes'")
+          .get() as { name: string } | undefined;
+        assert.equal(noteTable?.name, "member_notes");
+        assert.equal(
+          (oldSrv.db.prepare("SELECT COUNT(*) AS count FROM member_notes").get() as { count: number }).count,
+          0
+        );
         const userColumns = (
           oldSrv.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>
         ).map((column) => column.name);
@@ -7250,7 +7514,7 @@ async function runAllTests() {
         );
         assert.equal(
            (oldSrvAgain.db.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get() as { count: number }).count,
-          19
+          20
         );
       } finally {
         await oldSrvAgain.close();

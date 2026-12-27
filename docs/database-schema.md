@@ -8,10 +8,10 @@
 
 | Параметр | Значение |
 | :--- | :--- |
-| Версия схемы | **19** |
-| Таблиц | **37** |
-| Внешних ключей | **60** |
-| Индексов, созданных явно | **56** |
+| Версия схемы | **20** |
+| Таблиц | **38** |
+| Внешних ключей | **63** |
+| Индексов, созданных явно | **58** |
 | Журнал SQLite | `wal` |
 | Внешние ключи включены | да |
 
@@ -73,6 +73,9 @@ erDiagram
   classrooms ||--o{ events : "classroom_id"
   users ||--o{ external_events : "user_id"
   calendar_sources ||--o{ external_events : "source_id"
+  users ||--o{ member_notes : "target_user_id"
+  users ||--o{ member_notes : "author_id"
+  classrooms ||--o{ member_notes : "classroom_id"
   classrooms ||--o{ members : "classroom_id"
   users ||--o{ members : "user_id"
   users ||--o{ messages : "deleted_by"
@@ -105,13 +108,14 @@ erDiagram
 
 ### Классы и роли
 
-Группа, её состав, чёрный список и то, что определяет права на каждом запросе.
+Группа, её состав, чёрный список, приватные заметки о людях и то, что определяет права на каждом запросе.
 
 | Таблица | Что это | Колонок | Связей |
 | :--- | :--- | ---: | ---: |
 | [`classrooms`](#classrooms) | Группа/класс: владелец, инвайт-код, лимиты, статус | 12 | 1 |
 | [`members`](#members) | Членство и роль (owner/admin/member) — источник прав на каждом запросе | 6 | 2 |
 | [`classroom_bans`](#classroom_bans) | Чёрный список класса: кто, кем и когда заблокирован | 4 | 3 |
+| [`member_notes`](#member_notes) | Личная заметка автора об участнике; другой человек её не увидит | 7 | 3 |
 
 ### События и расписание
 
@@ -580,6 +584,22 @@ erDiagram
 
 Индексы: `idx_external_events_source` (source_id), `idx_external_events_user_range` (user_id, starts_at)
 
+### member_notes
+
+| Колонка | Тип | Обязательна | По умолчанию | Ключ |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | TEXT | — | — | PK |
+| `classroom_id` | TEXT | да | — | — |
+| `author_id` | TEXT | да | — | — |
+| `target_user_id` | TEXT | да | — | — |
+| `body` | TEXT | да | — | — |
+| `created_at` | TEXT | да | — | — |
+| `updated_at` | TEXT | да | — | — |
+
+Связи: `target_user_id` → `users.id` (CASCADE), `author_id` → `users.id` (CASCADE), `classroom_id` → `classrooms.id` (CASCADE)
+
+Индексы: `idx_member_notes_target` (target_user_id), `idx_member_notes_author_target` (author_id, classroom_id, target_user_id) — уникальный
+
 ### members
 
 | Колонка | Тип | Обязательна | По умолчанию | Ключ |
@@ -801,5 +821,6 @@ erDiagram
 | 17 | telegram_digest |
 | 18 | custom_roles_store_files_and_board_links |
 | 19 | email_verification |
+| 20 | member_notes |
 
 Новая миграция — это новый элемент массива `MIGRATIONS` в `server/migrations.ts`; при старте сервер применяет недостающие версии по порядку и записывает их сюда.

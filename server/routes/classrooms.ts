@@ -1299,6 +1299,133 @@ export function createClassroomRouter({
     }
   );
 
+  // Private notes a person keeps about a group member. Every query filters by
+  // the author, so no endpoint can return somebody else's note, and the unique
+  // index keeps one note per author + classroom + target.
+  const MEMBER_NOTE_MAX_LENGTH = 2000;
+  const findClassroomMember = (classroomId: string, memberId: string) =>
+    db
+      .prepare("SELECT user_id FROM members WHERE id = ? AND classroom_id = ?")
+      .get(memberId, classroomId) as { user_id: string } | undefined;
+
+  const readMemberNote = (classroomId: string, authorId: string, targetUserId: string) =>
+    db
+      .prepare(
+        "SELECT body, updated_at FROM member_notes WHERE classroom_id = ? AND author_id = ? AND target_user_id = ?"
+      )
+      .get(classroomId, authorId, targetUserId) as { body: string; updated_at: string } | undefined;
+
+  const memberNotePayload = (row: { body: string; updated_at: string } | undefined) => ({
+    note: row?.body ?? null,
+    updated_at: row?.updated_at ?? null,
+  });
+
+  router.get(
+    "/:classroom_id/members/:member_id/notes",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const classroom = req.classroom!;
+      const target = findClassroomMember(classroom.id, req.params.member_id);
+      if (!target) {
+        res.status(404).json({
+          code: "MEMBER_NOT_FOUND",
+          detail: "Участник не найден в этой группе.",
+        });
+        return;
+      }
+      res.json(memberNotePayload(readMemberNote(classroom.id, req.user!.id, target.user_id)));
+    }
+  );
+
+  router.put(
+    "/:classroom_id/members/:member_id/notes",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      if (!rejectUnknownFields(req, res, ["note"])) return;
+      const classroom = req.classroom!;
+      const target = findClassroomMember(classroom.id, req.params.member_id);
+      if (!target) {
+        res.status(404).json({
+          code: "MEMBER_NOT_FOUND",
+          detail: "Участник не найден в этой группе.",
+        });
+        return;
+      }
+
+      const rawNote = (req.body as { note?: unknown } | undefined)?.note;
+      if (typeof rawNote !== "string") {
+        res.status(400).json({
+          code: "INVALID_INPUT",
+          detail: "Заметка должна быть строкой.",
+        });
+        return;
+      }
+
+      const note = rawNote.replace(/\r\n/g, "\n").trim();
+      if (note.length > MEMBER_NOTE_MAX_LENGTH) {
+        res.status(400).json({
+          code: "NOTE_TOO_LONG",
+          detail: `Заметка не должна превышать ${MEMBER_NOTE_MAX_LENGTH} символов.`,
+        });
+        return;
+      }
+
+      if (!note) {
+        // An empty note is the same wish as "delete": keep one code path so the
+        // client cannot leave an empty row behind after clearing the field.
+        db.prepare(
+          "DELETE FROM member_notes WHERE classroom_id = ? AND author_id = ? AND target_user_id = ?"
+        ).run(classroom.id, req.user!.id, target.user_id);
+        res.json({ note: null, updated_at: null });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO member_notes (id, classroom_id, author_id, target_user_id, body, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(author_id, classroom_id, target_user_id)
+         DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`
+      ).run(
+        "note_" + crypto.randomBytes(8).toString("hex"),
+        classroom.id,
+        req.user!.id,
+        target.user_id,
+        note,
+        nowIso,
+        nowIso
+      );
+
+      res.json(memberNotePayload(readMemberNote(classroom.id, req.user!.id, target.user_id)));
+    }
+  );
+
+  router.delete(
+    "/:classroom_id/members/:member_id/notes",
+    authenticateUser,
+    loadClassroomMember,
+    (rawReq, res) => {
+      const req = rawReq as AppRequest;
+      const classroom = req.classroom!;
+      const target = findClassroomMember(classroom.id, req.params.member_id);
+      if (!target) {
+        res.status(404).json({
+          code: "MEMBER_NOT_FOUND",
+          detail: "Участник не найден в этой группе.",
+        });
+        return;
+      }
+      db.prepare(
+        "DELETE FROM member_notes WHERE classroom_id = ? AND author_id = ? AND target_user_id = ?"
+      ).run(classroom.id, req.user!.id, target.user_id);
+      res.json({ note: null, updated_at: null });
+    }
+  );
+
   router.delete(
     "/:classroom_id/members/:member_id",
     authenticateUser,

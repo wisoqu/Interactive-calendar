@@ -16,6 +16,7 @@ import type {
   DirectConversation,
   DirectMessage,
   KeyDate,
+  MemberNote,
   ClassScheduleImage,
   User,
   CalendarItem,
@@ -533,6 +534,35 @@ export const apiClient = {
     return request<ClassMember>(`/classrooms/${classroomId}/members/${memberId}`, {
       method: "PATCH",
       body: JSON.stringify({ status_label: statusLabel }),
+    });
+  },
+
+  // Private notes about a member: the API returns only the caller's own text.
+  async getMemberNote(
+    classroomId: string,
+    memberId: string,
+    signal?: AbortSignal
+  ): Promise<MemberNote> {
+    return request<MemberNote>(`/classrooms/${classroomId}/members/${memberId}/notes`, {
+      method: "GET",
+      signal,
+    });
+  },
+
+  async saveMemberNote(
+    classroomId: string,
+    memberId: string,
+    note: string
+  ): Promise<MemberNote> {
+    return request<MemberNote>(`/classrooms/${classroomId}/members/${memberId}/notes`, {
+      method: "PUT",
+      body: JSON.stringify({ note }),
+    });
+  },
+
+  async deleteMemberNote(classroomId: string, memberId: string): Promise<MemberNote> {
+    return request<MemberNote>(`/classrooms/${classroomId}/members/${memberId}/notes`, {
+      method: "DELETE",
     });
   },
 

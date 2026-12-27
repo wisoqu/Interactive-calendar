@@ -119,6 +119,12 @@ export interface ClassMember {
   created_at: string;
 }
 
+/** A private note one member keeps about another; only the author ever sees it. */
+export interface MemberNote {
+  note: string | null;
+  updated_at: string | null;
+}
+
 export interface ClassroomBan {
   user_id: string;
   username: string;

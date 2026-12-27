@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import type { BoardItem, ClassScheduleImage, CalendarItem } from "../src/types.ts";
+import type { BoardItem, ClassMember, ClassScheduleImage, CalendarItem } from "../src/types.ts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -1864,8 +1864,219 @@ async function main() {
     await view.unmount();
   });
 
-  assert.equal(passed, 33);
-  console.log("\nALL 33 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+
+  await step("Member hover card is read-only, clamped to the viewport and absent on leave", async () => {
+    const { MemberHoverCard } = await import("../src/components/profile/MemberHoverCard.tsx");
+    const { en } = await import("../src/i18n/en.ts");
+    const now = new Date(2026, 11, 25, 12, 0, 0);
+    const member: ClassMember = {
+      id: "mem_1",
+      user_id: "usr_1",
+      username: "ada",
+      display_name: "Ada Lovelace",
+      avatar_url: null,
+      bio: "Analyical engines",
+      birthday: "12-25",
+      role: "admin",
+      status_label: "В читальном зале",
+      last_seen_at: new Date(now.getTime() - 4 * 60_000).toISOString(),
+      created_at: "2026-02-01T10:00:00.000Z",
+    };
+
+    // No anchor means no card: the tooltip disappears the moment the pointer leaves.
+    const empty = await render(
+      <MemberHoverCard member={member} anchor={null} roleLabel="Admin" t={en} now={now} />
+    );
+    assert.equal(empty.container.querySelector('[data-testid="member-hover-card"]'), null);
+    await empty.unmount();
+
+    const view = await render(
+      <MemberHoverCard
+        member={member}
+        anchor={{ top: 100, bottom: 140, left: 5000 }}
+        roleLabel="Admin"
+        t={en}
+        now={now}
+      />
+    );
+    const card = view.container.querySelector('[data-testid="member-hover-card"]');
+    assert.ok(card, "hovering an avatar shows the tooltip");
+    assert.equal(card!.getAttribute("role"), "tooltip");
+    const text = (card!.textContent || "").replace(/\s+/g, " ");
+    assert.match(text, /Ada Lovelace/);
+    assert.match(text, /@ada/);
+    assert.match(text, /Admin/);
+    assert.match(text, /В читальном зале/, "the custom status travels with the card");
+    assert.match(text, /Last seen 4 min ago/);
+    assert.match(text, /Birthday/, "a birthday today is called out");
+    assert.match(text, /Open profile/);
+    assert.ok(!/Analyical|bio/i.test(text), "the tooltip stays short: no bio");
+
+    // Fast, keyboard-reachable and never in the way of the click that follows.
+    assert.match(card!.className, /pointer-events-none/);
+    assert.ok(card!.className.includes("hidden") && card!.className.includes("sm:block"));
+
+    const style = (card as HTMLElement).style;
+    assert.equal(style.position, "fixed");
+    assert.equal(style.top, "148px", "the card sits just under the avatar");
+    assert.ok(
+      Number.parseInt(style.left, 10) <= window.innerWidth - 260 - 12,
+      "a card near the right edge is pulled back on screen"
+    );
+    await view.unmount();
+  });
+
+  await step("Member profile modal shows the facts and saves only a changed private note", async () => {
+    const { MemberProfileModal } = await import("../src/components/profile/MemberProfileModal.tsx");
+    const { en } = await import("../src/i18n/en.ts");
+    const now = new Date(2026, 11, 25, 12, 0, 0);
+    const member: ClassMember = {
+      id: "mem_2",
+      user_id: "usr_2",
+      username: "grace",
+      display_name: "Grace Hopper",
+      avatar_url: null,
+      bio: "  Compilers, mostly.\nAsk me about nanoseconds.  ",
+      birthday: "12-25",
+      role: "member",
+      status_label: null,
+      last_seen_at: null,
+      created_at: "2026-03-04T10:00:00.000Z",
+    };
+
+    const saved: string[] = [];
+    let deleted = 0;
+    let closed = 0;
+    const view = await render(
+      <MemberProfileModal
+        member={member}
+        roleLabel="Member"
+        t={en}
+        lang="en"
+        isSelf={false}
+        note="Просила помочь с проектом"
+        onSaveNote={(text) => saved.push(text)}
+        onDeleteNote={() => {
+          deleted += 1;
+        }}
+        onClose={() => {
+          closed += 1;
+        }}
+        now={now}
+      />
+    );
+
+    const modal = view.container.querySelector('[data-testid="member-profile-modal"]');
+    assert.ok(modal, "clicking the avatar opens the profile");
+    assert.equal(modal!.getAttribute("role"), "dialog");
+    assert.equal(modal!.getAttribute("aria-modal"), "true");
+    const text = (modal!.textContent || "").replace(/\s+/g, " ");
+    assert.match(text, /Grace Hopper/);
+    assert.match(text, /@grace/);
+    assert.match(text, /Member/);
+    assert.match(text, /Offline/, "a member who never showed up is honest about it");
+    assert.match(text, /Joined/, "the card says when the member joined");
+    assert.match(text, /Mar 4, 2026/, "the join date follows the interface language");
+    assert.match(text, /Compilers, mostly\. Ask me about nanoseconds\./, "bio is trimmed");
+    assert.match(text, /My notes/, "the note section belongs to the author");
+    assert.match(
+      text,
+      /only you can see this/i,
+      "the field promises that the member the note is about never sees it"
+    );
+
+    const field = modal!.querySelector('[data-testid="member-note-input"]') as HTMLTextAreaElement;
+    const save = modal!.querySelector('[data-testid="member-note-save"]') as HTMLButtonElement;
+    assert.ok(field && save);
+    assert.equal(field.value, "Просила помочь с проектом", "the stored note is loaded into the field");
+    assert.equal(save.disabled, true, "nothing to save until the text changes");
+
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value"
+    )!.set!;
+    await act(async () => {
+      setter.call(field, "   Просила помочь с проектом и с отчётом   ");
+      field.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    assert.equal(save.disabled, false, "a real edit enables the save button");
+    await act(async () => {
+      save.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.deepEqual(saved, ["Просила помочь с проектом и с отчётом"], "the note is trimmed");
+
+    const remove = Array.from(modal!.querySelectorAll("button")).find(
+      (button) => (button.textContent || "").trim() === "Delete"
+    );
+    assert.ok(remove, "an existing note can be deleted");
+    await act(async () => {
+      remove!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(deleted, 1);
+
+    await act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    assert.equal(closed, 1, "Escape closes the profile");
+    await view.unmount();
+
+    // Your own card has no private notes: there is nobody to hide them from.
+    const selfView = await render(
+      <MemberProfileModal
+        member={{ ...member, username: "me", display_name: "Me" }}
+        roleLabel="Owner"
+        t={en}
+        lang="en"
+        isSelf
+        note={null}
+        onSaveNote={() => saved.push("never")}
+        onDeleteNote={() => undefined}
+        onClose={() => undefined}
+        now={now}
+      />
+    );
+    const selfModal = selfView.container.querySelector('[data-testid="member-profile-modal"]');
+    assert.ok(selfModal);
+    assert.equal(selfModal!.querySelector('[data-testid="member-note-input"]'), null);
+    assert.doesNotMatch(selfModal!.textContent || "", /Private notes/);
+    assert.match(
+      (selfModal!.textContent || "").replace(/\s+/g, " "),
+      /\(you\)/i,
+      "your own card is marked as yours"
+    );
+    assert.deepEqual(saved, ["Просила помочь с проектом и с отчётом"], "no phantom save");
+    await selfView.unmount();
+  });
+
+  await step("Member avatars wire mouse, keyboard focus and click to the profile", async () => {
+    const read = (file: string) => fs.readFileSync(path.join(process.cwd(), file), "utf8");
+    const page = read("src/pages/MembersPage.tsx");
+    const start = page.indexOf("id={`member-avatar-");
+    assert.ok(start > 0, "the avatar is a real focusable control");
+    const block = page.slice(page.lastIndexOf("<button", start), start + 900);
+    assert.match(block, /type="button"/);
+    assert.match(block, /aria-label=/, "a screen reader can name the profile action");
+    for (const handler of ["onMouseEnter", "onMouseLeave", "onFocus", "onBlur", "onClick"]) {
+      assert.ok(block.includes(handler), `the avatar handles ${handler}`);
+    }
+    assert.match(block, /setHovered\(\{ member: m, anchor: anchorOf\(node\) \}\)/);
+    assert.match(block, /openMemberProfile\(m\)/);
+    assert.ok(page.includes("<MemberHoverCard"), "the page renders the tooltip");
+    assert.ok(page.includes("<MemberProfileModal"), "the page renders the profile dialog");
+
+    // The private-note field lives in one place only and never leaves the modal.
+    const noteOwners = ["src/pages/MembersPage.tsx", "src/components/profile/MemberProfileModal.tsx"]
+      .map((file) => [file, read(file)] as const)
+      .filter(([, source]) => source.includes("member-note-input"));
+    assert.deepEqual(
+      noteOwners.map(([file]) => file),
+      ["src/components/profile/MemberProfileModal.tsx"],
+      "notes are edited only inside the profile dialog"
+    );
+  });
+
+  assert.equal(passed, 36);
+  console.log("\nALL 36 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

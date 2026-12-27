@@ -50,8 +50,8 @@ const GROUPS: Array<{ title: string; note: string; tables: string[] }> = [
   },
   {
     title: "Классы и роли",
-    note: "Группа, её состав, чёрный список и то, что определяет права на каждом запросе.",
-    tables: ["classrooms", "members", "classroom_bans"],
+    note: "Группа, её состав, чёрный список, приватные заметки о людях и то, что определяет права на каждом запросе.",
+    tables: ["classrooms", "members", "classroom_bans", "member_notes"],
   },
   {
     title: "События и расписание",
@@ -117,6 +117,7 @@ const NOTES: Record<string, string> = {
   classrooms: "Группа/класс: владелец, инвайт-код, лимиты, статус",
   members: "Членство и роль (owner/admin/member) — источник прав на каждом запросе",
   classroom_bans: "Чёрный список класса: кто, кем и когда заблокирован",
+  member_notes: "Личная заметка автора об участнике; другой человек её не увидит",
   events: "Событие: время, тип, аудитория, автор, правила повтора",
   event_recipients: "Точечные адресаты события вместо «весь класс»",
   event_rsvps: "Ответы участников «буду / не буду»",
@@ -334,6 +335,9 @@ async function main() {
   console.log(
     `docs/database-schema.md: ${tables.length} таблиц, ${relationCount} связей, схема v${schemaVersion}`
   );
+  // The server app keeps background timers alive; without this the process
+  // would sit in the event loop after the file is already written.
+  process.exit(0);
 }
 
 void main();
