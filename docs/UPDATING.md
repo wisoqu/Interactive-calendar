@@ -52,6 +52,19 @@ sudo bash scripts/nginx-upgrade.sh --apply
 bash update.sh --upgrade-nginx
 ```
 
+Первое обновление после выхода этой возможности делается в два шага: флаг
+`--upgrade-nginx` умеет только новый `update.sh`, который лежит в репозитории,
+а не на диске. Если при запуске со флагом скрипт ответил «Каталог не найден:
+--upgrade-nginx», значит ваша копия ещё старая — выполните по порядку:
+
+```bash
+cd /opt/interactive-calendar
+bash update.sh                              # подтянет новый код (без Nginx)
+sudo bash scripts/nginx-upgrade.sh --apply  # обновит системный Nginx
+```
+
+Дальше уже достаточно одной команды `bash update.sh --upgrade-nginx`.
+
 Скрипт печатает путь к бэкапу `/etc/nginx.backup-<время>`; откат конфигурации —
 `sudo cp -a <бэкап> /etc/nginx && sudo nginx -t && sudo systemctl reload nginx`.
 Если после установки пакета конфигурация перестаёт проходить `nginx -t`,
