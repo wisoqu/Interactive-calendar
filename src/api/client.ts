@@ -153,6 +153,13 @@ export interface PersonalEventPayload {
   all_day?: boolean;
   color?: string;
   reminder_minutes?: number | null;
+  /** Repeats the celebration on the same date every year. */
+  recurrence?: {
+    frequency?: "yearly";
+    until: string;
+    weekdays?: number[];
+    timezone: string;
+  };
 }
 
 export interface CalendarFeedInfo {

@@ -13,6 +13,7 @@ import { runBirthdayNotifications, type BirthdayNotificationOptions } from "../s
 import { birthdayDateForYear, isLeapYear, nextCalendarDate } from "../server/birthdayDates.ts";
 import { cleanupExpiredImages } from "../server/images.ts";
 import { filterProfanity } from "../server/profanity.ts";
+import { describeEventStart } from "../server/events.ts";
 import type { RateLimitConfig } from "../server/types.ts";
 import { isAllowedPushEndpoint } from "../server/push.ts";
 import {
@@ -804,6 +805,28 @@ async function runAllTests() {
       );
       assert.equal(tooLong.ok, false);
       assert.equal(tooLong.ok === false && tooLong.code, "RECURRENCE_TOO_LONG");
+    });
+
+    await runStep("Pushes describe an all-day item without a midnight clock", () => {
+      assert.equal(
+        describeEventStart("2026-03-14T00:00:00.000Z", 1),
+        "14.03.2026 · весь день",
+        "an all-day push names the day"
+      );
+      assert.equal(
+        describeEventStart("2026-03-14T00:00:00.000Z", true),
+        "14.03.2026 · весь день"
+      );
+      assert.equal(
+        describeEventStart("2026-03-14T09:30:00.000Z", 0),
+        "2026-03-14 09:30 UTC",
+        "a timed push keeps the exact minute"
+      );
+      assert.equal(
+        describeEventStart("not-a-date", 1),
+        "not-a-date · весь день",
+        "a broken timestamp degrades instead of throwing"
+      );
     });
 
     await runStep("Yearly recurrence keeps the anchor date, leap days and its bounds", () => {
@@ -2331,6 +2354,209 @@ async function runAllTests() {
       for (const date of reimportedDates) {
         assert.equal(date.slice(5), "03-14", "the imported celebration keeps its day");
       }
+    });
+
+    await runStep("Personal celebrations repeat every year on their own day", async () => {
+      const jar = new CookieJar();
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar,
+        body: { username: "annual_person", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(registered.status, 201);
+
+      const created = await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+        jar,
+        body: {
+          title: "Годовщина",
+          all_day: true,
+          starts_at: "2026-06-12T00:00:00.000Z",
+          ends_at: "2026-06-13T00:00:00.000Z",
+          recurrence: { frequency: "yearly", until: "2030-06-12", timezone: "Europe/Tallinn" },
+        },
+      });
+      assert.equal(created.status, 201);
+      assert.equal(created.data.series_count, 5, "five years are materialised");
+      assert.equal(created.data.all_day, true);
+      assert.equal(created.data.starts_at, "2026-06-12T00:00:00.000Z");
+
+      // The calendar list refuses a window wider than 400 days on purpose, so
+      // the five years are checked one June at a time.
+      const anniversary: Array<{ starts_at: string; all_day: boolean }> = [];
+      for (const year of [2026, 2027, 2028, 2029, 2030]) {
+        const listed = await apiRequest(
+          srv.baseUrl,
+          "GET",
+          `/api/my/events?from=${year}-06-01T00:00:00.000Z&to=${year}-06-30T00:00:00.000Z`,
+          { jar }
+        );
+        assert.equal(listed.status, 200);
+        const found = (listed.data.items as Array<{
+          kind: string;
+          title: string;
+          starts_at: string;
+          all_day: boolean;
+        }>).filter((item) => item.kind === "personal" && item.title === "Годовщина");
+        assert.equal(found.length, 1, `the ${year} anniversary is in the list`);
+        anniversary.push(...found.map((item) => ({ starts_at: item.starts_at, all_day: item.all_day })));
+      }
+      assert.deepEqual(
+        anniversary.map((item) => item.starts_at),
+        [
+          "2026-06-12T00:00:00.000Z",
+          "2027-06-12T00:00:00.000Z",
+          "2028-06-12T00:00:00.000Z",
+          "2029-06-12T00:00:00.000Z",
+          "2030-06-12T00:00:00.000Z",
+        ],
+        "the same date every year, all-day"
+      );
+      assert.ok(
+        anniversary.every((item) => item.all_day === true),
+        "the occurrences stay all-day"
+      );
+
+      // A single timed celebration works too: the clock is kept every year.
+      const timed = await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+        jar,
+        body: {
+          title: "Торт в шесть",
+          starts_at: "2026-07-01T15:00:00.000Z",
+          ends_at: "2026-07-01T16:00:00.000Z",
+          recurrence: { frequency: "yearly", until: "2028-07-01", timezone: "UTC" },
+        },
+      });
+      assert.equal(timed.status, 201);
+      assert.equal(timed.data.series_count, 3);
+      assert.equal(timed.data.all_day, false);
+
+      // Weekly is a timetable idea: a personal note repeats yearly or not at all.
+      const weekly = await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+        jar,
+        body: {
+          title: "Каждую неделю",
+          starts_at: "2026-08-03T09:00:00.000Z",
+          ends_at: "2026-08-03T10:00:00.000Z",
+          recurrence: { frequency: "weekly", until: "2026-09-01", timezone: "UTC", weekdays: [1] },
+        },
+      });
+      assert.equal(weekly.status, 400);
+      assert.equal(weekly.data.code, "INVALID_RECURRENCE");
+
+      const backwards = await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+        jar,
+        body: {
+          title: "Задним числом",
+          starts_at: "2026-09-10T09:00:00.000Z",
+          ends_at: "2026-09-10T10:00:00.000Z",
+          recurrence: { frequency: "yearly", until: "2026-09-01", timezone: "UTC" },
+        },
+      });
+      assert.equal(backwards.status, 400);
+
+      const unknownField = await apiRequest(srv.baseUrl, "POST", "/api/my/events", {
+        jar,
+        body: {
+          title: "Лишнее поле",
+          starts_at: "2026-09-11T09:00:00.000Z",
+          ends_at: "2026-09-11T10:00:00.000Z",
+          recurrence: { frequency: "yearly", until: "2027-09-11", timezone: "UTC", interval: 2 },
+        },
+      });
+      assert.equal(unknownField.status, 400);
+      assert.equal(unknownField.data.code, "UNKNOWN_FIELD");
+
+      // The feed exports every materialised occurrence, so a subscription in
+      // another calendar shows the celebration once a year.
+      const feedCreated = await apiRequest(srv.baseUrl, "POST", "/api/calendar/feed", { jar });
+      assert.equal(feedCreated.status, 201);
+      const feed = await apiRequest(srv.baseUrl, "GET", feedCreated.data.path);
+      assert.equal(feed.status, 200);
+      const feedDates = Array.from(
+        (feed.data as string).matchAll(/DTSTART;VALUE=DATE:(\d{8})/g)
+      ).map((match) => match[1]);
+      for (const year of ["2026", "2027", "2028", "2029", "2030"]) {
+        assert.ok(
+          feedDates.includes(`${year}0612`),
+          `the feed carries the ${year} anniversary`
+        );
+      }
+    });
+
+    await runStep("An imported annual celebration becomes a yearly series", async () => {
+      const jar = new CookieJar();
+      const registered = await apiRequest(srv.baseUrl, "POST", "/api/auth/register", {
+        jar,
+        body: { username: "annual_import", password: "CorrectHorseBattery42!" },
+      });
+      assert.equal(registered.status, 201);
+
+      const ics = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "BEGIN:VEVENT",
+        "UID:imported-birthday",
+        "DTSTART;VALUE=DATE:20261231",
+        "DTEND;VALUE=DATE:20270101",
+        "SUMMARY:День рождения друга",
+        "RRULE:FREQ=YEARLY",
+        "CATEGORIES:Birthday",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n");
+
+      const imported = await apiRequest(srv.baseUrl, "POST", "/api/my/import/ics", {
+        jar,
+        body: { ics },
+      });
+      assert.equal(imported.status, 201);
+      assert.ok(
+        imported.data.imported >= 5,
+        `an annual event imports as a series, got ${imported.data.imported}`
+      );
+      assert.equal(imported.data.skipped, 0);
+
+      // Importing the very same file again doubles nothing.
+      const again = await apiRequest(srv.baseUrl, "POST", "/api/my/import/ics", {
+        jar,
+        body: { ics },
+      });
+      assert.equal(again.status, 201);
+      assert.equal(again.data.imported, 0);
+      assert.equal(again.data.skipped, imported.data.imported);
+
+      const nextYears = await apiRequest(
+        srv.baseUrl,
+        "GET",
+        "/api/my/events?from=2030-12-01T00:00:00.000Z&to=2030-12-31T00:00:00.000Z",
+        { jar }
+      );
+      assert.equal(nextYears.status, 200);
+      const found = (
+        nextYears.data.items as Array<{ title: string; starts_at: string; all_day: boolean }>
+      ).filter((item) => item.title === "День рождения друга");
+      assert.equal(found.length, 1, "the celebration exists in 2030");
+      assert.equal(found[0].starts_at, "2030-12-31T00:00:00.000Z");
+      assert.equal(found[0].all_day, true, "the imported celebration stays all-day");
+
+      // Weekly series keep their previous behaviour: one explicit row.
+      const weeklyIcs = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "BEGIN:VEVENT",
+        "UID:imported-weekly",
+        "DTSTART:20270111T090000Z",
+        "DTEND:20270111T100000Z",
+        "SUMMARY:Еженедельная встреча",
+        "RRULE:FREQ=WEEKLY;COUNT=6",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n");
+      const weeklyImport = await apiRequest(srv.baseUrl, "POST", "/api/my/import/ics", {
+        jar,
+        body: { ics: weeklyIcs },
+      });
+      assert.equal(weeklyImport.status, 201);
+      assert.equal(weeklyImport.data.imported, 1, "a weekly import stays one row");
     });
 
     await runStep("Event validation, chronological SQL sorting & partial PATCH", async () => {

@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type { EventRecord } from "./types.ts";
 import {
+  describeEventStart,
   eventRecipientUserIds,
   parseReminderChannels,
   type ReminderChannel,
@@ -15,9 +16,7 @@ const REMINDER_LOOKAHEAD_MS = 8 * 24 * 60 * 60 * 1000;
 type ReminderEvent = EventRecord & { classroom_name: string };
 
 function shortUtc(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return describeEventStart(iso, 0);
 }
 
 function alreadyDelivered(
@@ -133,7 +132,7 @@ export async function runDueReminders(
       if (pending.length > 0) {
         await sendPushToUsers(db, pending, {
           title: `Напоминание: ${event.title}`,
-          body: `${shortUtc(event.starts_at)} · ${event.classroom_name}`,
+          body: `${describeEventStart(event.starts_at, event.all_day)} · ${event.classroom_name}`,
           kind: "event",
           event_id: event.id,
           classroom_id: event.classroom_id,
@@ -181,7 +180,7 @@ export async function runDueReminders(
   // the only thing that can silence them — there is no RSVP and no audience.
   const personal = db
     .prepare(
-      `SELECT p.id, p.user_id, p.title, p.starts_at, p.reminder_minutes,
+      `SELECT p.id, p.user_id, p.title, p.starts_at, p.all_day, p.reminder_minutes,
               COALESCE(s.hidden, 0) AS hidden
        FROM personal_events p
        LEFT JOIN calendar_item_state s
@@ -198,6 +197,7 @@ export async function runDueReminders(
     user_id: string;
     title: string;
     starts_at: string;
+    all_day: number;
     reminder_minutes: number;
     hidden: number;
   }>;
@@ -214,7 +214,7 @@ export async function runDueReminders(
 
     await sendPushToUsers(db, [event.user_id], {
       title: `Напоминание: ${event.title}`,
-      body: shortUtc(event.starts_at),
+      body: describeEventStart(event.starts_at, event.all_day),
       kind: "event",
       event_id: event.id,
       tag: `personal-reminder-${event.id}-${offset}`,

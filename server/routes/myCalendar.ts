@@ -19,7 +19,14 @@ import {
   type CalendarItemType,
   type CalendarSourceRecord,
 } from "../personalCalendar.ts";
-import { parseIcsCalendar, validateCalendarSourceUrl } from "../ics.ts";
+import {
+  expandIcsEvent,
+  parseIcsCalendar,
+  parseRRule,
+  validateCalendarSourceUrl,
+  type ParsedIcsEvent,
+} from "../ics.ts";
+import { expandRecurrence, parseRecurrence } from "../recurrence.ts";
 
 interface MyCalendarRouterDeps {
   db: Database.Database;
@@ -159,6 +166,33 @@ function personalEventPayload(body: Record<string, unknown>, partial: boolean) {
   return { value: result };
 }
 
+/** How far an imported annual celebration is materialised, and how many rows. */
+const MAX_IMPORT_YEARS = 10;
+const MAX_IMPORT_OCCURRENCES = 12;
+
+/**
+ * A yearly event from another calendar becomes the same materialised series the
+ * editor creates, so a birthday imported from Google shows up every year instead
+ * of once. Weekly and daily imports keep their old behaviour: one explicit row,
+ * because expanding a timetable into a decade of rows is not an import.
+ */
+function importOccurrences(event: ParsedIcsEvent): Array<{ start: Date; end: Date }> {
+  const single = [{ start: event.start, end: event.end }];
+  if (!event.rrule) return single;
+  const rule = parseRRule(event.rrule);
+  if (!rule || rule.freq !== "YEARLY") return single;
+  const rangeEnd = event.start.getTime() + MAX_IMPORT_YEARS * 366 * 86_400_000;
+  const occurrences = expandIcsEvent(
+    event,
+    event.start.getTime(),
+    rangeEnd,
+    MAX_IMPORT_OCCURRENCES
+  );
+  return occurrences.length > 0
+    ? occurrences.map((occurrence) => ({ start: occurrence.start, end: occurrence.end }))
+    : single;
+}
+
 export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCalendarRouterDeps) {
   const router = express.Router();
   installRouteRateLimits(router, {
@@ -228,6 +262,7 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
         "all_day",
         "color",
         "reminder_minutes",
+        "recurrence",
       ])
     ) {
       return;
@@ -245,32 +280,73 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
       });
       return;
     }
-    const id = `pe_${crypto.randomBytes(8).toString("hex")}`;
+    // A yearly celebration is materialised like a weekly class series: every
+    // occurrence is an ordinary personal event with its own id, so it can be
+    // edited, hidden, reminded and exported without a special read path.
+    let occurrences: Array<{ starts_at: string; ends_at: string }> = [
+      { starts_at: value.starts_at!, ends_at: value.ends_at! },
+    ];
+    if (body.recurrence !== undefined && body.recurrence !== null) {
+      const rule = parseRecurrence(body.recurrence);
+      if (!rule.ok) {
+        res.status(400).json({ code: rule.code, detail: rule.detail });
+        return;
+      }
+      if ((rule.recurrence.frequency ?? "weekly") !== "yearly") {
+        res.status(400).json({
+          code: "INVALID_RECURRENCE",
+          detail: "Личное событие повторяется раз в год — или не повторяется вовсе.",
+        });
+        return;
+      }
+      const expanded = expandRecurrence(value.starts_at!, value.ends_at!, {
+        ...rule.recurrence,
+        frequency: "yearly",
+        // A whole-day celebration is a date, not an instant in some zone.
+        timezone: value.all_day ? "UTC" : rule.recurrence.timezone,
+      });
+      if (!expanded.ok) {
+        res.status(400).json({ code: expanded.code, detail: expanded.detail });
+        return;
+      }
+      occurrences = expanded.occurrences;
+    }
+
     const now = new Date().toISOString();
-    db.prepare(
+    const ids: string[] = [];
+    const insert = db.prepare(
       `INSERT INTO personal_events
          (id, user_id, title, description, location, starts_at, ends_at, all_day, color,
           reminder_minutes, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      req.user!.id,
-      value.title!,
-      value.description ?? null,
-      value.location ?? null,
-      value.starts_at!,
-      value.ends_at!,
-      value.all_day ?? 0,
-      value.color ?? "zinc",
-      value.reminder_minutes ?? null,
-      now,
-      now
     );
+    db.transaction(() => {
+      for (const occurrence of occurrences) {
+        const id = `pe_${crypto.randomBytes(8).toString("hex")}`;
+        ids.push(id);
+        insert.run(
+          id,
+          req.user!.id,
+          value.title!,
+          value.description ?? null,
+          value.location ?? null,
+          occurrence.starts_at,
+          occurrence.ends_at,
+          value.all_day ?? 0,
+          value.color ?? "zinc",
+          value.reminder_minutes ?? null,
+          now,
+          now
+        );
+      }
+    })();
+
+    const id = ids[0];
     const item = listCalendarItems(db, req.user!.id, {
       from: new Date(new Date(value.starts_at!).getTime() - 86_400_000).toISOString(),
       to: new Date(new Date(value.ends_at!).getTime() + 86_400_000).toISOString(),
     }).find((entry) => entry.kind === "personal" && entry.id === id);
-    res.status(201).json(item ?? { id });
+    res.status(201).json({ ...(item ?? { id }), series_count: ids.length });
   });
 
   /**
@@ -334,27 +410,30 @@ export function createMyCalendarRouter({ db, enableRateLimit, rateLimits }: MyCa
     db.transaction(() => {
       for (const event of parsed.events) {
         const title = (event.summary || "Событие").trim().slice(0, MAX_TITLE) || "Событие";
-        const startsAt = event.start.toISOString();
-        const endsAt = event.end.toISOString();
-        const key = `${title}|${startsAt}|${endsAt}`;
-        if (seen.has(key) || new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
-          skipped += 1;
-          continue;
+        const occurrences = importOccurrences(event);
+        for (const occurrence of occurrences) {
+          const startsAt = occurrence.start.toISOString();
+          const endsAt = occurrence.end.toISOString();
+          const key = `${title}|${startsAt}|${endsAt}`;
+          if (seen.has(key) || new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
+            skipped += 1;
+            continue;
+          }
+          seen.add(key);
+          insert.run(
+            `pe_${crypto.randomBytes(8).toString("hex")}`,
+            req.user!.id,
+            title,
+            event.description ? event.description.slice(0, MAX_DESCRIPTION) : null,
+            event.location ? event.location.slice(0, MAX_LOCATION) : null,
+            startsAt,
+            endsAt,
+            event.allDay ? 1 : 0,
+            now,
+            now
+          );
+          imported += 1;
         }
-        seen.add(key);
-        insert.run(
-          `pe_${crypto.randomBytes(8).toString("hex")}`,
-          req.user!.id,
-          title,
-          event.description ? event.description.slice(0, MAX_DESCRIPTION) : null,
-          event.location ? event.location.slice(0, MAX_LOCATION) : null,
-          startsAt,
-          endsAt,
-          event.allDay ? 1 : 0,
-          now,
-          now
-        );
-        imported += 1;
       }
     })();
     res.status(201).json({ imported, skipped, total: parsed.events.length });

@@ -29,6 +29,21 @@ export function normalizeEventType(value: unknown, fallback: EventType = "genera
 }
 
 /**
+ * How a push describes when an event starts. An all-day item has no meaningful
+ * clock — "14.03 00:00 UTC" reads like a midnight lesson — so it says
+ * "14.03.2026 · весь день" instead.
+ */
+export function describeEventStart(iso: string, allDay: unknown): string {
+  const date = new Date(iso);
+  const wholeDay = Number(allDay) === 1 || allDay === true;
+  if (Number.isNaN(date.getTime())) return wholeDay ? `${iso} · весь день` : iso;
+  if (wholeDay) {
+    return `${date.toISOString().slice(0, 10).split("-").reverse().join(".")} · весь день`;
+  }
+  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/**
  * Tri-state flag: `true`/`false` when the value means something, `null` when it
  * does not. Accepts the shapes a browser and a test may send, nothing else.
  */

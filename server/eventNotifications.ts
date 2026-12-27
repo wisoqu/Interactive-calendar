@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { sendPushToUsers } from "./push.ts";
 import { filterHiddenUsers } from "./personalCalendar.ts";
+import { describeEventStart } from "./events.ts";
 
 export interface EventNotificationRow {
   id: string;
@@ -20,15 +21,8 @@ function shortUtc(iso: string): string {
   return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-/**
- * An all-day item has no meaningful clock: "14.03 00:00 UTC" would read like a
- * midnight lesson, so the push says "весь день" and names the date instead.
- */
 function describeStart(event: EventNotificationRow): string {
-  if (Number(event.all_day) !== 1) return shortUtc(event.starts_at);
-  const date = new Date(event.starts_at);
-  if (Number.isNaN(date.getTime())) return `${event.starts_at} · весь день`;
-  return `${date.toISOString().slice(0, 10).split("-").reverse().join(".")} · весь день`;
+  return describeEventStart(event.starts_at, event.all_day);
 }
 
 function send(db: Database.Database, userIds: string[], event: EventNotificationRow, title: string, body: string): void {
