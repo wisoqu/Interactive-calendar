@@ -8,7 +8,7 @@
 
 | Параметр | Значение |
 | :--- | :--- |
-| Версия схемы | **20** |
+| Версия схемы | **21** |
 | Таблиц | **38** |
 | Внешних ключей | **63** |
 | Индексов, созданных явно | **58** |
@@ -123,7 +123,7 @@ erDiagram
 
 | Таблица | Что это | Колонок | Связей |
 | :--- | :--- | ---: | ---: |
-| [`events`](#events) | Событие: время, тип, аудитория, автор, правила повтора | 16 | 2 |
+| [`events`](#events) | Событие: время, тип, аудитория, автор, правила повтора | 17 | 2 |
 | [`event_recipients`](#event_recipients) | Точечные адресаты события вместо «весь класс» | 3 | 2 |
 | [`event_rsvps`](#event_rsvps) | Ответы участников «буду / не буду» | 4 | 2 |
 | [`event_cancellations`](#event_cancellations) | Отменённые вхождения серии, не задевая остальные | 9 | 1 |
@@ -558,6 +558,7 @@ erDiagram
 | `reminder_minutes` | INTEGER | — | — | — |
 | `reminder_channels` | TEXT | да | 'push' | — |
 | `series_id` | TEXT | — | — | — |
+| `all_day` | INTEGER | да | 0 | — |
 
 Связи: `creator_id` → `users.id` (CASCADE), `classroom_id` → `classrooms.id` (CASCADE)
 
@@ -822,5 +823,6 @@ erDiagram
 | 18 | custom_roles_store_files_and_board_links |
 | 19 | email_verification |
 | 20 | member_notes |
+| 21 | event_all_day |
 
 Новая миграция — это новый элемент массива `MIGRATIONS` в `server/migrations.ts`; при старте сервер применяет недостающие версии по порядку и записывает их сюда.

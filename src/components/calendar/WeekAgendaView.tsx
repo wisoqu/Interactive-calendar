@@ -155,17 +155,23 @@ export const WeekAgendaView: React.FC<WeekAgendaViewProps> = ({
                           </span>
                           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-semibold tabular-nums text-zinc-500 dark:text-zinc-400">
                             <span>
-                              {startsHere
-                                ? start.toLocaleTimeString(locale, {
+                              {event.all_day ? (
+                                t.all_day
+                              ) : (
+                                <>
+                                  {startsHere
+                                    ? start.toLocaleTimeString(locale, {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })
+                                    : "→"}{" "}
+                                  —{" "}
+                                  {end.toLocaleTimeString(locale, {
                                     hour: "2-digit",
                                     minute: "2-digit",
-                                  })
-                                : "→"}{" "}
-                              —{" "}
-                              {end.toLocaleTimeString(locale, {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
+                                  })}
+                                </>
+                              )}
                             </span>
                             {typeof event.going_count === "number" && event.going_count > 0 && (
                               <span className="text-emerald-600 dark:text-emerald-400">

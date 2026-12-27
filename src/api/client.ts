@@ -132,10 +132,12 @@ export interface EventPayload {
   color?: string;
   event_type?: string;
   audience?: "class" | "subgroup";
+  all_day?: boolean;
   recipient_ids?: string[];
   reminder_minutes?: number | null;
   reminder_channels?: Array<"push" | "email">;
   recurrence?: {
+    frequency?: "weekly" | "yearly";
     until: string;
     weekdays: number[];
     timezone: string;
@@ -151,6 +153,13 @@ export interface PersonalEventPayload {
   all_day?: boolean;
   color?: string;
   reminder_minutes?: number | null;
+  /** Repeats the celebration on the same date every year. */
+  recurrence?: {
+    frequency?: "yearly";
+    until: string;
+    weekdays?: number[];
+    timezone: string;
+  };
 }
 
 export interface CalendarFeedInfo {

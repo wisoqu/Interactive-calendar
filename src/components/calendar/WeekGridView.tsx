@@ -75,10 +75,18 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
     node.scrollTop = Math.max(0, (hour - minHour - 1) * HOUR_HEIGHT);
   }, [minHour, maxHour]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // All-day items have no hour slot: they live in the band above the grid.
+  const allDayFor = (day: Date) =>
+    getEventsForDate(events, day).filter((event) => Boolean(event.all_day));
   const layouts = useMemo(
     () =>
       weekDays.map((day) =>
-        layoutDay(getEventsForDate(events, day), day, minHour, maxHour)
+        layoutDay(
+          getEventsForDate(events, day).filter((event) => !event.all_day),
+          day,
+          minHour,
+          maxHour
+        )
       ),
     [weekDays, events, minHour, maxHour]
   );
@@ -153,6 +161,39 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
             );
           })}
         </div>
+
+        {weekDays.some((day) => allDayFor(day).length > 0) && (
+          <div
+            id="week-grid-all-day"
+            className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-zinc-200 bg-amber-50/60 dark:border-zinc-700 dark:bg-amber-950/20"
+          >
+            <div className="flex items-center justify-center border-r border-zinc-200 px-1 py-1.5 text-center text-[9px] font-bold uppercase tracking-wide text-amber-700 dark:border-zinc-700 dark:text-amber-300">
+              {t.all_day}
+            </div>
+            {weekDays.map((day) => (
+              <div
+                key={`allday-${day.toISOString()}`}
+                className="space-y-1 border-r border-zinc-200 p-1 last:border-r-0 dark:border-zinc-700"
+              >
+                {allDayFor(day).map((event) => {
+                  const color = eventColorOption(event.color);
+                  return (
+                    <button
+                      key={event.id}
+                      type="button"
+                      onClick={() => onSelectEvent(event)}
+                      title={event.title}
+                      className="block w-full truncate rounded-md px-1.5 py-0.5 text-start text-[10px] font-extrabold text-white shadow-sm"
+                      style={{ backgroundColor: color.hex }}
+                    >
+                      {event.title}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
 
         <div ref={scrollRef} className="max-h-[70vh] overflow-y-auto">
           <div className="relative grid grid-cols-[56px_repeat(7,minmax(0,1fr))]">
@@ -452,17 +493,23 @@ const MobileWeekGrid: React.FC<WeekGridViewProps> = ({
                   style={{ borderLeft: `4px solid ${color.hex}` }}
                 >
                   <span className="w-[78px] shrink-0 font-mono text-[11px] font-bold leading-relaxed tabular-nums text-zinc-500 dark:text-zinc-400">
-                    {start.toLocaleTimeString(locale, {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      hour12: false,
-                    })}
-                    <br />
-                    {end.toLocaleTimeString(locale, {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      hour12: false,
-                    })}
+                    {event.all_day ? (
+                      t.all_day
+                    ) : (
+                      <>
+                        {start.toLocaleTimeString(locale, {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        })}
+                        <br />
+                        {end.toLocaleTimeString(locale, {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        })}
+                      </>
+                    )}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span

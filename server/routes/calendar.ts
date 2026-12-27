@@ -31,6 +31,7 @@ interface IcsEventRow {
   description: string | null;
   starts_at: string;
   ends_at: string;
+  all_day: number;
   sequence: number;
   updated_at: string;
 }
@@ -177,7 +178,7 @@ function buildIcs(db: Database.Database, userId: string): string | null {
   const events = db
     .prepare(
       `SELECT e.id, e.classroom_id, c.name AS classroom_name, e.title, e.description,
-              e.starts_at, e.ends_at, e.sequence, e.updated_at
+              e.starts_at, e.ends_at, e.all_day, e.sequence, e.updated_at
        FROM events e
        JOIN classrooms c ON c.id = e.classroom_id
        WHERE e.classroom_id IN (${placeholders})
@@ -250,12 +251,17 @@ function buildIcs(db: Database.Database, userId: string): string | null {
   ];
 
   for (const event of events) {
+    const allDay = Number(event.all_day) === 1;
     lines.push(
       "BEGIN:VEVENT",
       `UID:${eventUid(event.id)}`,
       `DTSTAMP:${utcStamp(event.updated_at)}`,
-      `DTSTART:${utcStamp(event.starts_at)}`,
-      `DTEND:${utcStamp(event.ends_at)}`,
+      allDay
+        ? `DTSTART;VALUE=DATE:${event.starts_at.slice(0, 10).replace(/-/g, "")}`
+        : `DTSTART:${utcStamp(event.starts_at)}`,
+      allDay
+        ? `DTEND;VALUE=DATE:${event.ends_at.slice(0, 10).replace(/-/g, "")}`
+        : `DTEND:${utcStamp(event.ends_at)}`,
       `SUMMARY:${escapeIcs(event.title)}`,
       event.description ? `DESCRIPTION:${escapeIcs(event.description)}` : null,
       `LOCATION:${escapeIcs(event.classroom_name)}`,

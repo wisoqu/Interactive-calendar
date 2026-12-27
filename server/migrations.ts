@@ -909,6 +909,16 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 21,
+    name: "event_all_day",
+    up: (db) => {
+      // A celebration or a day off occupies the whole day, not 00:00-24:00 on the
+      // clock. The flag keeps the grid from drawing it as an hour-long item and
+      // lets the ICS export use VALUE=DATE.
+      addColumnIfMissing(db, "events", "all_day", "INTEGER NOT NULL DEFAULT 0");
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

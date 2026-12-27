@@ -91,12 +91,23 @@ export const PersonalEventEditor: React.FC<PersonalEventEditorProps> = ({
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [repeatYearly, setRepeatYearly] = useState(false);
+  const [repeatUntil, setRepeatUntil] = useState("");
 
   useEffect(() => {
     if (!open) return;
     setForm(buildForm(initial, defaultDate ?? new Date(), defaultHour));
     setError(null);
     setBusy(false);
+    setRepeatYearly(false);
+    const baseDate = initial ? null : defaultDate ?? new Date();
+    if (baseDate) {
+      const fallback = new Date(baseDate);
+      fallback.setFullYear(fallback.getFullYear() + 5);
+      setRepeatUntil(`${fallback.getFullYear()}-${String(fallback.getMonth() + 1).padStart(2, "0")}-${String(fallback.getDate()).padStart(2, "0")}`);
+    } else {
+      setRepeatUntil("");
+    }
   }, [formKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -153,6 +164,24 @@ export const PersonalEventEditor: React.FC<PersonalEventEditorProps> = ({
     setBusy(true);
     setError(null);
     try {
+      // Only a fresh personal event asks for a repeat: the already materialised
+      // occurrences are edited as ordinary days.
+      let recurrence: { frequency: "yearly"; until: string; timezone: string } | undefined;
+      if (!initial && repeatYearly) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(repeatUntil) || repeatUntil < form.date) {
+          setError(t.repeat_until_error);
+          setBusy(false);
+          return;
+        }
+        recurrence = {
+          frequency: "yearly",
+          until: repeatUntil,
+          timezone: form.allDay
+            ? "UTC"
+            : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+        };
+      }
+
       await onSave({
         title,
         description: form.description.trim(),
@@ -162,6 +191,7 @@ export const PersonalEventEditor: React.FC<PersonalEventEditorProps> = ({
         all_day: form.allDay,
         color: form.color,
         reminder_minutes: form.reminder,
+        recurrence,
       });
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : t.error_generic);
@@ -277,6 +307,45 @@ export const PersonalEventEditor: React.FC<PersonalEventEditorProps> = ({
                   required
                 />
               </div>
+            </div>
+          )}
+
+          {!initial && (
+            <div
+              id="personal-repeat-card"
+              className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-700 dark:bg-zinc-800/40"
+            >
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-extrabold text-zinc-800 dark:text-zinc-100">
+                <input
+                  id="personal-repeat-yearly"
+                  type="checkbox"
+                  checked={repeatYearly}
+                  onChange={(event) => setRepeatYearly(event.target.checked)}
+                  className="h-4 w-4 accent-zinc-900 dark:accent-zinc-100"
+                />
+                {t.repeat_yearly}
+              </label>
+              {repeatYearly && (
+                <div className="mt-2.5 space-y-2">
+                  <label
+                    htmlFor="personal-repeat-until"
+                    className="block text-[11px] font-bold text-zinc-600 dark:text-zinc-300"
+                  >
+                    {t.repeat_until}
+                  </label>
+                  <input
+                    id="personal-repeat-until"
+                    type="date"
+                    value={repeatUntil}
+                    min={form.date}
+                    onChange={(event) => setRepeatUntil(event.target.value)}
+                    className={inputClass}
+                  />
+                  <p className="text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    {t.repeat_yearly_hint}
+                  </p>
+                </div>
+              )}
             </div>
           )}
 

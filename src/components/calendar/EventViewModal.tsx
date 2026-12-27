@@ -118,21 +118,40 @@ export const EventViewModal: React.FC<EventViewModalProps> = ({
           <div className="flex items-center gap-2 font-mono font-semibold tabular-nums">
             <Clock className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
             <span>
-              {new Date(event.starts_at).toLocaleString(locale, {
-                day: "2-digit",
-                month: "short",
-                year: "numeric",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-              {" — "}
-              {new Date(event.ends_at).toLocaleString(locale, {
-                day: "2-digit",
-                month: "short",
-                year: "numeric",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
+              {event.all_day ? (
+                <>
+                  {new Date(event.starts_at).toLocaleDateString(locale, {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  })}
+                  {" — "}
+                  {new Date(new Date(event.ends_at).getTime() - 1).toLocaleDateString(locale, {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  })}
+                  {` · ${t.all_day}`}
+                </>
+              ) : (
+                <>
+                  {new Date(event.starts_at).toLocaleString(locale, {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                  {" — "}
+                  {new Date(event.ends_at).toLocaleString(locale, {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </>
+              )}
             </span>
           </div>
           <div className="flex items-center gap-2">

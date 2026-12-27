@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import type { BoardItem, ClassMember, ClassScheduleImage, CalendarItem } from "../src/types.ts";
+import type { BoardItem, CalendarEvent, ClassMember, ClassScheduleImage, CalendarItem } from "../src/types.ts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -2075,8 +2075,382 @@ async function main() {
     );
   });
 
-  assert.equal(passed, 36);
-  console.log("\nALL 36 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
+
+  await step("Event editor builds an all-day celebration repeating every year", async () => {
+    const { EventEditorModal } = await import("../src/components/calendar/EventEditorModal.tsx");
+    const { en } = await import("../src/i18n/en.ts");
+    const saved: Array<{
+      title: string;
+      startsAtIso: string;
+      endsAtIso: string;
+      allDay: boolean;
+      recurrence?: { frequency?: string; until: string; weekdays: number[]; timezone: string };
+    }> = [];
+    const view = await render(
+      <EventEditorModal
+        open
+        editingEventId={null}
+        initialTitle="День рождения группы"
+        initialDesc=""
+        initialStartsAt="2026-03-14T10:00"
+        initialEndsAt="2026-03-14T11:00"
+        initialColor="zinc"
+        initialEventType="general"
+        initialAudience="class"
+        initialRecipientIds={[]}
+        initialReminderMinutes={null}
+        initialReminderChannels={["push"]}
+        members={[]}
+        existingEvents={[]}
+        lang="en"
+        t={en}
+        onClose={() => undefined}
+        onSave={async (payload) => {
+          saved.push(payload as never);
+        }}
+      />
+    );
+    const body = view.container;
+    assert.ok(body.querySelector("#event-start-time-btn"), "a timed event keeps its clock");
+
+    const allDay = body.querySelector("#event-all-day") as HTMLInputElement;
+    assert.ok(allDay, "the editor offers an all-day switch");
+    await act(async () => {
+      allDay.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    assert.equal(
+      body.querySelector("#event-start-time-btn"),
+      null,
+      "an all-day event hides the clock"
+    );
+    assert.equal(body.querySelector("#event-duration-30"), null, "quick durations are meaningless");
+    assert.ok(body.querySelector("#event-start-input"), "the date stays editable");
+
+    const yearly = body.querySelector("#event-repeat-yearly") as HTMLInputElement;
+    assert.ok(yearly, "a yearly repeat is offered next to the weekly one");
+    await act(async () => {
+      yearly.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    const until = body.querySelector("#event-repeat-until") as HTMLInputElement;
+    assert.ok(until);
+    const dateSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value"
+    )!.set!;
+    await act(async () => {
+      dateSetter.call(until, "2030-03-14");
+      until.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    assert.equal(
+      body.querySelector('[aria-label="Weekdays"], [data-testid="repeat-weekdays"]'),
+      null,
+      "a yearly rule asks for no weekdays"
+    );
+
+    const form = body.querySelector("form") as HTMLFormElement;
+    await act(async () => {
+      form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+    assert.equal(saved.length, 1, "the form submits");
+    assert.equal(saved[0].allDay, true);
+    assert.equal(saved[0].startsAtIso, "2026-03-14T00:00:00.000Z", "an all-day start is UTC midnight");
+    assert.equal(saved[0].endsAtIso, "2026-03-15T00:00:00.000Z", "the end is the next midnight");
+    assert.equal(saved[0].recurrence?.frequency, "yearly");
+    assert.equal(saved[0].recurrence?.until, "2030-03-14");
+    assert.equal(saved[0].recurrence?.timezone, "UTC", "an all-day series ignores the local zone");
+    await view.unmount();
+
+    // The weekly path is unchanged: it still insists on a weekday.
+    const secondSaved: unknown[] = [];
+    const weeklyView = await render(
+      <EventEditorModal
+        open
+        editingEventId={null}
+        initialTitle="Занятие"
+        initialDesc=""
+        initialStartsAt="2026-03-16T10:00"
+        initialEndsAt="2026-03-16T11:00"
+        initialColor="zinc"
+        initialEventType="general"
+        initialAudience="class"
+        initialRecipientIds={[]}
+        initialReminderMinutes={null}
+        initialReminderChannels={["push"]}
+        members={[]}
+        existingEvents={[]}
+        lang="en"
+        t={en}
+        onClose={() => undefined}
+        onSave={async (payload) => {
+          secondSaved.push(payload);
+        }}
+      />
+    );
+    const weeklyBody = weeklyView.container;
+    const weekly = weeklyBody.querySelector("#event-repeat-weekly") as HTMLInputElement;
+    await act(async () => {
+      weekly.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    const weeklyUntil = weeklyBody.querySelector("#event-repeat-until") as HTMLInputElement;
+    await act(async () => {
+      dateSetter.call(weeklyUntil, "2026-04-30");
+      weeklyUntil.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+
+    // The editor pre-selects the weekday of the first lesson; clearing it must
+    // bring back the old "pick a weekday" complaint instead of a silent series.
+    const pressedDay = weeklyBody.querySelector(
+      '#event-recurrence-card button[aria-pressed="true"]'
+    ) as HTMLButtonElement;
+    assert.ok(pressedDay, "the anchor weekday is preselected");
+    await act(async () => {
+      pressedDay.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    const weeklyForm = weeklyBody.querySelector("form") as HTMLFormElement;
+    await act(async () => {
+      weeklyForm.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+    assert.equal(secondSaved.length, 0, "a weekly series without weekdays is refused");
+    assert.ok(
+      weeklyBody.querySelector("#event-modal-error-panel"),
+      "the editor explains what is missing"
+    );
+
+    await act(async () => {
+      pressedDay.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    await act(async () => {
+      weeklyForm.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+    assert.equal(secondSaved.length, 1);
+    const weeklyPayload = secondSaved[0] as {
+      allDay: boolean;
+      recurrence?: { frequency?: string; weekdays: number[] };
+    };
+    assert.equal(weeklyPayload.allDay, false, "a timed lesson stays timed");
+    assert.equal(weeklyPayload.recurrence?.frequency, "weekly");
+    assert.deepEqual(weeklyPayload.recurrence?.weekdays, [1], "Monday is repeated");
+    await weeklyView.unmount();
+  });
+
+
+  await step("All-day events sit in their own band instead of a 24-hour block", async () => {
+    const { en } = await import("../src/i18n/en.ts");
+    const { EventListView } = await import("../src/components/calendar/EventListView.tsx");
+    const monday = new Date(2026, 2, 9);
+    const weekDays = Array.from({ length: 7 }, (_, index) => new Date(2026, 2, 9 + index));
+    const allDayEvent: CalendarEvent = {
+      id: "ev_all_day",
+      classroom_id: "c1",
+      creator_id: "u1",
+      creator_username: "u1",
+      title: "День рождения группы",
+      starts_at: "2026-03-14T00:00:00.000Z",
+      ends_at: "2026-03-15T00:00:00.000Z",
+      all_day: true,
+      created_at: "",
+      updated_at: "",
+    };
+    const timedEvent: CalendarEvent = {
+      id: "ev_timed",
+      classroom_id: "c1",
+      creator_id: "u1",
+      creator_username: "u1",
+      title: "Урок",
+      starts_at: new Date(2026, 2, 10, 9).toISOString(),
+      ends_at: new Date(2026, 2, 10, 10).toISOString(),
+      created_at: "",
+      updated_at: "",
+    };
+
+    const view = await render(
+      <WeekGridView
+        weekDays={weekDays}
+        events={[allDayEvent, timedEvent]}
+        canManage
+        lang="en"
+        t={en}
+        onCreateForDateHour={() => undefined}
+        onSelectEvent={() => undefined}
+      />
+    );
+    const band = container.querySelector("#week-grid-all-day");
+    assert.ok(band, "a week with an all-day item gets the band");
+    assert.match(band!.textContent || "", /День рождения группы/);
+    assert.match(band!.textContent || "", /all day/i);
+    assert.match(container.textContent || "", /Урок/, "timed events stay in the grid");
+    await view.unmount();
+
+    const withoutAllDay = await render(
+      <WeekGridView
+        weekDays={weekDays}
+        events={[timedEvent]}
+        canManage
+        lang="en"
+        t={en}
+        onCreateForDateHour={() => undefined}
+        onSelectEvent={() => undefined}
+      />
+    );
+    assert.equal(
+      container.querySelector("#week-grid-all-day"),
+      null,
+      "an ordinary week keeps the band out of the way"
+    );
+    await withoutAllDay.unmount();
+
+    const month = await render(
+      <MonthGridView
+        currentDate={monday}
+        events={[allDayEvent, timedEvent]}
+        canManage
+        lang="en"
+        t={en}
+        onCreateForDate={() => undefined}
+        onSelectEvent={() => undefined}
+      />
+    );
+    const monthText = (container.querySelector("#month-grid")?.textContent || "").replace(
+      /\s+/g,
+      " "
+    );
+    assert.match(monthText, /День рождения группы/);
+    assert.match(monthText, /all day/, "the month chip says all day, not 00:00");
+    assert.doesNotMatch(monthText, /00:00/, "no midnight time leaks into the month view");
+    await month.unmount();
+
+    const list = await render(
+      <EventListView
+        events={[allDayEvent, timedEvent]}
+        loading={false}
+        canManage
+        lang="en"
+        t={en}
+        filter="all"
+        onFilterChange={() => undefined}
+        onEdit={() => undefined}
+        onDelete={() => undefined}
+      />
+    );
+    const listText = (container.textContent || "").replace(/\s+/g, " ");
+    assert.match(listText, /День рождения группы/);
+    assert.match(listText, /all day/, "the list labels an all-day item as such");
+    await list.unmount();
+  });
+
+
+  await step("Personal editor can repeat an all-day celebration every year", async () => {
+    const { PersonalEventEditor } = await import("../src/components/calendar/PersonalEventEditor.tsx");
+    const { en } = await import("../src/i18n/en.ts");
+    const saved: Array<{
+      title: string;
+      all_day?: boolean;
+      starts_at: string;
+      ends_at: string;
+      recurrence?: { frequency?: string; until: string; timezone: string };
+    }> = [];
+    const view = await render(
+      <PersonalEventEditor
+        open
+        initial={null}
+        defaultDate={new Date(2026, 5, 12)}
+        defaultHour={10}
+        t={en}
+        onClose={() => undefined}
+        onSave={async (payload) => {
+          saved.push(payload as never);
+        }}
+      />
+    );
+    const body = view.container;
+    const yearly = body.querySelector("#personal-repeat-yearly") as HTMLInputElement;
+    assert.ok(yearly, "a personal event can be repeated yearly");
+    await act(async () => {
+      yearly.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    const until = body.querySelector("#personal-repeat-until") as HTMLInputElement;
+    assert.ok(until, "the yearly repeat asks until when");
+    assert.equal(until.value, "2031-06-12", "five years ahead by default");
+
+    const setValue = (element: HTMLElement, value: string) =>
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(
+        element,
+        value
+      );
+    await act(async () => {
+      setValue(body.querySelector("#pe-title") as HTMLElement, "Годовщина");
+      (body.querySelector("#pe-title") as HTMLElement).dispatchEvent(
+        new window.Event("input", { bubbles: true })
+      );
+      setValue(body.querySelector("#pe-date") as HTMLElement, "2026-06-12");
+      (body.querySelector("#pe-date") as HTMLElement).dispatchEvent(
+        new window.Event("input", { bubbles: true })
+      );
+    });
+    // turn the event into an all-day one: the yearly payload must survive it
+    const allDayBox = Array.from(body.querySelectorAll('input[type="checkbox"]')).find((node) =>
+      /all day/i.test(node.parentElement?.textContent || "")
+    ) as HTMLInputElement;
+    assert.ok(allDayBox, "the all-day switch is present");
+    await act(async () => {
+      allDayBox.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    const form = body.querySelector("form") as HTMLFormElement;
+    await act(async () => {
+      form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+    assert.equal(saved.length, 1, "the form saved");
+    assert.equal(saved[0].all_day, true);
+    assert.equal(saved[0].starts_at, "2026-06-12T00:00:00.000Z");
+    assert.equal(saved[0].ends_at, "2026-06-13T00:00:00.000Z");
+    assert.equal(saved[0].recurrence?.frequency, "yearly");
+    assert.equal(saved[0].recurrence?.until, "2031-06-12");
+    assert.equal(saved[0].recurrence?.timezone, "UTC", "an all-day repeat ignores the zone");
+    await view.unmount();
+
+    // Editing an existing occurrence must not offer "repeat" again: the series
+    // is already materialised and this dialog edits one day.
+    const editView = await render(
+      <PersonalEventEditor
+        open
+        initial={{
+          kind: "personal",
+          id: "pe_1",
+          title: "Годовщина",
+          description: null,
+          location: null,
+          starts_at: "2026-06-12T00:00:00.000Z",
+          ends_at: "2026-06-13T00:00:00.000Z",
+          all_day: true,
+          color: "zinc",
+          source_name: "Personal",
+          classroom_id: null,
+          classroom_name: null,
+          creator_name: null,
+          my_rsvp: null,
+          going_count: 0,
+          not_going_count: 0,
+          hidden: false,
+          pinned: false,
+          note: null,
+          editable: true,
+          can_rsvp: false,
+        }}
+        t={en}
+        onClose={() => undefined}
+        onSave={async () => undefined}
+      />
+    );
+    assert.equal(
+      editView.container.querySelector("#personal-repeat-yearly"),
+      null,
+      "an existing occurrence is edited without a repeat control"
+    );
+    await editView.unmount();
+  });
+
+  assert.equal(passed, 39);
+  console.log("\nALL 39 FRONTEND DOM CHECKS PASSED SUCCESSFULLY!");
   dom.window.close();
 }
 

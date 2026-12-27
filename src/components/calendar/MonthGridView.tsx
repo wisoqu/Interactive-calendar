@@ -234,23 +234,29 @@ export const MonthGridView: React.FC<MonthGridViewProps> = ({
                   {dayEvents.map((ev) => {
                     const colorStyle = eventColorOption(ev.color);
                     const startsOnThisDay = isSameLocalDay(new Date(ev.starts_at), cell.date);
-                    const durationMinutes = Math.max(
-                      1,
-                      Math.round(
-                        (new Date(ev.ends_at).getTime() - new Date(ev.starts_at).getTime()) / 60_000
-                      )
-                    );
+                    // A whole-day item is a chip, not a column of the hour grid.
+                    const durationMinutes = ev.all_day
+                      ? 30
+                      : Math.max(
+                          1,
+                          Math.round(
+                            (new Date(ev.ends_at).getTime() - new Date(ev.starts_at).getTime()) /
+                              60_000
+                          )
+                        );
                     // Visual weight follows duration: a 30-minute slot is a thin
                     // chip, a 2-hour lesson is noticeably taller. The scale is
                     // compressed for a month cell but stays legible at 14 px.
                     const blockHeight = Math.max(14, Math.min(72, Math.round(durationMinutes * 0.5)));
-                    const timeLabel = startsOnThisDay
-                      ? new Date(ev.starts_at).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          hour12: false,
-                        })
-                      : "→";
+                    const timeLabel = ev.all_day
+                      ? t.all_day
+                      : startsOnThisDay
+                        ? new Date(ev.starts_at).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            hour12: false,
+                          })
+                        : "→";
                     return (
                       <button
                         key={ev.id}
