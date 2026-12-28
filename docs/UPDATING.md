@@ -49,7 +49,7 @@ sudo bash scripts/nginx-upgrade.sh
 sudo bash scripts/nginx-upgrade.sh --apply
 
 # Либо вместе с обычным обновлением приложения:
-bash update.sh --upgrade-nginx
+sudo bash update.sh --upgrade-nginx
 ```
 
 Первое обновление после выхода этой возможности делается в два шага: флаг
@@ -59,11 +59,16 @@ bash update.sh --upgrade-nginx
 
 ```bash
 cd /opt/interactive-calendar
-bash update.sh                              # подтянет новый код (без Nginx)
+sudo bash update.sh                         # подтянет новый код (без Nginx)
 sudo bash scripts/nginx-upgrade.sh --apply  # обновит системный Nginx
 ```
 
-Дальше уже достаточно одной команды `bash update.sh --upgrade-nginx`.
+Дальше уже достаточно одной команды `sudo bash update.sh --upgrade-nginx`.
+
+`update.sh` меняет файлы, созданные установщиком от root, и управляет Docker,
+поэтому работает от root. Если запустить его из обычного аккаунта без `sudo`,
+он сам перезапустится через sudo и напечатает об этом строку — но лучше сразу
+писать `sudo bash update.sh`.
 
 Скрипт печатает путь к бэкапу `/etc/nginx.backup-<время>`; откат конфигурации —
 `sudo cp -a <бэкап> /etc/nginx && sudo nginx -t && sudo systemctl reload nginx`.

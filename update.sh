@@ -15,18 +15,32 @@ set -Eeuo pipefail
 # Флаги разбираются до каталога: `bash update.sh /opt/app --upgrade-nginx`
 # работает так же, как `bash update.sh --upgrade-nginx /opt/app`.
 UPGRADE_NGINX="${CALENDAR_UPGRADE_NGINX:-0}"
+SKIP_TELEGRAM="${CALENDAR_SKIP_TELEGRAM:-0}"
+BACKUP_FILE="${BACKUP_FILE:-}"
 ARGS=()
+NEED_ARG=""
 for arg in "$@"; do
+  if [ -n "$NEED_ARG" ]; then
+    case "$NEED_ARG" in
+      --backup-file) BACKUP_FILE="$arg" ;;
+    esac
+    NEED_ARG=""
+    continue
+  fi
   case "$arg" in
     --upgrade-nginx) UPGRADE_NGINX=1 ;;
+    --skip-telegram) SKIP_TELEGRAM=1 ;;
+    --backup-file) NEED_ARG="--backup-file" ;;
     --help|-h)
       cat <<'USAGE'
 Обновление календаря.
 
-  bash update.sh [каталог] [--upgrade-nginx]
+  bash update.sh [каталог] [--upgrade-nginx] [--backup-file ПУТЬ] [--skip-telegram]
 
   --upgrade-nginx   дополнительно обновить системный Nginx до стабильной
                     ветки nginx.org (с бэкапом конфигурации и откатом)
+  --backup-file     куда положить архив с data/ и .env
+  --skip-telegram   не предлагать настройку Telegram-бота
 USAGE
       exit 0
       ;;
@@ -36,7 +50,15 @@ USAGE
 done
 
 PROJECT_DIR="${ARGS[0]:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-BACKUP_FILE="${BACKUP_FILE:-$HOME/calendar-backup-update-$(date +%Y-%m-%d_%H%M%S).tgz}"
+
+# Архив кладём в домашний каталог того, кто запустил скрипт: после sudo это
+# /root, а оператор ищет бэкап у себя.
+OPERATOR_HOME="$HOME"
+if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+  OPERATOR_HOME="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)"
+  OPERATOR_HOME="${OPERATOR_HOME:-$HOME}"
+fi
+BACKUP_FILE="${BACKUP_FILE:-$OPERATOR_HOME/calendar-backup-update-$(date +%Y-%m-%d_%H%M%S).tgz}"
 
 HEALTH_TMP=""
 cleanup() { [ -z "$HEALTH_TMP" ] || rm -f "$HEALTH_TMP"; }
@@ -46,6 +68,23 @@ log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok() { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m  !\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m  ✗ %s\033[0m\n' "$*" >&2; exit 1; }
+
+# Обновление меняет файлы, созданные установщиком от root (репозиторий, .env),
+# и управляет Docker. Из обычного аккаунта скрипт сам поднимается через sudo:
+# иначе он падает на первом же чтении .env с «Permission denied».
+if [ "$(id -u)" -ne 0 ]; then
+  if ! command -v sudo >/dev/null 2>&1; then
+    fail "Нужны права root, а sudo не установлен: запустите скрипт от root."
+  fi
+  SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+  RERUN_ARGS=("${ARGS[@]}")
+  if [ "$UPGRADE_NGINX" = "1" ]; then RERUN_ARGS+=(--upgrade-nginx); fi
+  if [ "$SKIP_TELEGRAM" = "1" ]; then RERUN_ARGS+=(--skip-telegram); fi
+  # Путь к архиву передаём всегда: иначе после sudo он окажется в /root.
+  if [ -n "$BACKUP_FILE" ]; then RERUN_ARGS+=(--backup-file "$BACKUP_FILE"); fi
+  log "Для обновления нужны права root — перезапускаю через sudo."
+  exec sudo bash "$SELF" "${RERUN_ARGS[@]}"
+fi
 rollback_hint() {
   printf 'Откат кода:  git checkout %s && %s up -d --build\n' "$PREVIOUS_COMMIT" "${COMPOSE[*]}" >&2
   printf 'Откат данных: tar xzf "%s" -C "%s" && %s up -d\n' "$BACKUP_FILE" "$PROJECT_DIR" "${COMPOSE[*]}" >&2
@@ -151,10 +190,11 @@ else
   fail "Docker Compose не найден."
 fi
 
-PUBLIC_PORT="$(sed -n 's/^PUBLIC_PORT=\([0-9][0-9]*\)$/\1/p' .env | tail -n 1)"
+[ -r .env ] || fail "Нет прав на чтение $PROJECT_DIR/.env. Запустите: sudo bash update.sh"
+PUBLIC_PORT="$(sed -n 's/^PUBLIC_PORT=\([0-9][0-9]*\)$/\1/p' .env 2>/dev/null | tail -n 1)"
 if [ -z "$PUBLIC_PORT" ]; then
   # Compatibility with .env files created before PUBLIC_PORT existed.
-  PUBLIC_PORT="$(sed -n 's/^PORT=\([0-9][0-9]*\)$/\1/p' .env | tail -n 1)"
+  PUBLIC_PORT="$(sed -n 's/^PORT=\([0-9][0-9]*\)$/\1/p' .env 2>/dev/null | tail -n 1)"
 fi
 PUBLIC_PORT="${PUBLIC_PORT:-3000}"
 
@@ -177,6 +217,11 @@ if ! bash "$PROJECT_DIR/backup.sh" "$PROJECT_DIR" "$BACKUP_FILE"; then
   fail "Резервная копия не создана — обновление остановлено, код и данные не изменены."
 fi
 ok "Резервная копия: $BACKUP_FILE"
+# После sudo архив создан от root; возвращаем его владельцу, чтобы оператор
+# мог распаковать бэкап без sudo.
+if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+  chown "$SUDO_USER": "$BACKUP_FILE" 2>/dev/null || true
+fi
 
 log "Загружаю обновления из git..."
 git fetch --prune
@@ -190,7 +235,7 @@ TELEGRAM_TOKEN_VALUE="$(read_env TELEGRAM_BOT_TOKEN)"
 TELEGRAM_USERNAME_VALUE="$(read_env TELEGRAM_BOT_USERNAME)"
 TELEGRAM_SECRET_VALUE="$(read_env TELEGRAM_WEBHOOK_SECRET)"
 
-if [ -z "$TELEGRAM_TOKEN_VALUE" ] && [ -t 0 ] && [ "${CALENDAR_SKIP_TELEGRAM:-0}" != "1" ]; then
+if [ -z "$TELEGRAM_TOKEN_VALUE" ] && [ -t 0 ] && [ "$SKIP_TELEGRAM" != "1" ]; then
   echo ""
   log "Telegram-бот не настроен"
   echo "  Это необязательно: без бота карточка Telegram в интерфейсе не показывается,"

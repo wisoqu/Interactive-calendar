@@ -1408,7 +1408,7 @@ echo ""
 echo "  Полезные команды:"
 echo -e "    • Просмотр логов:   ${YELLOW}cd ${INSTALL_DIR} && ${COMPOSE[*]} logs -f${NC}"
 echo -e "    • Перезапуск:       ${YELLOW}cd ${INSTALL_DIR} && ${COMPOSE[*]} restart${NC}"
-echo -e "    • Обновление:       ${YELLOW}bash ${INSTALL_DIR}/update.sh${NC}"
+echo -e "    • Обновление:       ${YELLOW}sudo bash ${INSTALL_DIR}/update.sh${NC}"
 echo -e "    • Настройки почты:  ${YELLOW}nano ${INSTALL_DIR}/.env && cd ${INSTALL_DIR} && ${COMPOSE[*]} up -d${NC}"
 if [ -z "${TELEGRAM_TOKEN_VALUE:-}" ]; then
   echo -e "    • Telegram-бот:     ${YELLOW}bash ${INSTALL_DIR}/install.sh --telegram-token ТОКЕН --telegram-username ИМЯ${NC}"

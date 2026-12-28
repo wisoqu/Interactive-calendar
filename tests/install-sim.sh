@@ -719,11 +719,46 @@ check "compose drops new privileges inside the app container" \
 check "compose maps PUBLIC_PORT to the internal PORT" \
   grep -q 'PUBLIC_PORT.*:.*PORT' "$REPO_ROOT/docker-compose.yml"
 check "update.sh uses a private mktemp health file" \
-  check "update.sh offers the optional Telegram bot" grep -q "Настроить Telegram-бота сейчас?" "$REPO_ROOT/update.sh"
-  check "update.sh only asks when a terminal is attached" grep -q '\[ -t 0 \]' "$REPO_ROOT/update.sh"
-  check "update.sh honours CALENDAR_SKIP_TELEGRAM" grep -q "CALENDAR_SKIP_TELEGRAM" "$REPO_ROOT/update.sh"
-  check "update.sh registers the Telegram webhook after a healthy start" grep -q "setWebhook" "$REPO_ROOT/update.sh"
   grep -q 'mktemp "${TMPDIR:-/tmp}/ic-update-health.XXXXXX"' "$REPO_ROOT/update.sh"
+check "update.sh offers the optional Telegram bot" \
+  grep -q "Настроить Telegram-бота сейчас?" "$REPO_ROOT/update.sh"
+check "update.sh only asks when a terminal is attached" \
+  grep -q '\[ -t 0 \]' "$REPO_ROOT/update.sh"
+check "update.sh honours CALENDAR_SKIP_TELEGRAM" \
+  grep -q "CALENDAR_SKIP_TELEGRAM" "$REPO_ROOT/update.sh"
+check "update.sh registers the Telegram webhook after a healthy start" \
+  grep -q "setWebhook" "$REPO_ROOT/update.sh"
+
+# Обычный аккаунт без sudo получал «sed: can't read .env: Permission denied»:
+# .env и репозиторий принадлежат root. Скрипт должен сам подниматься через sudo.
+mkdir -p "$UP/bin"
+cat > "$UP/bin/sudo" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$SUDO_STUB_LOG"
+STUB
+chmod +x "$UP/bin/sudo"
+if [ "$(id -u)" -ne 0 ]; then
+  SUDO_STUB_LOG="$UP/sudo-args.log" PATH="$UP/bin:$PATH" \
+    bash "$REPO_ROOT/update.sh" --upgrade-nginx --backup-file "$UP/backup.tgz" \
+    > "$UP/out-elevate" 2>&1 || true
+  check "update.sh re-runs itself through sudo for a regular user" \
+    grep -q "перезапускаю через sudo" "$UP/out-elevate"
+  check "update.sh hands the flags to the elevated run" \
+    grep -qx -- "--upgrade-nginx" "$UP/sudo-args.log"
+  check "update.sh keeps the requested backup path after elevation" \
+    grep -q -- "backup.tgz" "$UP/sudo-args.log"
+  check "update.sh never reads .env before it has root" \
+    bash -c '! grep -q "Permission denied" "$1"' _ "$UP/out-elevate"
+else
+  check "update.sh re-runs itself through sudo for a regular user" \
+    grep -q "exec sudo bash" "$REPO_ROOT/update.sh"
+fi
+check "update.sh explains what to do when .env is unreadable" \
+  grep -q "Нет прав на чтение" "$REPO_ROOT/update.sh"
+check "update.sh restores the archive owner after sudo" \
+  grep -q "chown \"\$SUDO_USER\"" "$REPO_ROOT/update.sh"
+check "install.sh prints the sudo form of the update command" \
+  grep -q "sudo bash \${INSTALL_DIR}/update.sh" "$REPO_ROOT/install.sh"
 check "printed commands contain no copy-paste-unsafe placeholders" \
   bash -c '! grep -qE -- "--domain <|--email <" "$1"' _ "$REPO_ROOT/install.sh"
 check "IP-only summary contains no angle-bracket placeholders" \
