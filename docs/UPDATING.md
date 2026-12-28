@@ -70,6 +70,12 @@ sudo bash scripts/nginx-upgrade.sh --apply  # обновит системный 
 он сам перезапустится через sudo и напечатает об этом строку — но лучше сразу
 писать `sudo bash update.sh`.
 
+Если скрипт отвечает «Nginx не установлен — обновлять нечего», значит
+установка сделана в режиме прямого HTTP (`--no-ssl --port 80`): сайт отдаёт
+сам контейнер, Nginx на хосте нет. Обновлять нечего, и это не ошибка. Переезд
+на Nginx с HTTPS описан в `docs/deployment.md`, раздел «Moving a port-80
+installation to Nginx and HTTPS».
+
 Скрипт печатает путь к бэкапу `/etc/nginx.backup-<время>`; откат конфигурации —
 `sudo cp -a <бэкап> /etc/nginx && sudo nginx -t && sudo systemctl reload nginx`.
 Если после установки пакета конфигурация перестаёт проходить `nginx -t`,

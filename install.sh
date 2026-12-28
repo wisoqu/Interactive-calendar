@@ -530,6 +530,12 @@ ensure_public_port_is_not_nginx() {
     log_err "Ошибка: для HTTPS порты 80/443 занимает Nginx."
     log_err "Оставьте --port 3000 (или другой свободный порт) и используйте домен;"
     log_err "прямой HTTP на порту 80 настраивается так: --no-ssl --port 80."
+    # Установка, которая сейчас отдаёт сайт прямо с порта 80, переезжает на
+    # Nginx так: контейнер уходит на свободный порт, Nginx занимает 80/443.
+    EMAIL_HINT=""
+    if [ -n "${CERT_EMAIL:-}" ]; then EMAIL_HINT=" --email ${CERT_EMAIL}"; fi
+    log_err "Готовая команда перехода на Nginx и HTTPS (данные и .env сохраняются):"
+    echo -e "    ${BOLD}sudo bash ${INSTALL_DIR:-$DEFAULT_INSTALL_DIR}/install.sh --yes --domain ${DOMAIN_NAME} --port 3000${EMAIL_HINT}${NC}"
     exit 2
   fi
 }
