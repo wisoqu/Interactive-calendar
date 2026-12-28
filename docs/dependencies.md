@@ -47,7 +47,7 @@
 npm ci                 # чистая установка по lock-файлу
 npm run lint           # tsc --noEmit, TypeScript 7
 npm test               # API/безопасность (92) + DOM (41)
-npm run test:install   # симулятор установщика (161)
+npm run test:install   # симулятор установщика (168)
 npm run build          # Vite 8 + esbuild
 npm audit              # 0 уязвимостей
 ```
