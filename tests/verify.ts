@@ -5460,6 +5460,61 @@ async function runAllTests() {
       }
     });
 
+    await runStep(
+      "PUBLIC_ORIGIN=https marks the session Secure when the edge terminates TLS",
+      async () => {
+        // Tunnel or provider proxy: the browser speaks HTTPS to the edge, the
+        // edge forwards plain HTTP and may not send X-Forwarded-Proto at all.
+        // PUBLIC_ORIGIN is the operator's statement that the public address is
+        // https, so the cookie must be Secure and HSTS may be advertised.
+        const edgeDbPath = path.join(tmpDir, "edge_tls_test.sqlite");
+        const savedTrustProxy = process.env.TRUST_PROXY;
+        const savedPublicOrigin = process.env.PUBLIC_ORIGIN;
+        process.env.TRUST_PROXY = "1";
+        process.env.PUBLIC_ORIGIN = "https://edge.calendar.example";
+        const edgeSrv = await startTestServer(edgeDbPath, { enableRateLimit: false });
+        try {
+          await apiRequest(edgeSrv.baseUrl, "POST", "/api/auth/register", {
+            body: { username: "edge_user", password: "CorrectHorseBattery42!" },
+          });
+          const login = await apiRequest(edgeSrv.baseUrl, "POST", "/api/auth/login", {
+            body: { username: "edge_user", password: "CorrectHorseBattery42!" },
+          });
+          assert.equal(login.status, 200);
+          const setCookie = login.res.headers.getSetCookie().join("; ");
+          assert.match(setCookie, /HttpOnly/i);
+          assert.match(setCookie, /Secure/i);
+          assert.match(setCookie, /SameSite=Strict/i);
+
+          // No X-Forwarded-Proto: the declaration alone must be enough.
+          const health = await apiRequest(edgeSrv.baseUrl, "GET", "/api/health");
+          assert.match(
+            health.res.headers.get("strict-transport-security") || "",
+            /max-age=\d+/i
+          );
+
+          // An http public origin must not be escalated to Secure cookies.
+          process.env.PUBLIC_ORIGIN = "http://edge.calendar.example";
+          const plainSrv = await startTestServer(
+            path.join(tmpDir, "edge_plain_test.sqlite"),
+            { enableRateLimit: false }
+          );
+          try {
+            const healthPlain = await apiRequest(plainSrv.baseUrl, "GET", "/api/health");
+            assert.equal(healthPlain.res.headers.get("strict-transport-security"), null);
+          } finally {
+            await plainSrv.close();
+          }
+        } finally {
+          await edgeSrv.close();
+          if (savedTrustProxy === undefined) delete process.env.TRUST_PROXY;
+          else process.env.TRUST_PROXY = savedTrustProxy;
+          if (savedPublicOrigin === undefined) delete process.env.PUBLIC_ORIGIN;
+          else process.env.PUBLIC_ORIGIN = savedPublicOrigin;
+        }
+      }
+    );
+
     await runStep("Oversized JSON bodies return 413 PAYLOAD_TOO_LARGE", async () => {
       const bigDbPath = path.join(tmpDir, "body_limit_test.sqlite");
       const bigSrv = await startTestServer(bigDbPath, { enableRateLimit: false });

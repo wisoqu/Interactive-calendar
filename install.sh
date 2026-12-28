@@ -61,6 +61,10 @@ CERT_EMAIL="${CERT_EMAIL:-}"
 ASSUME_YES="${ASSUME_YES:-0}"
 CONFIGURE_SWAP="${CONFIGURE_SWAP:-ask}"
 SKIP_SSL="${SKIP_SSL:-0}"
+# TLS завершает внешний прокси/туннель (Cloudflare, nginx на другом хосте,
+# cloudflared, provider-прокси): локальные Nginx и certbot не нужны, но
+# приложение должно доверять X-Forwarded-* и знать свой https-адрес.
+BEHIND_PROXY="${BEHIND_PROXY:-0}"
 RECONFIGURE_ENV="${RECONFIGURE_ENV:-ask}"
 # Стабильная ветка nginx.org вместо пакета дистрибутива (1.18 на Ubuntu 22.04).
 # По умолчанию выключено: сначала ставим то, что даёт apt, и только по флагу
@@ -100,6 +104,8 @@ usage() {
       --app-port ПОРТ       Внутренний порт контейнера (по умолчанию 3000)
       --ref ВЕТКА           Ветка или тег репозитория (по умолчанию main)
       --no-ssl              Не настраивать домен, Nginx и HTTPS (прямой HTTP)
+      --behind-proxy        TLS завершает внешний прокси или туннель: без Nginx
+                            и certbot, но с доверием X-Forwarded-* и https-адресом
       --nginx-stable        Обновить Nginx до стабильной ветки nginx.org
       --no-swap             Не предлагать создание файла подкачки
       --smtp-host ХОСТ      SMTP-сервер для писем восстановления пароля
@@ -138,6 +144,7 @@ while [ $# -gt 0 ]; do
     --app-port) need_arg "$@"; APP_PORT="$2"; APP_PORT_FLAG=1; shift 2 ;;
     --ref) need_arg "$@"; INSTALL_REF="$2"; shift 2 ;;
     --no-ssl) SKIP_SSL=1; shift ;;
+    --behind-proxy) BEHIND_PROXY=1; shift ;;
     --nginx-stable) NGINX_STABLE=1; shift ;;
     --no-swap) CONFIGURE_SWAP=0; shift ;;
     --reconfigure-env) RECONFIGURE_ENV=1; shift ;;
@@ -156,6 +163,12 @@ done
 
 if [ -z "$PUBLIC_PORT" ]; then
   PUBLIC_PORT="$APP_PORT"
+fi
+
+# --behind-proxy: сертификатом и портами 80/443 занимается внешний прокси,
+# поэтому локальный Nginx и certbot не запускаются вообще.
+if [ "$BEHIND_PROXY" = "1" ]; then
+  SKIP_SSL=1
 fi
 
 # ------------------------------------------------------------------------------
@@ -526,7 +539,7 @@ require_internal_port() {
 require_internal_port
 require_valid_port "порт сайта" "$PUBLIC_PORT"
 ensure_public_port_is_not_nginx() {
-  if [ "$SKIP_SSL" != "1" ] && [ -n "$DOMAIN_NAME" ] && { [ "$PUBLIC_PORT" = "80" ] || [ "$PUBLIC_PORT" = "443" ]; }; then
+  if [ "$SKIP_SSL" != "1" ] && [ "$BEHIND_PROXY" != "1" ] && [ -n "$DOMAIN_NAME" ] && { [ "$PUBLIC_PORT" = "80" ] || [ "$PUBLIC_PORT" = "443" ]; }; then
     log_err "Ошибка: для HTTPS порты 80/443 занимает Nginx."
     log_err "Оставьте --port 3000 (или другой свободный порт) и используйте домен;"
     log_err "прямой HTTP на порту 80 настраивается так: --no-ssl --port 80."
@@ -934,7 +947,14 @@ if [ "$CONFIGURE_ENV" = "Y" ]; then
     echo "PUBLIC_PORT=${PUBLIC_PORT}"
     echo "BIND_HOST=0.0.0.0"
     echo "LISTEN_HOST=0.0.0.0"
-    echo "TRUST_PROXY=0"
+    if [ "$BEHIND_PROXY" = "1" ]; then
+      echo "TRUST_PROXY=1"
+      if [ -n "$DOMAIN_NAME" ]; then
+        echo "PUBLIC_ORIGIN=https://${DOMAIN_NAME}"
+      fi
+    else
+      echo "TRUST_PROXY=0"
+    fi
     echo "SQLITE_DB_PATH=/app/data/calendar_db.sqlite"
     echo "SMTP_HOST=$(format_env_val "$SMTP_HOST_VALUE")"
     echo "SMTP_PORT=${SMTP_PORT_VALUE}"
@@ -984,7 +1004,17 @@ else
     # the app must be published on all interfaces and must not trust proxy
     # headers. Nginx, if still running, remains the operator's responsibility.
     set_env_key "$ENV_FILE" "BIND_HOST" "0.0.0.0"
-    set_env_key "$ENV_FILE" "TRUST_PROXY" "0"
+    if [ "$BEHIND_PROXY" = "1" ]; then
+      # TLS terminates upstream: the app is published on all interfaces, but it
+      # must trust X-Forwarded-* to keep real client IPs, Secure cookies and
+      # same-origin checks correct behind that proxy.
+      set_env_key "$ENV_FILE" "TRUST_PROXY" "1"
+      if [ -n "$DOMAIN_NAME" ]; then
+        set_env_key "$ENV_FILE" "PUBLIC_ORIGIN" "https://${DOMAIN_NAME}"
+      fi
+    else
+      set_env_key "$ENV_FILE" "TRUST_PROXY" "0"
+    fi
     if [ -e "${NGINX_SITES_ENABLED_DIR}/interactive-calendar" ] && [ "$PUBLIC_PORT" = "80" ]; then
       log_warn "Найден включённый Nginx-сайт. Порт 80 уже занят Nginx."
       log_warn "Остановите/удалите его или выберите другой --port."
@@ -1059,7 +1089,22 @@ if [ -n "$EXISTING_DOMAIN" ] && "${SUDO[@]}" test -f "${LETSENCRYPT_LIVE_DIR}/${
   EXISTING_CERT=1
 fi
 
-if [ "$SKIP_SSL" = "1" ]; then
+if [ "$SKIP_SSL" = "1" ] && [ "$BEHIND_PROXY" = "1" ]; then
+  echo "  TLS завершает внешний прокси или туннель: Nginx и certbot не используются."
+  set_env_key "$ENV_FILE" "TRUST_PROXY" "1"
+  if [ -n "$DOMAIN_NAME" ]; then
+    set_env_key "$ENV_FILE" "PUBLIC_ORIGIN" "https://${DOMAIN_NAME}"
+    log_ok "Публичный адрес https://${DOMAIN_NAME} записан в PUBLIC_ORIGIN и .env."
+    if [ -z "$(read_env_value "$ENV_FILE" ALLOWED_ORIGINS)" ]; then
+      log_warn "Если прокси переписывает Host, добавьте ALLOWED_ORIGINS=https://${DOMAIN_NAME} в .env."
+    fi
+  else
+    log_warn "Домен не указан: задайте PUBLIC_ORIGIN=https://ваш-домен в .env вручную,"
+    log_warn "иначе ссылки в письмах и ICS-подписке получат http://."
+  fi
+  log_warn "Порт ${PUBLIC_PORT} открыт напрямую: доступ в обход прокси не шифруется."
+  log_warn "Если провайдер публикует адреса прокси, ограничьте порт файрволом."
+elif [ "$SKIP_SSL" = "1" ]; then
   echo "  Настройка домена и HTTPS пропущена (--no-ssl): календарь работает по IP."
 elif [ -n "$DOMAIN_NAME" ]; then
   echo "  Домен: ${DOMAIN_NAME}"
@@ -1347,7 +1392,9 @@ fi
 
 if [ -z "$FINAL_URL" ]; then
   SERVER_IP="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")"
-  if [ "$SKIP_SSL" = "1" ]; then
+  if [ "$SKIP_SSL" = "1" ] && [ "$BEHIND_PROXY" = "1" ] && [ -n "$DOMAIN_NAME" ]; then
+    FINAL_URL="https://${DOMAIN_NAME}"
+  elif [ "$SKIP_SSL" = "1" ]; then
     FINAL_URL="$(format_http_url "$SERVER_IP" "$PUBLIC_PORT")"
   elif [ -n "$EXISTING_DOMAIN" ]; then
     if [ "$EXISTING_CERT" = "1" ]; then

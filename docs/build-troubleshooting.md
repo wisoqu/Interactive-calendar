@@ -326,5 +326,5 @@ git diff --stat 270ef5d..HEAD -- Dockerfile docker-compose.yml package.json pack
 
 ```bash
 npm ci --ignore-scripts
-npm run check     # lint + 92 API + 41 DOM + 179 installer + build
+npm run check     # lint + 93 API + 41 DOM + 188 installer + build
 ```

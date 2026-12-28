@@ -322,6 +322,38 @@ check "port change: PUBLIC_PORT is updated to 8081" \
 check "port change: final URL uses the new port" \
   grep -q "http://203.0.113.10:8081" "$WORK/s-http80-change.out"
 
+# --- Scenario 2d: TLS terminated by an external proxy or tunnel -------------
+echo "2d. Behind an external TLS proxy (tunnel): no local Nginx, trusted proxy"
+CERTBOT_BEFORE_PROXY="$(wc -l < "$WORK/certbot.log" 2>/dev/null || echo 0)"
+if ! run_installer s-proxy --yes --no-swap --dir "$WORK/app-proxy" \
+  --behind-proxy --domain tunnel.test --email admin@tunnel.test --port 80; then
+  report_installer_failure s-proxy
+fi
+ENV_PROXY="$WORK/app-proxy/.env"
+check "behind proxy: site stays on port 80" grep -qx "PUBLIC_PORT=80" "$ENV_PROXY"
+check "behind proxy: publishes on all interfaces for the edge" \
+  grep -qx "BIND_HOST=0.0.0.0" "$ENV_PROXY"
+check "behind proxy: trusts X-Forwarded-* from the edge" grep -qx "TRUST_PROXY=1" "$ENV_PROXY"
+check "behind proxy: public origin is https" \
+  grep -qx "PUBLIC_ORIGIN=https://tunnel.test" "$ENV_PROXY"
+check "behind proxy: no local nginx vhost is written" \
+  test ! -e "$WORK/nginx-s-proxy/available/interactive-calendar"
+check "behind proxy: certbot is never called" \
+  test "$(wc -l < "$WORK/certbot.log" 2>/dev/null || echo 0)" = "$CERTBOT_BEFORE_PROXY"
+check "behind proxy: final URL is the https domain" \
+  grep -q "https://tunnel.test" "$WORK/s-proxy.out"
+check "behind proxy: warns about direct access bypassing the proxy" \
+  grep -q "открыт напрямую" "$WORK/s-proxy.out"
+
+# The same installation must switch back cleanly when the operator decides to
+# terminate TLS locally after all.
+if ! run_installer s-proxy-off --yes --no-swap --dir "$WORK/app-proxy" \
+  --no-ssl --port 8080; then
+  report_installer_failure s-proxy-off
+fi
+check "behind proxy: leaving the mode restores TRUST_PROXY=0" \
+  grep -qx "TRUST_PROXY=0" "$ENV_PROXY"
+
 # --- Scenario 3: re-run (update) keeps the HTTPS profile -------------------
 echo "3. Re-run on an already configured HTTPS installation"
 mkdir -p "$WORK/le-s1/calendar.test"
