@@ -267,6 +267,49 @@ check "custom ports: public port is 8080" grep -qx "PUBLIC_PORT=8080" "$ENV_HTTP
 check "custom ports: final URL uses 8080" \
   grep -q "http://203.0.113.10:8080" "$WORK/s-http8080.out"
 
+# Установка, отдающая сайт прямо с порта 80, переезжает на Nginx только если
+# контейнер освободит порт. Без --port установщик обязан отказаться и напечатать
+# готовую команду, а с --port — переехать, сохранив .env и данные.
+if ! run_installer s-http80m --yes --no-swap --dir "$WORK/app-http80m" --port 80; then
+  report_installer_failure s-http80m
+fi
+check "port 80 install: app is published directly" \
+  grep -qx "PUBLIC_PORT=80" "$WORK/app-http80m/.env"
+
+set +e
+run_installer s-http80-hint --yes --no-swap --dir "$WORK/app-http80m" \
+  --domain calendar3.test --email admin@calendar3.test
+HINT_RC=$?
+set -e
+check "port 80 install: HTTPS is refused while Nginx cannot take port 80" \
+  test "$HINT_RC" -eq 2
+check "port 80 install: explains why the port must move" \
+  grep -q "порты 80/443 занимает Nginx" "$WORK/s-http80-hint.out"
+check "port 80 install: prints a ready migration command" \
+  grep -q -- "--domain calendar3.test --port 3000" "$WORK/s-http80-hint.out"
+check "port 80 install: the printed command carries the email" \
+  grep -q -- "--email admin@calendar3.test" "$WORK/s-http80-hint.out"
+
+# Переезд не должен трогать базу: кладём маркер и проверяем его после.
+mkdir -p "$WORK/app-http80m/data"
+printf 'marker-db\n' > "$WORK/app-http80m/data/calendar_db.sqlite"
+if ! run_installer s-http80-go --yes --no-swap --dir "$WORK/app-http80m" \
+  --domain calendar3.test --email admin@calendar3.test --port 3000; then
+  report_installer_failure s-http80-go
+fi
+ENV_HTTP80M="$WORK/app-http80m/.env"
+check "port 80 install: the database file survives the switch" \
+  grep -q "marker-db" "$WORK/app-http80m/data/calendar_db.sqlite"
+check "port 80 install: container moves to the free port" \
+  grep -qx "PUBLIC_PORT=3000" "$ENV_HTTP80M"
+check "port 80 install: loopback only after Nginx takes over" \
+  grep -qx "BIND_HOST=127.0.0.1" "$ENV_HTTP80M"
+check "port 80 install: proxy trust enabled" grep -qx "TRUST_PROXY=1" "$ENV_HTTP80M"
+check "port 80 install: nginx proxies to the new port" \
+  grep -q "proxy_pass http://127.0.0.1:3000;" "$WORK/nginx-s-http80-go/available/interactive-calendar"
+check "port 80 install: certificate issued for the domain" \
+  grep -q "certbot --nginx -d calendar3.test" "$WORK/certbot.log"
+
 # A rerun with --port must not be ignored because .env already exists.
 if ! run_installer s-http80-change --yes --no-swap --no-ssl \
   --dir "$WORK/app-http80" --port 8081; then

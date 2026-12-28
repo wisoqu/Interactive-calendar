@@ -206,6 +206,59 @@ port 80. `--app-port` changes the internal `PORT` only if you really need it.
   trusted local network or while testing; for internet access prefer the
   domain + Let's Encrypt profile (ports 80/443 through Nginx).
 
+### Moving a port-80 installation to Nginx and HTTPS
+
+An installation that was set up with `--no-ssl --port 80` serves the site
+directly from the container: there is no Nginx on the host, so
+`scripts/nginx-upgrade.sh` correctly answers "Nginx is not installed — nothing
+to upgrade". The update itself works normally; the site is just plain HTTP.
+
+To move such an installation to Nginx + Let's Encrypt, the container has to give
+port 80 back, so the installer needs a free host port:
+
+```bash
+cd /opt/interactive-calendar
+sudo bash install.sh --yes --domain calendar.example.ru --email admin@example.ru --port 3000
+```
+
+What happens, in order:
+
+1. the existing `.env` is kept (SMTP, tokens, ports) and only `PUBLIC_PORT=3000`
+   is written;
+2. `docker compose up -d --build` republishes the container on 3000 and frees
+   port 80 — `data/` is a host bind mount, so the database is untouched;
+3. Nginx is installed (add `--nginx-stable` to take the nginx.org branch instead
+   of the 1.18 package from Ubuntu 22.04), the vhost is written for the domain;
+4. `certbot --nginx` issues the certificate;
+5. `.env` gets `BIND_HOST=127.0.0.1` and `TRUST_PROXY=1`, the container is
+   recreated so the app is reachable only through Nginx;
+6. `https://<domain>/api/health` is polled through Nginx with SNI.
+
+Prerequisites: `A`/`AAAA` record for the domain points to this server, ports 80
+and 443 are open in the provider firewall, and nothing else listens on 80.
+
+Check before running:
+
+```bash
+dig +short calendar.example.ru      # должен вернуть IP этого сервера
+sudo ss -ltnp | grep -E ':(80|443)\b'
+curl -I http://calendar.example.ru
+```
+
+If the certificate cannot be issued (DNS not ready, port 80 blocked), the
+installer keeps the site working and prints the retry command; nothing is lost.
+
+Roll back to plain HTTP on port 80:
+
+```bash
+cd /opt/interactive-calendar
+sudo bash install.sh --yes --no-ssl --port 80
+```
+
+Running the installer with `--domain` while `PUBLIC_PORT=80` is refused on
+purpose — otherwise Nginx could not bind port 80. In that case it prints the
+exact command above with your domain and email already filled in.
+
 On failure the installer prints the failed command, the installation log path (`/var/log/interactive-calendar-install.log`), container log commands and `git status`.
 
 ### Prerequisites for HTTPS
@@ -285,7 +338,7 @@ Local checks (no server required):
 npm ci
 npm run lint          # strict TypeScript
 npm test              # 92 integration/unit checks + 41 DOM checks, включая CORS/same-origin и brute-force бюджеты
-npm run test:install  # 168 installer checks (no network, mocked docker/nginx/certbot/curl, interactive pty incl. the Telegram wizard, backup)
+npm run test:install  # 179 installer checks (no network, mocked docker/nginx/certbot/curl, interactive pty incl. the Telegram wizard, backup)
 npm run check         # all of the above + production build
 ```
 
