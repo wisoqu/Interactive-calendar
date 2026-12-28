@@ -396,10 +396,18 @@ export function isSecureRequest(req: Request): boolean {
   }
   const forwardedProto = req.headers["x-forwarded-proto"];
   const protoHeader = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
-  return (
+  if (
     typeof protoHeader === "string" &&
     protoHeader.split(",")[0].trim().toLowerCase() === "https"
-  );
+  ) {
+    return true;
+  }
+  // Some tunnels and provider-level proxies terminate TLS and forward plain
+  // HTTP without X-Forwarded-Proto. An installation that declares an HTTPS
+  // public origin is still served to the browser over TLS, so cookies must be
+  // Secure and HSTS may be advertised: otherwise the edge certificate would
+  // protect the transport while the cookie travelled without the flag.
+  return /^https:\/\//i.test((process.env.PUBLIC_ORIGIN || "").trim());
 }
 
 export const securityHeadersMiddleware: RequestHandler = (req, res, next) => {

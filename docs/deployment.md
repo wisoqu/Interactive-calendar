@@ -206,6 +206,64 @@ port 80. `--app-port` changes the internal `PORT` only if you really need it.
   trusted local network or while testing; for internet access prefer the
   domain + Let's Encrypt profile (ports 80/443 through Nginx).
 
+### TLS terminated by an external proxy or tunnel
+
+Some deployments do not run Nginx or certbot locally at all: a provider
+reverse proxy, a CDN, or a tunnel agent accepts `https://` on 443 with its own
+certificate and forwards plain HTTP to this server on port 80. The browser hop is
+encrypted, the hop from the proxy to this host is not, and the app must be told
+about that.
+
+```bash
+cd /opt/interactive-calendar
+sudo bash install.sh --yes --behind-proxy --domain calendar.example.ru --port 80
+```
+
+The mode writes exactly what such a setup needs and nothing else:
+
+| Key | Value | Why |
+| :--- | :--- | :--- |
+| `PUBLIC_PORT` | `80` | the proxy forwards plain HTTP to this port |
+| `BIND_HOST` | `0.0.0.0` | the proxy connects over the network, not loopback |
+| `TRUST_PROXY` | `1` | real client IPs for rate limits, `X-Forwarded-Host` for origin checks |
+| `PUBLIC_ORIGIN` | `https://<domain>` | `https` links in emails and in the copied ICS address |
+
+No Nginx vhost is written, certbot is never invoked, and `.env` is otherwise
+preserved (`SMTP_*`, tokens, ports). Because `PUBLIC_ORIGIN` starts with
+`https://`, the session cookie is marked `Secure` and HSTS is advertised even
+when the proxy does not send `X-Forwarded-Proto`.
+
+What this mode cannot fix:
+
+* **The proxy-to-host hop is plain HTTP.** Anyone who can reach port 80 directly
+  bypasses TLS and the proxy. If the provider publishes the proxy addresses,
+  allow only those in `ufw`/`firewalld`; otherwise at least keep port 80 closed
+  at the cloud firewall where possible.
+* **The certificate belongs to the proxy.** If it is a shared certificate for
+  many sites, users see that name; the app cannot change it.
+* **`Host` rewritten by the proxy.** Then the app cannot compare the browser
+  `Origin` with `Host`; add the public address to `ALLOWED_ORIGINS`:
+
+  ```bash
+  # /opt/interactive-calendar/.env
+  ALLOWED_ORIGINS=https://calendar.example.ru
+  ```
+
+  and restart the container: `docker compose up -d`.
+
+Verification:
+
+```bash
+grep -E '^(PUBLIC_PORT|BIND_HOST|TRUST_PROXY|PUBLIC_ORIGIN)=' /opt/interactive-calendar/.env
+curl -fsS -H 'X-Forwarded-Proto: https' -H 'Host: calendar.example.ru' \
+  http://127.0.0.1/api/health
+curl -fsS https://calendar.example.ru/api/health      # снаружи, через прокси
+```
+
+Switching back to direct HTTP or to local Nginx is just another installer run:
+`--no-ssl --port 80` clears `TRUST_PROXY` back to `0`, and the command from the
+previous section moves the site to local Nginx with Let's Encrypt.
+
 ### Moving a port-80 installation to Nginx and HTTPS
 
 An installation that was set up with `--no-ssl --port 80` serves the site
@@ -338,7 +396,7 @@ Local checks (no server required):
 npm ci
 npm run lint          # strict TypeScript
 npm test              # 92 integration/unit checks + 41 DOM checks, включая CORS/same-origin и brute-force бюджеты
-npm run test:install  # 179 installer checks (no network, mocked docker/nginx/certbot/curl, interactive pty incl. the Telegram wizard, backup)
+npm run test:install  # 188 installer checks (no network, mocked docker/nginx/certbot/curl, interactive pty incl. the Telegram wizard, backup)
 npm run check         # all of the above + production build
 ```
 
