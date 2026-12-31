@@ -204,9 +204,11 @@ export const HomePage: React.FC<HomePageProps> = ({ onOpenCalendar, onOpenMyCale
                           </span>
                         </div>
 
-                        <span className="font-mono font-bold text-zinc-700 dark:text-zinc-300 tabular-nums shrink-0">
-                          {cr.invite_code}
-                        </span>
+                        {cr.invite_code ? (
+                          <span className="font-mono font-bold text-zinc-700 dark:text-zinc-300 tabular-nums shrink-0">
+                            {cr.invite_code}
+                          </span>
+                        ) : null}
                       </div>
 
                       <h3 className="mt-3 text-base font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 group-hover:underline">

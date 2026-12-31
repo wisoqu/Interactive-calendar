@@ -692,33 +692,99 @@ const BLOCKED_HOSTNAMES = new Set([
 ]);
 
 /** True for addresses that must never be reachable from a user-supplied URL. */
+function isPrivateIpv4(octets: number[]): boolean {
+  if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return true;
+  }
+  const [a, b] = octets;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // carrier-grade NAT
+  if (a === 192 && b === 0) return true; // 192.0.0.0/24, 192.0.2.0/24
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true; // multicast + reserved + broadcast
+  return false;
+}
+
+/**
+ * Expands any textual IPv6 form to eight 16-bit groups.
+ *
+ * A prefix match on the raw string is not enough: `fe80::1` and
+ * `fe90::1` are both link-local, and `::ffff:127.0.0.1` can also be written as
+ * `0:0:0:0:0:ffff:7f00:1`. A hostile DNS answer chooses the notation, so the
+ * check has to see the value, not the spelling.
+ */
+export function parseIpv6(address: string): number[] | null {
+  if (net.isIP(address) !== 6) return null;
+  let text = address;
+  const zone = text.indexOf("%");
+  if (zone >= 0) text = text.slice(0, zone);
+  // An embedded dotted-quad (::ffff:192.168.0.1) becomes two hex groups, so the
+  // rest of the parser only ever deals with 16-bit groups.
+  const lastColon = text.lastIndexOf(":");
+  const maybeV4 = text.slice(lastColon + 1);
+  if (net.isIP(maybeV4) === 4) {
+    const octets = maybeV4.split(".").map(Number);
+    const first = ((octets[0] << 8) | octets[1]).toString(16);
+    const second = ((octets[2] << 8) | octets[3]).toString(16);
+    text = `${text.slice(0, lastColon + 1)}${first}:${second}`;
+  }
+  const [head, rest] = text.includes("::") ? text.split("::") : [text, null];
+  const headGroups = head ? head.split(":") : [];
+  let groups: string[];
+  if (rest === null) {
+    groups = headGroups;
+  } else {
+    const restGroups = rest ? rest.split(":") : [];
+    const missing = 8 - headGroups.length - restGroups.length;
+    if (missing < 0) return null;
+    groups = [...headGroups, ...new Array(missing).fill("0"), ...restGroups];
+  }
+  if (groups.length !== 8) return null;
+  const parsed = groups.map((group) => {
+    if (group === "") return NaN;
+    const value = parseInt(group, 16);
+    return Number.isInteger(value) && value >= 0 && value <= 0xffff ? value : NaN;
+  });
+  return parsed.some((value) => Number.isNaN(value)) ? null : parsed;
+}
+
+function isPrivateIpv6(address: string): boolean {
+  const groups = parseIpv6(address);
+  if (!groups) return true; // fail closed on anything unparsable
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+  const mappedV4 = [g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff];
+  // ::ffff:0:0/96 — IPv4-mapped, must be judged by the IPv4 rules.
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+    return isPrivateIpv4(mappedV4);
+  }
+  // ::/96 — deprecated IPv4-compatible addresses (and ::/128, ::1/128).
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return true;
+  }
+  if ((g0 & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+  if ((g0 & 0xfe00) === 0xfc00) return true; // unique local fc00::/7
+  if ((g0 & 0xff00) === 0xff00) return true; // multicast ff00::/8
+  if (g0 === 0x0064 && g1 === 0xff9b) return true; // 64:ff9b::/96 NAT64
+  if (g0 === 0x2001 && g1 === 0x0db8) return true; // documentation
+  if (g0 === 0x2001 && g1 === 0x0000) return true; // Teredo
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true; // discard-only 100::/64
+  // 2002::/16 — 6to4 carries an IPv4 address in groups 1 and 2.
+  if (g0 === 0x2002) {
+    return isPrivateIpv4([g1 >> 8, g1 & 0xff, g2 >> 8, g2 & 0xff]);
+  }
+  return false;
+}
+
 export function isPrivateAddress(address: string): boolean {
   const family = net.isIP(address);
   if (family === 4) {
-    const octets = address.split(".").map((part) => Number(part));
-    if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part))) return true;
-    const [a, b] = octets;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // carrier-grade NAT
-    if (a === 192 && b === 0) return true; // 192.0.0.0/24, 192.0.2.0/24
-    if (a === 198 && (b === 18 || b === 19)) return true;
-    if (a >= 224) return true; // multicast + reserved + broadcast
-    return false;
+    return isPrivateIpv4(address.split(".").map((part) => Number(part)));
   }
   if (family === 6) {
-    const lower = address.toLowerCase();
-    if (lower === "::" || lower === "::1") return true;
-    if (lower.startsWith("fe80")) return true; // link-local
-    if (lower.startsWith("fc") || lower.startsWith("fd")) return true; // unique local
-    if (lower.startsWith("ff")) return true; // multicast
-    if (lower.startsWith("::ffff:")) {
-      const mapped = lower.slice("::ffff:".length);
-      return net.isIP(mapped) === 4 ? isPrivateAddress(mapped) : true;
-    }
-    return false;
+    return isPrivateIpv6(address);
   }
   return true;
 }

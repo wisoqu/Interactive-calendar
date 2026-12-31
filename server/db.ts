@@ -231,7 +231,11 @@ export function formatClassroomResponse(
     owner_id: row.owner_id,
     owner_username: row.owner_username || "unknown",
     owner_display_name: row.owner_display_name || row.owner_username || "unknown",
-    invite_code: row.invite_code,
+    // The invite code is the key to the group: whoever reads it can walk in.
+    // Only managers may pass it on, so for a plain member the field is omitted
+    // instead of being hidden by the UI alone.
+    invite_code:
+      userRole === "owner" || userRole === "admin" ? row.invite_code : undefined,
     user_role: userRole,
     is_closed: Number(row.is_closed) === 1,
     max_members: Math.max(0, Number(row.max_members || 0)),

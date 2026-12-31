@@ -45,7 +45,8 @@ export interface Classroom {
   owner_id: string;
   owner_username: string;
   owner_display_name?: string;
-  invite_code: string;
+  // Present only for owners and admins: a member cannot hand out access.
+  invite_code?: string;
   user_role: ClassMemberRole;
   is_closed?: boolean;
   max_members?: number;

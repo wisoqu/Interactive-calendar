@@ -6,7 +6,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import Database from "better-sqlite3";
-import { createServerApp, hashPassword, verifyPassword } from "../server.ts";
+import { createServerApp, hashPassword, resolveTrustProxy, verifyPassword } from "../server.ts";
 import { cleanupExpiredAuthRecords } from "../server/db.ts";
 import { runDueReminders } from "../server/reminders.ts";
 import { runBirthdayNotifications, type BirthdayNotificationOptions } from "../server/birthdays.ts";
@@ -28,6 +28,7 @@ import {
   validateCalendarSourceUrl,
   wallParts,
 } from "../server/ics.ts";
+import { createFeedMissLogger } from "../server/routes/calendar.ts";
 import { syncCalendarSource } from "../server/personalCalendar.ts";
 import { expandRecurrence, parseRecurrence } from "../server/recurrence.ts";
 import { parseTelegramDate, runDueTelegramDigests } from "../server/telegram.ts";
@@ -5515,6 +5516,231 @@ async function runAllTests() {
       }
     );
 
+    await runStep("TRUST_PROXY rejects values that would break client IPs", () => {
+      // Fail closed on the documented forms…
+      const savedEnv = process.env.TRUST_PROXY;
+      delete process.env.TRUST_PROXY;
+      assert.equal(resolveTrustProxy(), false, "an unset variable disables proxy trust");
+      if (savedEnv === undefined) delete process.env.TRUST_PROXY;
+      else process.env.TRUST_PROXY = savedEnv;
+      assert.equal(resolveTrustProxy(""), false);
+      assert.equal(resolveTrustProxy("0"), false);
+      assert.equal(resolveTrustProxy("false"), false);
+      assert.equal(resolveTrustProxy("1"), 1);
+      assert.equal(resolveTrustProxy("true"), 1);
+      assert.equal(resolveTrustProxy("3"), 3);
+      assert.equal(resolveTrustProxy("loopback"), "loopback");
+      assert.equal(resolveTrustProxy("172.16.0.0/12, 10.0.0.0/8"), "172.16.0.0/12,10.0.0.0/8");
+      assert.equal(resolveTrustProxy("::1/128"), "::1/128");
+
+      // …and refuse anything else instead of passing it to Express as-is.
+      for (const broken of [
+        "2 proxies",
+        "yes please",
+        "on maybe",
+        "127.0.0.0/99",
+        "10.0.0.0/8, nope",
+        "0.0.0.0/0",
+        "::/0",
+        "abc",
+      ]) {
+        assert.throws(
+          () => resolveTrustProxy(broken),
+          /TRUST_PROXY/,
+          `${broken} must not silently degrade IP detection`
+        );
+      }
+    });
+
+    await runStep("Invite codes are handed out only to managers", async () => {
+      const inviteSrv = await startTestServer(path.join(tmpDir, "invite_visibility.sqlite"), {
+        enableRateLimit: false,
+      });
+      const register = async (jar: CookieJar, username: string) => {
+        const res = await apiRequest(inviteSrv.baseUrl, "POST", "/api/auth/register", {
+          jar,
+          body: { username, password: "CorrectHorseBattery42!" },
+        });
+        assert.equal(res.status, 201);
+      };
+      try {
+        const ownerJar = new CookieJar();
+        const memberJar = new CookieJar();
+        const adminJar = new CookieJar();
+        await register(ownerJar, "invite_owner");
+        await register(memberJar, "invite_member");
+        await register(adminJar, "invite_admin");
+
+        const created = await apiRequest(inviteSrv.baseUrl, "POST", "/api/classrooms", {
+          jar: ownerJar,
+          body: { name: "Видимость кода" },
+        });
+        assert.equal(created.status, 201);
+        const classroomId = created.data.id as string;
+        const inviteCode = created.data.invite_code as string;
+        assert.match(inviteCode, /^[A-Z0-9]{6}$/, "the owner gets the code");
+
+        for (const jar of [memberJar, adminJar]) {
+          const joined = await apiRequest(inviteSrv.baseUrl, "POST", "/api/classrooms/join", {
+            jar,
+            body: { invite_code: inviteCode },
+          });
+          assert.equal(joined.status, 200);
+          assert.equal(joined.data.invite_code, undefined, "a joiner is not handed the key");
+        }
+
+        // Promote the third account: a manager may pass the code on.
+        const members = await apiRequest(
+          inviteSrv.baseUrl,
+          "GET",
+          `/api/classrooms/${classroomId}/members`,
+          { jar: ownerJar }
+        );
+        const ownerId = (
+          inviteSrv.db.prepare("SELECT id FROM users WHERE username = ?").get("invite_owner") as {
+            id: string;
+          }
+        ).id;
+        const rows = members.data as Array<{ id: string; user_id: string; username: string }>;
+        const adminRow = rows.find((row) => row.username === "invite_admin");
+        assert.ok(adminRow, "the joined member is listed");
+        assert.ok(rows.some((row) => row.user_id === ownerId), "the owner is listed too");
+        const promoted = await apiRequest(
+          inviteSrv.baseUrl,
+          "PATCH",
+          `/api/classrooms/${classroomId}/members/${adminRow!.id}`,
+          { jar: ownerJar, body: { role: "admin" } }
+        );
+        assert.equal(promoted.status, 200);
+
+        const ownerView = await apiRequest(
+          inviteSrv.baseUrl,
+          "GET",
+          `/api/classrooms/${classroomId}`,
+          { jar: ownerJar }
+        );
+        assert.equal(ownerView.data.invite_code, inviteCode);
+
+        const memberView = await apiRequest(
+          inviteSrv.baseUrl,
+          "GET",
+          `/api/classrooms/${classroomId}`,
+          { jar: memberJar }
+        );
+        assert.equal(memberView.status, 200);
+        assert.equal(memberView.data.invite_code, undefined, "a member cannot read the key");
+        assert.equal(memberView.data.user_role, "member");
+
+        const memberList = await apiRequest(inviteSrv.baseUrl, "GET", "/api/classrooms", {
+          jar: memberJar,
+        });
+        const listedForMember = (memberList.data as Array<{ invite_code?: string }>)[0];
+        assert.equal(listedForMember.invite_code, undefined, "the list must not leak it either");
+
+        const ownerList = await apiRequest(inviteSrv.baseUrl, "GET", "/api/classrooms", {
+          jar: ownerJar,
+        });
+        assert.equal((ownerList.data as Array<{ invite_code?: string }>)[0].invite_code, inviteCode);
+      } finally {
+        await inviteSrv.close();
+      }
+    });
+
+    await runStep("A rejected email change leaves the rest of the profile untouched", async () => {
+      const txSrv = await startTestServer(path.join(tmpDir, "profile_tx.sqlite"), {
+        enableRateLimit: false,
+        onEmailVerificationCode: () => {},
+      });
+      try {
+        const jar = new CookieJar();
+        await apiRequest(txSrv.baseUrl, "POST", "/api/auth/register", {
+          jar,
+          body: { username: "tx_user", password: "CorrectHorseBattery42!" },
+        });
+
+        // Make the pending-email write fail exactly where a race would: the
+        // profile row is updated, then the unique slot turns out to be taken.
+        txSrv.db.exec(`
+          CREATE TRIGGER test_pending_conflict BEFORE UPDATE OF pending_email ON users
+          WHEN NEW.pending_email = 'blocked@example.com'
+          BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: users.pending_email'); END;
+        `);
+
+        const res = await apiRequest(txSrv.baseUrl, "PATCH", "/api/auth/me", {
+          jar,
+          body: {
+            display_name: "Новое имя",
+            email: "blocked@example.com",
+            current_password: "CorrectHorseBattery42!",
+          },
+        });
+        assert.equal(res.status, 400);
+        assert.equal(res.data.code, "EMAIL_TAKEN");
+
+        const row = txSrv.db
+          .prepare("SELECT display_name, email, pending_email FROM users WHERE username = ?")
+          .get("tx_user") as {
+          display_name: string | null;
+          email: string | null;
+          pending_email: string | null;
+        };
+        assert.notEqual(row.display_name, "Новое имя", "the rejected request must not be half-applied");
+        assert.equal(row.email, null);
+        assert.equal(row.pending_email, null);
+      } finally {
+        await txSrv.close();
+      }
+    });
+
+    await runStep("Wrong feed tokens are logged once per address and never printed", async () => {
+      const warnings: string[] = [];
+      const originalWarn = console.warn;
+      console.warn = (...args: unknown[]) => {
+        warnings.push(args.map((value) => String(value)).join(" "));
+      };
+      const feedSrv = await startTestServer(path.join(tmpDir, "feed_log.sqlite"), {
+        enableRateLimit: false,
+      });
+      try {
+        // A wrong token is worth one line in the journal…
+        const guess = "A".repeat(24);
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const res = await apiRequest(feedSrv.baseUrl, "GET", `/ics/${guess}${attempt}.ics`);
+          assert.equal(res.status, 404);
+        }
+
+        // …but a scanner must not be able to turn every guess into a log line.
+        const logger = createFeedMissLogger(60_000);
+        warnings.length = 0;
+        logger.note("203.0.113.9", "тест", 1_000);
+        logger.note("203.0.113.9", "тест", 2_000);
+        logger.note("203.0.113.9", "тест", 30_000);
+        assert.equal(warnings.length, 1, "one line per address per minute");
+        logger.note("203.0.113.9", "тест", 61_000);
+        assert.equal(warnings.length, 2, "the next window logs again");
+        logger.note("198.51.100.7", "тест", 61_000);
+        assert.equal(warnings.length, 3, "another address has its own budget");
+
+        // The token is the secret: it must never appear in the log line.
+        assert.ok(
+          warnings.every((line) => !line.includes(guess)),
+          "the token itself must never reach the log"
+        );
+        assert.ok(
+          warnings.every((line) => line.startsWith("[ICS]")),
+          "the line is greppable"
+        );
+
+        // The bounded map must not grow without limit.
+        const bounded = createFeedMissLogger(60_000, 3);
+        for (let i = 0; i < 10; i += 1) bounded.note(`10.0.0.${i}`, "тест", i * 90_000);
+        assert.ok(bounded.size() <= 3, "the throttle map is bounded");
+      } finally {
+        console.warn = originalWarn;
+        await feedSrv.close();
+      }
+    });
+
     await runStep("Oversized JSON bodies return 413 PAYLOAD_TOO_LARGE", async () => {
       const bigDbPath = path.join(tmpDir, "body_limit_test.sqlite");
       const bigSrv = await startTestServer(bigDbPath, { enableRateLimit: false });
@@ -8675,6 +8901,26 @@ async function runAllTests() {
       assert.equal(isPrivateAddress("::1"), true);
       assert.equal(isPrivateAddress("fd00::1"), true);
       assert.equal(isPrivateAddress("2001:4860:4860::8888"), false);
+
+      // The notation must not decide the answer: a DNS answer can spell the same
+      // address in several ways, and all of them have to be judged by value.
+      assert.equal(isPrivateAddress("fe80::1"), true);
+      assert.equal(isPrivateAddress("fe90::1"), true, "fe80::/10 covers fe90::");
+      assert.equal(isPrivateAddress("febf::1"), true);
+      assert.equal(isPrivateAddress("ff02::1"), true);
+      assert.equal(isPrivateAddress("::ffff:127.0.0.1"), true);
+      assert.equal(isPrivateAddress("::ffff:8.8.8.8"), false);
+      assert.equal(
+        isPrivateAddress("0:0:0:0:0:ffff:7f00:1"),
+        true,
+        "an uncompressed IPv4-mapped loopback is still loopback"
+      );
+      assert.equal(isPrivateAddress("0:0:0:0:0:ffff:0808:0808"), false);
+      assert.equal(isPrivateAddress("::7f00:1"), true, "IPv4-compatible form is refused");
+      assert.equal(isPrivateAddress("::192.168.1.1"), true);
+      assert.equal(isPrivateAddress("2002:7f00:1::1"), true, "6to4 wrapping loopback");
+      assert.equal(isPrivateAddress("2002:0808:0808::1"), false);
+      assert.equal(isPrivateAddress("2001:db8::1"), true);
     });
 
     await runStep("DNS pinning honours both Node lookup shapes", () => {

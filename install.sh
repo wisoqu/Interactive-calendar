@@ -1243,6 +1243,17 @@ ${NGINX_IPV6_LISTEN}
     client_header_timeout 15s;
     send_timeout 30s;
 
+    # The bundle is ~1 MB of JavaScript and compresses to a quarter of that.
+    # texts/JSON/JS/CSS are compressed; images and fonts already are. The byte
+    # range matters: without it a cold visit downloads half a megabyte more.
+    gzip on;
+    gzip_vary on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_proxied any;
+    gzip_types text/plain text/css text/javascript application/javascript application/json
+               application/manifest+json image/svg+xml application/xml;
+
     location / {
         proxy_pass http://127.0.0.1:${PUBLIC_PORT};
         proxy_http_version 1.1;
