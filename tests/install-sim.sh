@@ -220,6 +220,16 @@ check "nginx site enabled" test -L "$WORK/nginx-s1/enabled/interactive-calendar"
 check "nginx security drop-in written" test -s "$WORK/nginx-s1/conf.d/interactive-calendar-security.conf"
 check "nginx hides its version in all server blocks" \
   grep -qx "server_tokens off;" "$WORK/nginx-s1/conf.d/interactive-calendar-security.conf"
+check "nginx template compresses responses" grep -qx "    gzip on;" "$NGINX_CONF"
+check "nginx template compresses the JS bundle" \
+  grep -q "application/javascript" "$NGINX_CONF"
+check "nginx template varies the cache by encoding" grep -qx "    gzip_vary on;" "$NGINX_CONF"
+check "nginx template keeps small responses uncompressed" \
+  grep -qx "    gzip_min_length 1024;" "$NGINX_CONF"
+check "nginx vhost has balanced braces" \
+  bash -c '[ "$(tr -cd "{}" < "$1" | fold -w1 | awk "/{/{o++} /}/{c++} END{print o-c}")" = "0" ]' _ "$NGINX_CONF"
+check "gzip_types appears exactly once and is terminated" \
+  bash -c '[ "$(grep -c "gzip_types" "$1")" = "1" ] && tr "\n" " " < "$1" | grep -q "gzip_types[^;]*;"' _ "$NGINX_CONF"
 check "compose build+up was invoked" grep -q "compose up -d --build" "$WORK/docker.log"
 check "compose up -d re-run after BIND_HOST change" grep -qx "docker compose up -d" "$WORK/docker.log"
 check "certbot requested for the domain" grep -q "certbot --nginx -d calendar.test" "$WORK/certbot.log"

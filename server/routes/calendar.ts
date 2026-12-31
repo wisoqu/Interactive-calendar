@@ -338,6 +338,45 @@ function buildIcs(db: Database.Database, userId: string): string | null {
   return lines.filter((line): line is string => line !== null).map(foldLine).join("\r\n") + "\r\n";
 }
 
+/**
+ * Wrong feed tokens are logged, but at most once per minute per address: a
+ * stale subscription must be findable in the journal, while a scanner must not
+ * be able to turn every guess into a log line. The token itself is never
+ * printed — it is the secret.
+ */
+export const FEED_MISS_LOG_WINDOW_MS = 60_000;
+const FEED_MISS_LOG_MAX_KEYS = 1_000;
+
+/**
+ * Builds the throttle used for the public feed route. It is a factory so the
+ * behaviour (one line per address per window, bounded map) can be tested
+ * without depending on module state left by earlier requests.
+ */
+export function createFeedMissLogger(
+  windowMs = FEED_MISS_LOG_WINDOW_MS,
+  maxKeys = FEED_MISS_LOG_MAX_KEYS
+) {
+  const seen = new Map<string, number>();
+  return {
+    note(ip: string, reason: string, now = Date.now()): void {
+      const last = seen.get(ip);
+      if (last !== undefined && now - last < windowMs) return;
+      if (seen.size >= maxKeys) {
+        for (const [key, timestamp] of seen) {
+          if (now - timestamp >= windowMs) seen.delete(key);
+        }
+      }
+      seen.set(ip, now);
+      console.warn(`[ICS] Отклонён запрос ленты с ${ip}: ${reason}`);
+    },
+    size(): number {
+      return seen.size;
+    },
+  };
+}
+
+const feedMissLogger = createFeedMissLogger();
+
 export function createIcsRouter({ db, enableRateLimit, rateLimits }: CalendarRouterDeps) {
   const router = express.Router();
   installRouteRateLimits(router, {
@@ -353,7 +392,9 @@ export function createIcsRouter({ db, enableRateLimit, rateLimits }: CalendarRou
 
   router.get("/:token", feedLimiter, (req, res) => {
     const raw = String(req.params.token).replace(/\.ics$/i, "");
+    const clientIp = req.ip || "unknown";
     if (!/^[A-Za-z0-9_-]{20,80}$/.test(raw)) {
+      feedMissLogger.note(clientIp, "некорректный формат токена");
       res.status(404).type("text/plain").send("Not found");
       return;
     }
@@ -361,11 +402,13 @@ export function createIcsRouter({ db, enableRateLimit, rateLimits }: CalendarRou
       .prepare("SELECT token, user_id FROM calendar_feed_tokens WHERE token = ?")
       .get(raw) as FeedTokenRow | undefined;
     if (!token) {
+      feedMissLogger.note(clientIp, "токен не найден");
       res.status(404).type("text/plain").send("Not found");
       return;
     }
     const ics = buildIcs(db, token.user_id);
     if (ics === null) {
+      feedMissLogger.note(clientIp, "пользователь недоступен");
       res.status(404).type("text/plain").send("Not found");
       return;
     }

@@ -173,7 +173,11 @@ export const SettingsPage: React.FC = () => {
     profanityFilterEnabled !== (currentClassroom.profanity_filter_enabled !== false);
 
   const handleCopyCode = async () => {
-    const ok = await copyTextWithFallback(currentClassroom.invite_code);
+    // Settings is owner-only; the server always sends the code here, but a
+    // stale payload from before that rule must not copy "undefined".
+    const inviteCode = currentClassroom.invite_code;
+    if (!inviteCode) return;
+    const ok = await copyTextWithFallback(inviteCode);
     if (ok) {
       setCopied(true);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -185,7 +189,7 @@ export const SettingsPage: React.FC = () => {
       setNotice({
         variant: "warning",
         title: t.copy_code_manual,
-        message: `${t.copy_code_manual_desc} ${currentClassroom.invite_code}`,
+        message: `${t.copy_code_manual_desc} ${inviteCode}`,
       });
     }
   };
@@ -322,7 +326,9 @@ export const SettingsPage: React.FC = () => {
           <div className="relative flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-400">
-                {currentClassroom.invite_code} · {t.settings_config}
+                {currentClassroom.invite_code
+                  ? `${currentClassroom.invite_code} · ${t.settings_config}`
+                  : t.settings_config}
               </p>
               <h1 className="mt-1.5 flex items-center gap-2.5 text-2xl font-extrabold tracking-tight sm:text-3xl">
                 <Settings className="h-6 w-6 shrink-0" />

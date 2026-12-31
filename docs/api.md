@@ -322,9 +322,14 @@ Titles are 1–80 characters, `date_at` is a real `YYYY-MM-DD` between 1900 and 
   ```
 * **Response (200 OK)**: Classroom object with `user_role: "member"` (or `403` with `CLASSROOM_CLOSED` / `CLASSROOM_FULL`, `404` with `CLASSROOM_NOT_FOUND`, `429` with `RATE_LIMITED`).
 
+`invite_code` is present only in the payload of an owner or admin. For a plain
+member the field is omitted entirely: the code is the key to the group, and a
+member must not be able to hand it out (or leak it from a screenshot).
+
 ### Get Classroom Details
 * **Path**: `GET /api/classrooms/:classroom_id`
-* **Response (200 OK)**: Classroom object for enrolled members (`403` if non-member).
+* **Response (200 OK)**: Classroom object for enrolled members (`403` if non-member);
+  `invite_code` appears only for `owner`/`admin` roles.
 
 ### Update Classroom Settings (Owner Only, Supports Partial Updates)
 * **Path**: `PATCH /api/classrooms/:classroom_id`

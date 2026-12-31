@@ -1254,7 +1254,12 @@ export function createAuthRouter({
         }
       }
 
-      try {
+      // The profile row and the pending verification are written in one
+      // transaction. Before this, a mailbox that turned out to be taken made
+      // the client see 400 EMAIL_TAKEN even though the rest of the profile had
+      // already been saved — the UI then showed neither the change nor the code.
+      let issuedVerification: ReturnType<typeof issueEmailVerification> | null = null;
+      const applyProfile = db.transaction(() => {
         db.prepare(
           "UPDATE users SET username = ?, display_name = ?, email = ?, email_verified_at = ?, pending_email = ?, bio = ?, birth_date = ?, birthday_visible = ?, telegram_username = ?, allow_group_add = ? WHERE id = ?"
         ).run(
@@ -1270,12 +1275,38 @@ export function createAuthRouter({
           nextAllowGroupAdd ? 1 : 0,
           current.id
         );
+
+        // Removing the address, or saving it without a mail path, closes every
+        // outstanding request: its letter must not revive an address that is
+        // no longer waiting for a code.
+        if (emailIntent.kind === "clear" || emailIntent.kind === "direct") {
+          db.prepare(
+            "UPDATE email_verifications SET used_at = ? WHERE user_id = ? AND used_at IS NULL"
+          ).run(new Date().toISOString(), current.id);
+        }
+
+        // The address itself only leaves `pending_email` after confirmation, so
+        // the letter is issued together with the profile it belongs to.
+        if (emailIntent.kind === "verify") {
+          issuedVerification = issueEmailVerification(current.id, emailIntent.email);
+        }
+      });
+
+      try {
+        applyProfile();
       } catch (err: any) {
-        if (err?.code === "SQLITE_CONSTRAINT_UNIQUE") {
-          // Both username and email are protected by unique indexes; report the
-          // field the client can actually fix.
+        // UNIQUE for an index, TRIGGER for a constraint raised by SQL, PRIMARY
+        // KEY for the other: all of them mean "this value is already taken".
+        if (typeof err?.code === "string" && err.code.startsWith("SQLITE_CONSTRAINT")) {
+          // Two accounts may race for the same mailbox: the unique index on
+          // `pending_email` lets exactly one of them through, and the loser is
+          // rolled back to the profile it had before the request.
           const constraintText = String(err?.message || "");
-          if (constraintText.includes("users.email") || constraintText.includes("idx_users_email_lower")) {
+          if (
+            /pending_email/i.test(constraintText) ||
+            constraintText.includes("users.email") ||
+            constraintText.includes("idx_users_email_lower")
+          ) {
             res.status(400).json({
               code: "EMAIL_TAKEN",
               detail: "Этот адрес электронной почты уже используется другим аккаунтом.",
@@ -1291,45 +1322,20 @@ export function createAuthRouter({
         throw err;
       }
 
-      // Removing the address, or saving it without a mail path, closes every
-      // outstanding request: its letter must not revive an address that is no
-      // longer waiting for a code.
-      if (emailIntent.kind === "clear" || emailIntent.kind === "direct") {
-        db.prepare(
-          "UPDATE email_verifications SET used_at = ? WHERE user_id = ? AND used_at IS NULL"
-        ).run(new Date().toISOString(), current.id);
-      }
-
-      // The address itself only leaves `pending_email` after confirmation, so
-      // the letter is issued once the rest of the profile is safely stored.
+      // Sending happens after the commit: a slow SMTP server must not hold the
+      // write transaction, and a failed letter still leaves a saved profile.
       let emailVerificationSent = false;
-      if (emailIntent.kind === "verify") {
+      if (issuedVerification !== null && emailIntent.kind === "verify") {
         try {
-          const issued = issueEmailVerification(current.id, emailIntent.email);
           emailVerificationSent = deliverEmailVerification(
             req,
             { username: nextUsername, display_name: nextDisplayName },
             emailIntent.email,
-            issued,
+            issuedVerification,
             mailLangOf(body)
           );
-        } catch (err: any) {
-          // Two accounts may race for the same mailbox: the unique index on
-          // `pending_email` lets exactly one of them through.
-          if (
-            typeof err?.code === "string" &&
-            err.code.startsWith("SQLITE_CONSTRAINT") &&
-            /pending_email/i.test(String(err?.message || ""))
-          ) {
-            res.status(400).json({
-              code: "EMAIL_TAKEN",
-              detail: "Этот адрес электронной почты уже используется другим аккаунтом.",
-            });
-            return;
-          }
-          // The rest of the profile is already saved; the profile screen offers
-          // "send the code again" instead of failing the whole request.
-          console.error("[auth] email verification could not be created:", err);
+        } catch (err) {
+          console.error("[auth] email verification could not be sent:", err);
         }
       }
 

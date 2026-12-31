@@ -53,7 +53,7 @@ SMTP_SECURE=false
 | `PUBLIC_PORT` | `PORT` | Host port published by Docker Compose; set `80` for direct HTTP without a port suffix |
 | `BIND_HOST` | `0.0.0.0` | Host interface for the `PUBLIC_PORT` Docker mapping (Compose interpolation only) |
 | `LISTEN_HOST` | `0.0.0.0` | Interface inside the Node process. Keep `0.0.0.0` in Docker |
-| `TRUST_PROXY` | `0` | `1` trusts `X-Forwarded-*` from one proxy hop (Nginx). Keep `0` for direct `IP:PUBLIC_PORT` |
+| `TRUST_PROXY` | `0` | `1` trusts `X-Forwarded-*` from one proxy hop (Nginx). Also accepts a hop count, `loopback`/`linklocal`/`uniquelocal` or a subnet list; any other value stops the boot with an explanation instead of silently breaking per-IP limits. Keep `0` for direct `IP:PUBLIC_PORT` |
 | `ALLOWED_ORIGINS` | empty | Exact comma-separated public origins when a shared proxy terminates TLS and rewrites `Host`; no wildcards |
 | `PUBLIC_ORIGIN` | empty | Canonical public HTTPS origin used in copied ICS subscription links; set it behind a TLS proxy when `Host` is rewritten |
 | `SQLITE_DB_PATH` | `./data/calendar_db.sqlite` | Absolute path recommended in Docker (`/app/data/...`) |
@@ -396,7 +396,7 @@ Local checks (no server required):
 npm ci
 npm run lint          # strict TypeScript
 npm test              # 92 integration/unit checks + 41 DOM checks, включая CORS/same-origin и brute-force бюджеты
-npm run test:install  # 188 installer checks (no network, mocked docker/nginx/certbot/curl, interactive pty incl. the Telegram wizard, backup)
+npm run test:install  # 194 installer checks (no network, mocked docker/nginx/certbot/curl, interactive pty incl. the Telegram wizard, backup)
 npm run check         # all of the above + production build
 ```
 

@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express, { type NextFunction, type Request, type Response } from "express";
 import fs from "fs";
+import net from "net";
 import path from "path";
 import { cleanupExpiredAuthRecords, initDatabase } from "./server/db.ts";
 import { getSchemaVersion } from "./server/migrations.ts";
@@ -62,14 +63,40 @@ const DEFAULT_SQLITE_DB_FILE = process.env.SQLITE_DB_PATH
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
+ * Express-style trust values that are meaningful without a subnet: the proxy is
+ * the machine itself, the local link, or a private network.
+ */
+const TRUST_PROXY_KEYWORDS = new Set(["loopback", "linklocal", "uniquelocal"]);
+
+/** Validates one `a.b.c.d/n` (IPv4) or `x::y/n` (IPv6) entry. */
+function isValidSubnet(entry: string): boolean {
+  const slash = entry.lastIndexOf("/");
+  if (slash <= 0) return false;
+  const address = entry.slice(0, slash);
+  const prefixText = entry.slice(slash + 1);
+  if (!/^\d{1,3}$/.test(prefixText)) return false;
+  const family = net.isIP(address);
+  if (family === 0) return false;
+  const prefix = Number(prefixText);
+  return family === 4 ? prefix <= 32 : prefix <= 128;
+}
+
+/**
  * Resolves Express "trust proxy" from TRUST_PROXY.
  * - Missing/"0"/"false" (default) disables proxy trust, so a directly exposed
  *   port cannot be influenced by spoofed X-Forwarded-* headers (rate-limit or
  *   cookie abuse).
  * - "1"/"true" trusts one reverse proxy hop (Nginx; set by install.sh).
+ * - A plain hop count N trusts N proxies.
+ * - "loopback"/"linklocal"/"uniquelocal" or a comma-separated subnet list is
+ *   accepted for proxies with a known address range.
+ *
+ * Anything else stops the process with an explanation. A silently ignored typo
+ * would leave every IP-based rate limit keyed by the proxy address (or, worse,
+ * trust a client-supplied X-Forwarded-For), so an unusable value must not boot.
  */
-function resolveTrustProxy(): number | boolean | string {
-  const raw = process.env.TRUST_PROXY?.trim();
+export function resolveTrustProxy(rawValue: string | undefined = process.env.TRUST_PROXY) {
+  const raw = rawValue?.trim();
   if (!raw) {
     return false;
   }
@@ -79,12 +106,45 @@ function resolveTrustProxy(): number | boolean | string {
   if (/^(true|1|yes|on)$/i.test(raw)) {
     return 1;
   }
-  const hops = parseInt(raw, 10);
-  if (Number.isFinite(hops) && hops >= 0) {
-    return hops;
+  if (/^\d+$/.test(raw)) {
+    const hops = Number(raw);
+    if (Number.isSafeInteger(hops)) {
+      return hops;
+    }
   }
-  // Allow express-style values such as "loopback" or a comma-separated subnet list.
-  return raw;
+  const entries = raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const usable =
+    entries.length > 0 &&
+    entries.every((entry) => TRUST_PROXY_KEYWORDS.has(entry.toLowerCase()) || isValidSubnet(entry));
+  if (!usable) {
+    // A typo must not reach Express: "2 proxies" is not a hop count, and a
+    // silently ignored value would key every rate limit by the proxy address.
+    throw new Error(invalidTrustProxyMessage(raw));
+  }
+  for (const entry of entries) {
+    if (TRUST_PROXY_KEYWORDS.has(entry.toLowerCase())) continue;
+    // Trusting everything is the same as trusting a spoofed header from any
+    // client; one hop ("1") is what a single proxy actually needs.
+    const prefix = Number(entry.slice(entry.lastIndexOf("/") + 1));
+    if (prefix === 0) {
+      throw new Error(
+        `TRUST_PROXY="${raw}": подсеть /0 доверяет любому клиенту и разрешает подделку X-Forwarded-For. ` +
+          `Для одного прокси укажите TRUST_PROXY=1 или конкретную подсеть прокси.`
+      );
+    }
+  }
+  return entries.join(",");
+}
+
+function invalidTrustProxyMessage(raw: string): string {
+  return (
+    `TRUST_PROXY="${raw}" не распознан. Допустимо: 0 (прямой доступ), 1 (один прокси), ` +
+    `число переходов, loopback, linklocal, uniquelocal или подсети через запятую ` +
+    `(например 172.16.0.0/12). Исправьте .env и перезапустите контейнер.`
+  );
 }
 
 export async function createServerApp(options: ServerOptions = {}) {
@@ -423,6 +483,14 @@ export async function createServerApp(options: ServerOptions = {}) {
 }
 
 async function startServer() {
+  // An unusable TRUST_PROXY must stop the boot with the variable named, not
+  // surface later as strange client IPs in the rate limiter.
+  try {
+    resolveTrustProxy();
+  } catch (err) {
+    console.error(`[Config] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
   const instance = await createServerApp();
   const server = instance.app.listen(DEFAULT_PORT, LISTEN_HOST, () => {
     console.log(`Workspace server running on http://${LISTEN_HOST}:${DEFAULT_PORT}`);
